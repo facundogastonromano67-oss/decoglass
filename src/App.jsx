@@ -1175,6 +1175,32 @@ function waLink(tel) {
   if (n.length === 10) return `https://wa.me/549${n}`;
   return `https://wa.me/${tenia54 ? clean.replace(/^00/, "") : clean}`;
 }
+// WhatsApp en la compu (30/11/2026, Facundo: «cuando quiero mandarle los
+// mensajes me abre otra pestaña y me tarda un año»). En la compu se usa
+// WhatsApp Web: el link wa.me pasaba por una página intermedia de WhatsApp
+// («Continuar al chat» → «usar WhatsApp Web»). En la compu se va directo a
+// WhatsApp Web; en el celular sigue wa.me, que abre la aplicación.
+// No se puede reusar la pestaña de WhatsApp Web: WhatsApp la aísla
+// (Cross-Origin-Opener-Policy) y el navegador abre una nueva igual.
+function esCelular() {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /Android|iPhone|iPad|iPod|Mobi/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
+function linkWhatsAppWeb(url) {
+  try {
+    const u = new URL(url);
+    if (u.hostname !== "wa.me") return null;
+    const tel = u.pathname.replace(/[^0-9]/g, "");
+    const texto = u.searchParams.get("text");
+    const partes = [tel && `phone=${tel}`, texto && `text=${encodeURIComponent(texto)}`].filter(Boolean);
+    return `https://web.whatsapp.com/send${partes.length ? `?${partes.join("&")}` : ""}`;
+  } catch { return null; }
+}
+function abrirWhatsApp(url) {
+  const web = !esCelular() && linkWhatsAppWeb(url);
+  window.open(web || url, "_blank", "noopener,noreferrer");
+}
 function igLink(user) {
   const clean = String(user || "").trim().replace(/^@/, "");
   return clean ? `https://instagram.com/${clean}` : null;
@@ -1987,6 +2013,19 @@ function App() {
   const [leads, setLeads] = useState(null);
   const [vendedores, setVendedores] = useState(null);
   const [abrirML, setAbrirML] = useState(0);
+  // Todos los botones de WhatsApp de la app (links wa.me): en la compu van
+  // directo a WhatsApp Web (ver abrirWhatsApp).
+  useEffect(() => {
+    function alClic(e) {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = e.target && e.target.closest ? e.target.closest('a[href^="https://wa.me/"]') : null;
+      if (!a || esCelular()) return;
+      e.preventDefault();
+      abrirWhatsApp(a.href);
+    }
+    document.addEventListener("click", alClic);
+    return () => document.removeEventListener("click", alClic);
+  }, []);
   const [proveedores, setProveedores] = useState(null);
   const [gastosFijosPlantillas, setGastosFijosPlantillas] = useState(null);
   const [bibliotecaMarketing, setBibliotecaMarketing] = useState(null);
@@ -16822,7 +16861,7 @@ function ReclamosPanel({ reclamos, onChange, onCrearPedido, onChangePedidos, ped
   function enviarWhatsapp(r) {
     const link = waLink(r.celular);
     if (!link) return;
-    window.open(`${link}?text=${encodeURIComponent(mensajeSolucionReclamo(r))}`, "_blank", "noopener,noreferrer");
+    abrirWhatsApp(`${link}?text=${encodeURIComponent(mensajeSolucionReclamo(r))}`);
     setCopiadoId(r.id);
     setTimeout(() => setCopiadoId(null), 2000);
   }
