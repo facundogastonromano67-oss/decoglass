@@ -7677,11 +7677,16 @@ function filasHojaListaDia(items) {
       tipo: p.tipo || "Simple", claseTipo: claseTipoHoja(p.tipo),
       grabado: grabado === "—" ? "" : grabado,
       touch: /doble/i.test(String(p.touch || "")) ? "Doble touch" : valorSiNoEsNo(p.touch),
-      desemp: p.desemp && p.desemp !== "No" ? "Desempañante" : "",
+      // El desempañante dice si es touch o a 220 (y cuántos, si es más de uno).
+      desemp: p.desemp && p.desemp !== "No"
+        ? `Desempañante ${String(p.desempTipo || "") === "220" ? "a 220" : "touch"}${Number(p.desempCantidad) > 1 ? ` ×${Number(p.desempCantidad)}` : ""}`
+        : "",
       horaTemp: valorSiNoEsNo(p.horaTemp),
       bluetooth: valorSiNoEsNo(p.bluetooth),
       tono: p.tono || "",
       cliente: p.cliente || "",
+      // La aclaración para el taller ocupa el lugar de las funciones.
+      aclaracion: aclaracionDe(p, "aclaracionTaller"),
     };
   });
 }
@@ -7715,8 +7720,17 @@ function HojaListaDelDia({ items = [], fecha = "" }) {
               <td>{f.ancho}</td><td>{f.alto}</td><td>{f.cant}</td><td>{f.pulido}</td><td>{f.forma}</td>
               <td><span className={`dg-hld-tipo dg-hld-tipo-${f.claseTipo}`}>{f.tipo}</span></td>
               <td>{f.grabado}</td>
-              <td className="dg-hld-izq">{f.touch}</td><td className="dg-hld-izq">{f.desemp}</td>
-              <td className="dg-hld-izq">{f.horaTemp}</td><td className="dg-hld-izq">{f.bluetooth}</td>
+              {f.aclaracion ? (
+                <td colSpan={4} className="dg-hld-izq dg-hld-acl">
+                  {[f.touch, f.desemp, f.horaTemp, f.bluetooth].filter(Boolean).length > 0 && <div>{[f.touch, f.desemp, f.horaTemp, f.bluetooth].filter(Boolean).join(" · ")}</div>}
+                  <div><b>Aclaración:</b> {f.aclaracion}</div>
+                </td>
+              ) : (
+                <>
+                  <td className="dg-hld-izq">{f.touch}</td><td className="dg-hld-izq">{f.desemp}</td>
+                  <td className="dg-hld-izq">{f.horaTemp}</td><td className="dg-hld-izq">{f.bluetooth}</td>
+                </>
+              )}
               <td>{f.tono}</td><td>{f.cliente}</td>
             </tr>
           ))}
@@ -29785,6 +29799,8 @@ function Style() {
         .dg-hld tbody td { height:22px; }
         .dg-hld tbody tr { break-inside:avoid; }
         .dg-hld-izq { text-align:left !important; }
+        .dg-hld-acl { line-height:1.3; }
+        .dg-hld-acl b { font-weight:700; }
         .dg-hld-tipo { display:inline-block; min-width:78%; padding:1px 6px; border-radius:7px; background:#D9EAD3; color:#137333; }
         .dg-hld-tipo-esm { background:#E6DEF3; color:#5B3E96; }
         .dg-hld-tipo-bisel { background:#D6E6F5; color:#1E5A8C; }
