@@ -7644,6 +7644,89 @@ function AvisosFlotantesPostventa({ reclamos }) {
 
 // Lo que hay que grabar, tal como lo anotó ventas. "Aura" es un diseño fijo
 // de 2 cm: se le agrega la medida para que el grabador la tenga a la vista.
+// La hoja impresa de la lista del día (30/11/2026, Facundo: «quiero que el
+// imprimible de la lista de los pedidos del día tenga este formato»): el mismo
+// «Cuaderno de pedidos» de la planilla de Google que usaba el taller. Hoja
+// apaisada, medidas en milímetros y una columna por función.
+// La app guarda las medidas en cm; si alguna quedó cargada en mm (más de
+// 400), se deja como está.
+function mmDeCm(v) {
+  const n = Number(v) || 0;
+  if (!n) return "";
+  return n > 400 ? Math.round(n) : Math.round(n * 10);
+}
+const valorSiNoEsNo = (v) => (v && v !== "No" ? String(v) : "");
+function claseTipoHoja(tipo) {
+  const t = String(tipo || "Simple");
+  if (/esm/i.test(t)) return "esm";
+  if (/bisel/i.test(t)) return "bisel";
+  if (/sin led/i.test(t)) return "sinled";
+  if (/import/i.test(t)) return "import";
+  return "simple";
+}
+function filasHojaListaDia(items) {
+  return (items || []).map((x) => {
+    const p = x.pedido || x;
+    const grabado = medidaGrabado(p);
+    return {
+      id: p.id,
+      ancho: mmDeCm(p.ancho), alto: mmDeCm(p.alto),
+      cant: x.unidades || Number(p.cant) || 1,
+      pulido: valorSiNoEsNo(p.pulido),
+      forma: p.forma || "",
+      tipo: p.tipo || "Simple", claseTipo: claseTipoHoja(p.tipo),
+      grabado: grabado === "—" ? "" : grabado,
+      touch: /doble/i.test(String(p.touch || "")) ? "Doble touch" : valorSiNoEsNo(p.touch),
+      desemp: p.desemp && p.desemp !== "No" ? "Desempañante" : "",
+      horaTemp: valorSiNoEsNo(p.horaTemp),
+      bluetooth: valorSiNoEsNo(p.bluetooth),
+      tono: p.tono || "",
+      cliente: p.cliente || "",
+    };
+  });
+}
+function HojaListaDelDia({ items = [], fecha = "" }) {
+  const filas = filasHojaListaDia(items);
+  const d = fecha ? new Date(`${fecha}T12:00:00`) : null;
+  const fechaTxt = d && !Number.isNaN(d.getTime()) ? `${d.toLocaleDateString("es-AR", { weekday: "long" })} ${d.getDate()}/${d.getMonth() + 1}` : "";
+  return (
+    <div className="dg-print-area dg-print-fabrica dg-print-lista-dia">
+      {/* Solo mientras está esta vista: la hoja sale apaisada. */}
+      <style>{"@media print { @page { size: A4 landscape; margin: 10mm; } }"}</style>
+      <table className="dg-hld">
+        <colgroup>
+          {[4.4, 4.4, 3.4, 4.4, 9.6, 8, 5.7, 7, 12.9, 9.8, 9.8, 6.2, 14.4].map((w, i) => <col key={i} style={{ width: `${w}%` }} />)}
+        </colgroup>
+        <thead>
+          <tr><th colSpan={12} className="dg-hld-tit">LISTA DE PEDIDOS</th><th className="dg-hld-tit" /></tr>
+          <tr><th colSpan={13} className="dg-hld-banda">LISTA DE PEDIDOS</th></tr>
+          <tr className="dg-hld-meta">
+            <td colSpan={2}><u>Lista pasada:</u></td><td colSpan={2}>{fechaTxt}</td>
+            <td><u>Entrega:</u></td><td /><td colSpan={7} />
+          </tr>
+          <tr className="dg-hld-cols">
+            <th>ANCHO</th><th>ALTO</th><th>CANT</th><th>PULIDO</th><th>FORMA</th><th>TIPO</th><th>GRABADO</th>
+            <th>TOUCH</th><th>DESEMPAÑANTE</th><th>HORA Y TEMP</th><th>BLUETOOTH</th><th>TONO LUZ</th><th>CLIENTE</th>
+          </tr>
+        </thead>
+        <tbody>
+          {filas.map((f) => (
+            <tr key={f.id}>
+              <td>{f.ancho}</td><td>{f.alto}</td><td>{f.cant}</td><td>{f.pulido}</td><td>{f.forma}</td>
+              <td><span className={`dg-hld-tipo dg-hld-tipo-${f.claseTipo}`}>{f.tipo}</span></td>
+              <td>{f.grabado}</td>
+              <td className="dg-hld-izq">{f.touch}</td><td className="dg-hld-izq">{f.desemp}</td>
+              <td className="dg-hld-izq">{f.horaTemp}</td><td className="dg-hld-izq">{f.bluetooth}</td>
+              <td>{f.tono}</td><td>{f.cliente}</td>
+            </tr>
+          ))}
+          {filas.length === 0 && <tr><td colSpan={13}>No hay espejos en la lista de hoy.</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function medidaGrabado(pedido) {
   const texto = String(pedido?.grabado || "").trim();
   if (!texto) return "—";
@@ -21905,6 +21988,10 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
         })}
       </div>
 
+      {(esPestanaDeArmar(lista) && filtroEstado === "activos" && lista !== "mandar_grabar") ? (() => {
+        const hoyDelPlan = diaDeHoyDelPlan(planTaller(pedidos, hoyTaller, lista));
+        return <HojaListaDelDia items={hoyDelPlan?.items || []} fecha={hoyDelPlan?.fecha || primerDiaTaller(hoyTaller)} />;
+      })() : (
       <div className="dg-print-area dg-print-fabrica">
         <div className="dg-print-head">
           <div className="dg-print-brand">DECOGLASS — Fábrica</div>
@@ -21965,6 +22052,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
           </table>
         )}
       </div>
+      )}
 
       {pedidoParaCancelar && (
         <ModalMotivo
@@ -29684,6 +29772,24 @@ function Style() {
         .dg-print-table { display:table; width:100%; border-collapse:collapse; font-size:11px; }
         .dg-print-table th, .dg-print-table td { border-bottom:1px solid #ddd; padding:6px 8px; text-align:left; }
         .dg-print-table th { color:#555; font-weight:600; text-transform:uppercase; font-size:11px; }
+        .dg-print-lista-dia { padding:0 !important; font-family: Arial, Helvetica, sans-serif !important; }
+        .dg-print-lista-dia, .dg-print-lista-dia * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .dg-hld { width:100%; border-collapse:collapse; table-layout:fixed; font-family: Arial, Helvetica, sans-serif; font-size:10.5px; color:#000; }
+        .dg-hld th, .dg-hld td { border:1px solid #CFCFCF; padding:5px 3px; text-align:center; vertical-align:middle; font-weight:400; overflow-wrap:anywhere; }
+        .dg-hld th:first-child, .dg-hld td:first-child { border-left:2px solid #555; }
+        .dg-hld th:last-child, .dg-hld td:last-child { border-right:2px solid #555; }
+        .dg-hld-tit { font-size:13px; padding:7px 3px !important; background:#FFF; }
+        .dg-hld-banda { font-size:13px; padding:7px 3px !important; background:#C9DAF8 !important; }
+        .dg-hld-meta td { padding:6px 3px; }
+        .dg-hld-cols th { background:#D9D9D9 !important; border-bottom:2px solid #444; }
+        .dg-hld tbody td { height:22px; }
+        .dg-hld tbody tr { break-inside:avoid; }
+        .dg-hld-izq { text-align:left !important; }
+        .dg-hld-tipo { display:inline-block; min-width:78%; padding:1px 6px; border-radius:7px; background:#D9EAD3; color:#137333; }
+        .dg-hld-tipo-esm { background:#E6DEF3; color:#5B3E96; }
+        .dg-hld-tipo-bisel { background:#D6E6F5; color:#1E5A8C; }
+        .dg-hld-tipo-sinled { background:#ECECEC; color:#444; }
+        .dg-hld-tipo-import { background:#FCE8D2; color:#9A5512; }
         .dg-print-total { margin-top:14px; font-family:'JetBrains Mono', monospace; font-size:15px; font-weight:700; color:#7C4A27; text-align:right; }
         /* ---- La hoja del presupuesto ---- */
         /* Va adentro del @media print: estos colores son tinta sobre papel
