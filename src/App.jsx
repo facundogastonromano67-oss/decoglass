@@ -20552,6 +20552,9 @@ function FotosDeListasPanel({ pedidos, hoyIso, listaInicial }) {
               </tbody>
             </table>
           </div>
+          {/* Lo que sale al imprimir: la misma hoja que la lista del día
+              (30/11/2026), con la lista tal como estaba ese día. */}
+          <HojaListaDelDia items={items.map((x) => ({ pedido: { ...(x.espejo || {}), id: x.id }, unidades: x.unidades }))} fecha={fecha} />
         </>
       )}
     </div>
@@ -22016,7 +22019,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
         })}
       </div>
 
-      {(esPestanaDeArmar(lista) && filtroEstado === "activos" && lista !== "mandar_grabar") ? (() => {
+      {filtroEstado === "fotos" ? null : (esPestanaDeArmar(lista) && filtroEstado === "activos" && lista !== "mandar_grabar") ? (() => {
         const hoyDelPlan = diaDeHoyDelPlan(planTaller(pedidos, hoyTaller, lista));
         return <HojaListaDelDia items={hoyDelPlan?.items || []} fecha={hoyDelPlan?.fecha || primerDiaTaller(hoyTaller)} />;
       })() : (
