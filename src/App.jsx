@@ -7667,7 +7667,12 @@ function claseTipoHoja(tipo) {
 function filasHojaListaDia(items) {
   return (items || []).map((x) => {
     const p = x.pedido || x;
-    const grabado = medidaGrabado(p);
+    // El campo «grabado» es el grabado solo en los esmerilados; en los demás
+    // ahí se escriben las observaciones del espejo, y van con la aclaración.
+    const esEsm = pedidoProcesoTaller(p) === "esmerilados";
+    const grabado = esEsm ? medidaGrabado(p) : "";
+    const obs = esEsm ? "" : String(p.grabado || "").trim();
+    const aclaracion = [...new Set([aclaracionDe(p, "aclaracionTaller"), obs].filter(Boolean))].join(" · ");
     return {
       id: p.id,
       ancho: mmDeCm(p.ancho), alto: mmDeCm(p.alto),
@@ -7685,8 +7690,8 @@ function filasHojaListaDia(items) {
       bluetooth: valorSiNoEsNo(p.bluetooth),
       tono: p.tono || "",
       cliente: p.cliente || "",
-      // La aclaración para el taller ocupa el lugar de las funciones.
-      aclaracion: aclaracionDe(p, "aclaracionTaller"),
+      // La aclaración (para el taller + observaciones) ocupa el lugar de las funciones.
+      aclaracion,
     };
   });
 }
@@ -7700,7 +7705,7 @@ function HojaListaDelDia({ items = [], fecha = "" }) {
       <style>{"@media print { @page { size: A4 landscape; margin: 10mm; } }"}</style>
       <table className="dg-hld">
         <colgroup>
-          {[4.4, 4.4, 3.4, 4.4, 9.6, 8, 5.7, 7, 12.9, 9.8, 9.8, 6.2, 14.4].map((w, i) => <col key={i} style={{ width: `${w}%` }} />)}
+          {[4.8, 4.5, 4.2, 5.5, 9.5, 7.5, 6.8, 6.5, 11.5, 9.5, 8.5, 7, 14.2].map((w, i) => <col key={i} style={{ width: `${w}%` }} />)}
         </colgroup>
         <thead>
           <tr><th colSpan={12} className="dg-hld-tit">LISTA DE PEDIDOS</th><th className="dg-hld-tit" /></tr>
@@ -7719,14 +7724,23 @@ function HojaListaDelDia({ items = [], fecha = "" }) {
             <tr key={f.id}>
               <td>{f.ancho}</td><td>{f.alto}</td><td>{f.cant}</td><td>{f.pulido}</td><td>{f.forma}</td>
               <td><span className={`dg-hld-tipo dg-hld-tipo-${f.claseTipo}`}>{f.tipo}</span></td>
-              <td>{f.grabado}</td>
-              {f.aclaracion ? (
-                <td colSpan={4} className="dg-hld-izq dg-hld-acl">
-                  {[f.touch, f.desemp, f.horaTemp, f.bluetooth].filter(Boolean).length > 0 && <div>{[f.touch, f.desemp, f.horaTemp, f.bluetooth].filter(Boolean).join(" · ")}</div>}
-                  <div><b>Aclaración:</b> {f.aclaracion}</div>
-                </td>
-              ) : (
+              {/* Con aclaración: un solo renglón a lo ancho de las funciones (y del
+                  grabado, si está vacío), así la fila mide lo mismo que las demás. */}
+              {f.aclaracion ? (() => {
+                const funcs = [f.touch, f.desemp, f.horaTemp, f.bluetooth].filter(Boolean).join(" · ");
+                const largo = funcs.length + f.aclaracion.length + (f.grabado ? 0 : 12);
+                const tam = largo > 190 ? "dg-hld-acl-larga" : largo > 120 ? "dg-hld-acl-chica" : largo > 85 ? "dg-hld-acl-media" : "";
+                return (
+                  <>
+                    {f.grabado && <td>{f.grabado}</td>}
+                    <td colSpan={f.grabado ? 4 : 5} className={`dg-hld-izq dg-hld-acl ${tam}`}>
+                      {funcs && <>{funcs} — </>}<b>Aclaración:</b> {f.aclaracion}
+                    </td>
+                  </>
+                );
+              })() : (
                 <>
+                  <td>{f.grabado}</td>
                   <td className="dg-hld-izq">{f.touch}</td><td className="dg-hld-izq">{f.desemp}</td>
                   <td className="dg-hld-izq">{f.horaTemp}</td><td className="dg-hld-izq">{f.bluetooth}</td>
                 </>
@@ -29789,7 +29803,8 @@ function Style() {
         .dg-print-lista-dia { padding:0 !important; font-family: Arial, Helvetica, sans-serif !important; }
         .dg-print-lista-dia, .dg-print-lista-dia * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         .dg-hld { width:100%; border-collapse:collapse; table-layout:fixed; font-family: Arial, Helvetica, sans-serif; font-size:10.5px; color:#000; }
-        .dg-hld th, .dg-hld td { border:1px solid #CFCFCF; padding:5px 3px; text-align:center; vertical-align:middle; font-weight:400; overflow-wrap:anywhere; }
+        .dg-hld th, .dg-hld td { border:1px solid #CFCFCF; padding:5px 3px; text-align:center; vertical-align:middle; font-weight:400; overflow-wrap:normal; word-break:normal; hyphens:none; }
+        .dg-hld-cols th { white-space:nowrap; font-size:10px; letter-spacing:0; }
         .dg-hld th:first-child, .dg-hld td:first-child { border-left:2px solid #555; }
         .dg-hld th:last-child, .dg-hld td:last-child { border-right:2px solid #555; }
         .dg-hld-tit { font-size:13px; padding:7px 3px !important; background:#FFF; }
@@ -29799,7 +29814,10 @@ function Style() {
         .dg-hld tbody td { height:22px; }
         .dg-hld tbody tr { break-inside:avoid; }
         .dg-hld-izq { text-align:left !important; }
-        .dg-hld-acl { line-height:1.3; }
+        .dg-hld-acl { white-space:nowrap; overflow:hidden; }
+        .dg-hld-acl-media { font-size:9.5px; }
+        .dg-hld-acl-chica { font-size:8.5px; }
+        .dg-hld-acl-larga { font-size:8.5px; white-space:normal; line-height:1.25; }
         .dg-hld-acl b { font-weight:700; }
         .dg-hld-tipo { display:inline-block; min-width:78%; padding:1px 6px; border-radius:7px; background:#D9EAD3; color:#137333; }
         .dg-hld-tipo-esm { background:#E6DEF3; color:#5B3E96; }
