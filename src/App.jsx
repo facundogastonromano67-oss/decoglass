@@ -8447,7 +8447,7 @@ function fijarDiaAlTrabajar(antes, despues, hoyIso) {
   const previo = new Map(antes.map((p) => [p.id, p]));
   const tocados = despues.filter((p) => {
     const a = previo.get(p.id);
-    return a && a !== p && !diaPuesto(a) && !diaPuesto(p) && CAMPOS_TRABAJO_TALLER.some((c) => a[c] !== p[c]);
+    return a && a !== p && !diaPuesto(a) && !diaPuesto(p) && !repartoTaller(p) && CAMPOS_TRABAJO_TALLER.some((c) => a[c] !== p[c]);
   });
   if (!tocados.length) return despues;
   const primero = primerDiaTaller(hoyIso);
@@ -9166,6 +9166,41 @@ function nombreDiaTaller(iso, hoyIso) {
   return base;
 }
 
+// ===== PEDIDO DIVIDIDO EN VARIOS DÍAS (01/12/2026) =========================
+// Facundo: «un pedido de 6 espejos de 50x100 quiero poder dividirlo en 3
+// listas de 2 espejos por día». En el pedido queda `repartoDias` =
+// [{dia, n}] con los espejos que van cada día, y `repartoHechosAntes` = los
+// que ya estaban embalados al dividirlo. Si la cuenta no cierra (cambiaron la
+// cantidad después), no vale y el pedido vuelve al reparto automático.
+function repartoTaller(pedido) {
+  const lista = Array.isArray(pedido?.repartoDias) ? pedido.repartoDias : [];
+  const porDia = new Map();
+  lista.forEach((x) => {
+    const dia = String(x?.dia || "");
+    const n = Math.max(0, Math.floor(Number(x?.n) || 0));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dia) && n > 0) porDia.set(dia, (porDia.get(dia) || 0) + n);
+  });
+  if (!porDia.size) return null;
+  const dias = [...porDia.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([dia, n]) => ({ dia, n }));
+  const antes = Math.max(0, Math.floor(Number(pedido.repartoHechosAntes) || 0));
+  const cant = Math.max(1, Number(pedido.cant) || 1);
+  if (antes + dias.reduce((t, x) => t + x.n, 0) !== cant) return null;
+  return { dias, antes };
+}
+// La propuesta pareja: «porDia» espejos en cada uno de los días, en orden,
+// hasta completar. El último día lleva lo que sobra.
+function repartoParejo(total, porDia, dias) {
+  const filas = [];
+  let quedan = Math.max(0, Math.floor(Number(total) || 0));
+  const n = Math.max(1, Math.floor(Number(porDia) || 1));
+  for (let i = 0; i < (dias || []).length && quedan > 0; i++) {
+    const k = Math.min(n, quedan);
+    filas.push({ dia: dias[i], n: k });
+    quedan -= k;
+  }
+  return { filas, quedan };
+}
+
 // El plan de UNA lista: "simples", "esm_cortar" o "esm_armar".
 // trabas: los días trabados de esta lista (fecha → ids); por defecto, los
 // guardados. Ver «LISTAS TRABADAS».
@@ -9177,6 +9212,18 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
   const mitad = Math.max(1, Math.ceil(tope / 2));
   const deLaLista = (p) => entraEnPlanTaller(p) && esDeLaPestana(p, listaId);
   const enLista = (pedidos || []).filter(deLaLista);
+  // Los pedidos divididos a mano en varios días (ver repartoTaller): cada día
+  // lleva los espejos que le pusieron y no entran al reparto automático.
+  const enListaIds = new Set(enLista.map((p) => p.id));
+  const conReparto = new Map();
+  if (!listaSinTope(listaId)) {
+    (pedidos || []).forEach((p) => {
+      if (!p || p.estado === "Cancelado" || p.estado === "Sin pasar a fábrica" || !esDeLaPestanaOriginal(p, listaId)) return;
+      const r = repartoTaller(p);
+      if (r) conReparto.set(p.id, { pedido: p, ...r });
+    });
+  }
+  const sumarA = (mapa, dia, x) => { if (!mapa.has(dia)) mapa.set(dia, []); mapa.get(dia).push(x); };
 
   // Lo que ya está cortado y armado se queda clavado en su día esperando el
   // embalado. Sale del reparto: ese trabajo ya lo hicieron, no tiene por qué
@@ -9184,6 +9231,7 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
   const embalarPorDia = new Map();
   const armadosDe = new Map();
   enLista.forEach((p) => {
+    if (conReparto.has(p.id)) return;
     const porDia = porEmbalarPorDia(p);
     if (!porDia.size) return;
     let total = 0, masViejo = "";
@@ -9206,6 +9254,7 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
   // día sí cuenta: si no, el plan rellenaría ese hueco con otro espejo.
   const ocupadoInterior = new Map();
   (pedidos || []).filter((p) => entraEnPlanTaller(p) && esperaEmbalajeInterior(p) && esDeLaPestanaOriginal(p, listaId)).forEach((p) => {
+    if (conReparto.has(p.id)) return;
     const porDia = porEmbalarPorDia(p);
     let total = 0, masViejo = "";
     porDia.forEach((n, diaArmado) => { total += n; if (!masViejo || diaArmado < masViejo) masViejo = diaArmado; });
@@ -9220,6 +9269,7 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
   const pool = [];
   const sinHacerPorDia = new Map();
   enLista.forEach((p) => {
+    if (conReparto.has(p.id)) return;
     const unidades = Math.max(0, unidadesPendientesTaller(p) - (armadosDe.get(p.id) || 0));
     if (unidades <= 0) return;
     const puesto = diaDe(p);
@@ -9240,6 +9290,56 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
       // Metido a mano como extra: entra al día sin ocupar lugar del cupo.
       extra: !!(p.diaTaller && p.diaTallerExtra),
     });
+  });
+  // Los divididos: se recorren sus días en orden y cada día se lleva sus
+  // espejos. Los ya embalados cuentan para los primeros días, después los
+  // armados que esperan el embalado y al final los que faltan hacer. Lo de un
+  // día que ya pasó y no se hizo queda en ese día, SIN HACER, como todo.
+  const repartoDelDia = new Map();
+  const repartoHechos = new Map();
+  const repartoInterior = new Map();
+  let ultimoReparto = "";
+  conReparto.forEach((r, id) => {
+    const p = r.pedido;
+    const cant = Math.max(1, Number(p.cant) || 1);
+    const listo = pedidoEstaListo(p);
+    const pendientes = listo ? 0 : unidadesPendientesTaller(p);
+    let armadosTot = 0;
+    if (!listo) porEmbalarPorDia(p).forEach((n) => { armadosTot += n; });
+    armadosTot = Math.min(armadosTot, pendientes);
+    let hechos = Math.max(0, cant - pendientes - r.antes);
+    let armados = armadosTot;
+    let falta = pendientes - armadosTot;
+    let desde = r.antes;
+    let diaArmados = "";
+    r.dias.forEach(({ dia, n }) => {
+      const fecha = dia < primero ? dia : diaFijadoValido(dia, primero);
+      let k = n;
+      const h = Math.min(k, hechos); hechos -= h; k -= h;
+      const a = Math.min(k, armados); armados -= a; k -= a;
+      const f = Math.min(k, falta); falta -= f;
+      if (h && fecha >= primero) sumarA(repartoHechos, fecha, { pedido: p, unidades: h, clase: claseTaller(p) });
+      if (a && !diaArmados) diaArmados = fecha;
+      if (f) {
+        const item = { pedido: p, clase: claseTaller(p), desde: desde + h + a, unidades: f, total: cant, fijadoAca: true, extra: false, dividido: true };
+        if (fecha < primero) sumarA(sinHacerPorDia, fecha, { ...item, fijadoAca: false, sinHacer: true });
+        else {
+          sumarA(repartoDelDia, fecha, item);
+          if (fecha > ultimoReparto) ultimoReparto = fecha;
+        }
+      }
+      desde += n;
+    });
+    if (armadosTot && diaArmados) {
+      if (!listo && !enListaIds.has(id)) {
+        // Del interior: se embala en «Interior p/embalar», pero ocupa su lugar.
+        ocupadoInterior.set(diaArmados, (ocupadoInterior.get(diaArmados) || 0) + armadosTot);
+        if (diaArmados >= primero) sumarA(repartoInterior, diaArmados, { pedido: p, unidades: armadosTot, clase: claseTaller(p) });
+      } else {
+        sumarA(embalarPorDia, diaArmados, { pedido: p, unidades: armadosTot, clase: claseTaller(p) });
+        armadosDe.set(id, armadosTot);
+      }
+    }
   });
   pool.sort((a, b) => compararPrioridadTaller(a.pedido, b.pedido));
   // Acá había un castigo: lo atrasado se sumaba arriba del día de hoy. Se
@@ -9262,7 +9362,7 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
     return !!d && d > primero;
   };
   const hechosHoy = primero === hoyIso
-    ? (pedidos || []).filter((p) => esDeLaPestanaOriginal(p, listaId) && !eraDeAntes(p) && !esDeDespues(p)).map((p) => ({ pedido: p, unidades: unidadesHechasTallerEl(p, hoyIso), clase: claseTaller(p) })).filter((x) => x.unidades > 0)
+    ? (pedidos || []).filter((p) => esDeLaPestanaOriginal(p, listaId) && !conReparto.has(p.id) && !eraDeAntes(p) && !esDeDespues(p)).map((p) => ({ pedido: p, unidades: unidadesHechasTallerEl(p, hoyIso), clase: claseTaller(p) })).filter((x) => x.unidades > 0)
     : [];
   // Lo terminado antes de su día (24/11/2026, Facundo: «no quiero que se
   // muevan de su lugar cuando lo marcan como cortado o armado o embalado»):
@@ -9273,7 +9373,7 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
   const adelantadosPorDia = new Map();
   const alInteriorPorDia = new Map();
   (pedidos || []).forEach((p) => {
-    if (!p || p.estado === "Cancelado" || yaHechoHoy.has(p.id) || !esDeLaPestanaOriginal(p, listaId)) return;
+    if (!p || p.estado === "Cancelado" || yaHechoHoy.has(p.id) || conReparto.has(p.id) || !esDeLaPestanaOriginal(p, listaId)) return;
     const d = diaDe(p);
     if (!d || d < primero) return;
     const destino = pedidoEstaListo(p) ? adelantadosPorDia : (entraEnPlanTaller(p) && esperaEmbalajeInterior(p)) ? alInteriorPorDia : null;
@@ -9282,7 +9382,9 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
     destino.get(d).push({ pedido: p, unidades: Math.max(1, Number(p.cant) || 1), clase: claseTaller(p) });
   });
 
-  const ultimoFijado = pool.map((x) => x.fijado).filter(Boolean).sort().pop() || primero;
+  repartoHechos.forEach((arr, d) => arr.forEach((x) => sumarA(adelantadosPorDia, d, x)));
+  repartoInterior.forEach((arr, d) => arr.forEach((x) => sumarA(alInteriorPorDia, d, x)));
+  const ultimoFijado = [...pool.map((x) => x.fijado), ultimoReparto].filter(Boolean).sort().pop() || primero;
   const hastaSabado = sabadoDeLaSemana(primero);
   const empezado = (x) => x.restantes < x.unidades;
   const ordenDelDia = (a, b) => (empezado(b) ? 1 : 0) - (empezado(a) ? 1 : 0) || compararPrioridadTaller(a.pedido, b.pedido);
@@ -9339,6 +9441,8 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
       else if (x.restantes <= lim) tomar(x, x.restantes, false);
     };
 
+    // Lo dividido a mano: los espejos que le pusieron a este día, sí o sí.
+    (repartoDelDia.get(fecha) || []).forEach((it) => { items.push({ ...it }); usados += it.unidades; });
     // 0) Lo fijado a mano para este día va sí o sí (un pedido grande, hasta
     //    10 ese día; lo que sobra sigue en los días siguientes).
     quedan.filter((x) => x.fijado === fecha).forEach((x) => {
@@ -20459,6 +20563,81 @@ function cuandoCorto(f) {
   if (Number.isNaN(d.getTime())) return "";
   return d.toLocaleDateString("es-AR", { day: "numeric", month: "short" }) + (String(f).length > 10 ? ` · ${d.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })}` : "");
 }
+// «Dividir en varios días»: cuántos por día y desde cuándo, y cada día se
+// puede tocar a mano. Tiene que sumar justo lo que falta hacer.
+function DividirEnDiasModal({ pedido, faltan, dias, onGuardar, onQuitar, onCerrar }) {
+  const actual = repartoTaller(pedido);
+  const libres = dias.filter((d) => !d.bloqueado).map((d) => d.fecha);
+  const [porDia, setPorDia] = useState(() => Math.max(1, Math.min(2, faltan - 1)));
+  const [desde, setDesde] = useState(() => libres[0] || "");
+  const proponer = (n, d) => repartoParejo(faltan, n, libres.filter((f) => f >= d)).filas;
+  const [filas, setFilas] = useState(() => proponer(porDia, desde));
+  const suma = filas.reduce((t, f) => t + (Math.floor(Number(f.n) || 0)), 0);
+  const repetido = new Set(filas.map((f) => f.dia)).size !== filas.length;
+  const vacio = filas.some((f) => !f.dia || !(Number(f.n) > 0));
+  const puedeGuardar = filas.length > 0 && suma === faltan && !repetido && !vacio;
+  const etiqueta = (fecha) => dias.find((d) => d.fecha === fecha)?.label || fecha;
+  const cambiarPorDia = (v) => { const n = Math.max(1, Math.min(faltan, Math.floor(Number(v) || 1))); setPorDia(n); setFilas(proponer(n, desde)); };
+  const cambiarDesde = (d) => { setDesde(d); setFilas(proponer(porDia, d)); };
+  const cambiarFila = (i, campo, valor) => setFilas((prev) => prev.map((f, k) => (k === i ? { ...f, [campo]: campo === "n" ? Math.max(0, Math.floor(Number(valor) || 0)) : valor } : f)));
+  const quitarFila = (i) => setFilas((prev) => prev.filter((_, k) => k !== i));
+  const sumarFila = () => {
+    const usados = new Set(filas.map((f) => f.dia));
+    const ultimo = filas.length ? filas[filas.length - 1].dia : "";
+    const sig = libres.find((f) => f > ultimo && !usados.has(f)) || libres.find((f) => !usados.has(f)) || "";
+    setFilas((prev) => [...prev, { dia: sig, n: Math.max(1, faltan - suma) }]);
+  };
+  return (
+    <div className="dg-overlay" onClick={onCerrar}>
+      <div className="dg-modal dg-dividir-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="dg-modal-head">
+          <div className="dg-modal-title">Dividir en varios días · #{pedido.orden} {pedido.cliente || ""}</div>
+          <button className="dg-icon-btn" onClick={onCerrar} aria-label="Cerrar"><X size={18} /></button>
+        </div>
+        <p className="dg-dividir-resumen">
+          <b>{medidaEspejo(pedido)}</b> · {pedido.forma} · {pedido.tipo} — faltan hacer <b>{faltan}</b> de {Math.max(1, Number(pedido.cant) || 1)}
+        </p>
+        {actual && (
+          <p className="dg-dividir-actual">Ahora está dividido: {actual.dias.map((d) => `${d.n} el ${etiqueta(d.dia).replace(/^(Hoy|Mañana) · /, "").toLowerCase()}`).join(" · ")}</p>
+        )}
+        <div className="dg-dividir-arriba">
+          <label>Espejos por día
+            <input type="number" min={1} max={faltan} value={porDia} onChange={(e) => cambiarPorDia(e.target.value)} />
+          </label>
+          <label>Desde
+            <select value={desde} onChange={(e) => cambiarDesde(e.target.value)}>
+              {dias.map((d) => <option key={d.fecha} value={d.fecha} disabled={d.bloqueado}>{d.label}{d.trabado ? " (trabada)" : ""}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="dg-dividir-filas">
+          {filas.map((f, i) => (
+            <div className="dg-dividir-fila" key={i}>
+              <select value={f.dia} onChange={(e) => cambiarFila(i, "dia", e.target.value)} aria-label={`Día ${i + 1}`}>
+                {!f.dia && <option value="">Elegí un día</option>}
+                {dias.map((d) => <option key={d.fecha} value={d.fecha} disabled={d.bloqueado || (d.fecha !== f.dia && filas.some((o) => o.dia === d.fecha))}>{d.label}{d.trabado ? " (trabada)" : ""}</option>)}
+              </select>
+              <input type="number" min={1} max={faltan} value={f.n} onChange={(e) => cambiarFila(i, "n", e.target.value)} aria-label={`Espejos del día ${i + 1}`} />
+              <span className="dg-dividir-u">{Number(f.n) === 1 ? "espejo" : "espejos"}</span>
+              {filas.length > 1 && <button type="button" className="dg-icon-btn" onClick={() => quitarFila(i)} aria-label="Quitar este día"><X size={14} /></button>}
+            </div>
+          ))}
+          <button type="button" className="dg-btn-ghost dg-mini-btn dg-dividir-mas" onClick={sumarFila}>+ Otro día</button>
+        </div>
+        <p className={`dg-dividir-suma ${suma === faltan ? "dg-dividir-ok" : "dg-dividir-mal"}`}>
+          {suma === faltan ? `Suman ${suma} de ${faltan}` : suma < faltan ? `Suman ${suma}: faltan ${faltan - suma}` : `Suman ${suma}: sobran ${suma - faltan}`}
+          {repetido ? " · hay un día repetido" : ""}
+        </p>
+        <div className="dg-modal-acciones dg-dividir-acciones">
+          {actual && <button type="button" className="dg-btn-ghost" onClick={onQuitar}>Quitar la división</button>}
+          <button type="button" className="dg-btn-ghost" onClick={onCerrar}>Cancelar</button>
+          <button type="button" className="dg-btn-primary" disabled={!puedeGuardar} onClick={() => onGuardar(filas)}>Guardar</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function QuienPasoModal({ pedido, auditoria, onCerrar }) {
   const [registros, setRegistros] = useState(auditoria || []);
   const [buscando, setBuscando] = useState(false);
@@ -20725,7 +20904,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     if (trabado && !soyEditorUnico) return;
     const quien = session?.nombre || (session?.role === "admin" ? "Administrador" : "Fábrica");
     onChange(pedidos.map((x) => (x.id === pedidoId
-      ? { ...x, diaTaller: dia, diaTallerPor: quien, diaTallerExtra: trabado, diaPlan: "" }
+      ? { ...x, diaTaller: dia, diaTallerPor: quien, diaTallerExtra: trabado, diaPlan: "", repartoDias: [], repartoHechosAntes: 0 }
       : x)));
     setDiasAbiertos((prev) => new Set(prev).add(dia));
     if (onRegistrar) onRegistrar("Trajo un espejo demorado a un día",
@@ -20739,11 +20918,38 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     const quien = session?.nombre || (session?.role === "admin" ? "Administrador" : "Fábrica");
     const extra = !!dia && !!comoExtra;
     onChange(pedidos.map((x) => (x.id === pedidoId
-      ? { ...x, diaTaller: dia || "", diaTallerPor: dia ? quien : "", diaTallerExtra: extra, diaPlan: "" }
+      ? { ...x, diaTaller: dia || "", diaTallerPor: dia ? quien : "", diaTallerExtra: extra, diaPlan: "", repartoDias: [], repartoHechosAntes: 0 }
       : x)));
     if (dia) setDiasAbiertos((prev) => new Set(prev).add(dia));
     if (onRegistrar) onRegistrar(extra ? "Sumó un espejo extra a un día" : "Movió un espejo de día",
       `#${p.orden} — ${p.cliente} — ${dia ? nombreDiaTaller(dia, isoLocal(new Date())) : "reparto automático"}${extra ? " (extra, arriba del cupo)" : ""}`);
+  }
+  // Dividir un pedido de varios espejos iguales en varios días (01/12/2026).
+  const [dividiendo, setDividiendo] = useState(null);
+  const puedeDividir = (p) => canEdit && (session?.role === "admin" || soyEditorUnico)
+    && pestanaTaller(p) === "simples" && (Number(p.cant) || 1) > 1
+    && (unidadesPendientesTaller(p) >= 2 || !!repartoTaller(p));
+  function guardarDivision(id, filas) {
+    const p = pedidos.find((x) => x.id === id);
+    if (!p || !filas?.length) return;
+    const cant = Math.max(1, Number(p.cant) || 1);
+    const faltan = unidadesPendientesTaller(p);
+    const quien = session?.nombre || (session?.role === "admin" ? "Administrador" : "Fábrica");
+    const reparto = filas.map((f) => ({ dia: f.dia, n: Math.floor(Number(f.n) || 0) })).filter((f) => f.n > 0);
+    onChange(pedidos.map((x) => (x.id === id
+      ? { ...x, repartoDias: reparto, repartoHechosAntes: Math.max(0, cant - faltan), repartoPor: quien, diaTaller: "", diaTallerPor: "", diaTallerExtra: false, diaPlan: "" }
+      : x)));
+    setDiasAbiertos((prev) => { const n = new Set(prev); reparto.forEach((f) => n.add(f.dia)); return n; });
+    setDividiendo(null);
+    if (onRegistrar) onRegistrar("Dividió un pedido en varios días",
+      `#${p.orden} — ${p.cliente} — ${reparto.map((f) => `${f.n} el ${nombreDiaTaller(f.dia, isoLocal(new Date())).replace(/^(Hoy|Mañana) · /, "").toLowerCase()}`).join(", ")}`);
+  }
+  function quitarDivision(id) {
+    const p = pedidos.find((x) => x.id === id);
+    if (!p) return;
+    onChange(pedidos.map((x) => (x.id === id ? { ...x, repartoDias: [], repartoHechosAntes: 0, repartoPor: "", diaPlan: "" } : x)));
+    setDividiendo(null);
+    if (onRegistrar) onRegistrar("Quitó la división en días", `#${p.orden} — ${p.cliente} — vuelve al reparto automático`);
   }
   // Se le anota a cada espejo el día que le tocó, una sola vez, el día que le
   // toca. Así la lista de un día no se rearma sola a la mañana siguiente: lo
@@ -20763,7 +20969,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     ["simples", "esm_cortar"].forEach((id) => {
       const dia = planTaller(pedidos, hoyTaller, id).find((d) => d.fecha === hoy);
       (dia?.items || []).forEach((x) => {
-        if (!diaPuesto(x.pedido) && !diasYaEscritos.current.has(x.pedido.id)) sinDia.add(x.pedido.id);
+        if (!diaPuesto(x.pedido) && !repartoTaller(x.pedido) && !diasYaEscritos.current.has(x.pedido.id)) sinDia.add(x.pedido.id);
       });
     });
     if (!sinDia.size) return;
@@ -21030,6 +21236,17 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     onChange(pedidos.map((x) => (x.id === id ? volverUnPaso(x) : x)));
     if (onRegistrar) onRegistrar("Volvió un paso", `#${p.orden} — ${p.cliente || "Sin nombre"} — deshizo «${u.etiqueta}»`);
   }
+  const ventanaDividir = dividiendo ? (() => {
+    const p = pedidos.find((x) => x.id === dividiendo.id) || dividiendo;
+    const dias = proximosDiasTaller(hoyTaller, 12).map((fecha) => {
+      const traba = trabasTaller?.[claveTraba("simples", fecha)];
+      const trabado = traba?.estado === "trabada";
+      const yaEstaba = Array.isArray(traba?.ids) && traba.ids.includes(p.id);
+      return { fecha, label: nombreDiaTaller(fecha, hoyTaller), trabado, bloqueado: trabado && !soyEditorUnico && !yaEstaba };
+    });
+    return <DividirEnDiasModal pedido={p} faltan={unidadesPendientesTaller(p)} dias={dias}
+      onGuardar={(filas) => guardarDivision(p.id, filas)} onQuitar={() => quitarDivision(p.id)} onCerrar={() => setDividiendo(null)} />;
+  })() : null;
   const ventanaQuienPaso = quienPaso ? <QuienPasoModal pedido={pedidos.find((x) => x.id === quienPaso.id) || quienPaso} auditoria={auditoria} onCerrar={() => setQuienPaso(null)} /> : null;
   function reabrirProduccion(id) { setMenuAbierto(null); setPedidoParaReabrir(id); }
   function confirmarReabrirProduccion(motivo, etapaElegida) {
@@ -21309,6 +21526,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                       <div className="dg-fab-menu">
                         {pasoParaVolver(p) && <button onClick={() => volverPasoFabrica(p.id)}><Undo2 size={13} /> Volver un paso <small>({pasoParaVolver(p).etiqueta})</small></button>}
                         {esAdmin && <button onClick={() => { setMenuAbierto(null); setQuienPaso(p); }}><User size={13} /> ¿Quién lo pasó?</button>}
+                        {puedeDividir(p) && <button onClick={() => { setMenuAbierto(null); setDividiendo(p); }}><CalendarDays size={13} /> {repartoTaller(p) ? "Cambiar la división en días" : "Dividir en varios días"}</button>}
                         {terminado && (perUnidad
                           ? <button onClick={() => reabrirUnidad(p.id, unidad - 1)}><RotateCcw size={13} /> Reabrir esta unidad</button>
                           : <button onClick={() => reabrirProduccion(p.id)}><RotateCcw size={13} /> Reabrir producción</button>)}
@@ -21387,7 +21605,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
       </div>
     );
   };
-  const renderMultiCard = (p, cant) => {
+  const renderMultiCard = (p, cant, delDia) => {
     const unids = unidadesDePedido(p);
     const hechos = (n) => unids.filter((u) => unidadPasosCompletados(u) >= n).length;
     const enPaso = (n) => unids.filter((u) => unidadPasosCompletados(u) === n).length;
@@ -21417,6 +21635,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
             <div className="dg-fab-multi-l1">
               <span className="dg-fab-orden">{p.orden}</span>
               <span className="dg-fab-cliente">{p.cliente || "Sin nombre"}{esperaAcuseFabrica(p) && <span className="dg-pedido-flag dg-flag-nuevo">NUEVO</span>}{esUrgente(p) && <span className="dg-pedido-flag">{p.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}</span>
+              {delDia && delDia.partes > 1 && <span className="dg-fab-multi-parte">Este día: {delDia.unidades} de {cant}</span>}
               <span className="dg-fab-multi-resumen">{resumen}</span>
             </div>
             <div className="dg-fab-multi-l2">
@@ -21517,6 +21736,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                       <div className="dg-fab-menu">
                         {pasoParaVolver(p) && <button type="button" onClick={() => volverPasoFabrica(p.id)}><Undo2 size={13} /> Volver un paso <small>({pasoParaVolver(p).etiqueta})</small></button>}
                         {esAdmin && <button type="button" onClick={() => { setMenuAbierto(null); setQuienPaso(p); }}><User size={13} /> ¿Quién lo pasó?</button>}
+                        {puedeDividir(p) && <button type="button" onClick={() => { setMenuAbierto(null); setDividiendo(p); }}><CalendarDays size={13} /> {repartoTaller(p) ? "Cambiar la división en días" : "Dividir en varios días"}</button>}
                         {(p.demorado || puedeDemorarseEnTaller(p)) && <button type="button" onClick={() => toggleDemorado(p.id)}><AlertTriangle size={13} /> {p.demorado ? "Quitar demora" : "Marcar demorado"}</button>}
                         <button type="button" onClick={() => cancelar(p.id)}><XCircle size={13} /> Cancelar pedido</button>
                         {puedeBorrar && <button type="button" className="dg-fab-menu-danger" onClick={() => borrar(p.id)}><Trash2 size={13} /> Borrar</button>}
@@ -21665,7 +21885,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
             const p = x.pedido;
             const cant = Math.max(1, Number(p.cant) || 1);
             if (cant <= 1) return [renderCard(p, 1, 1)];
-            if (esPedidoMultiUnidad(p)) return [renderMultiCard(p, cant)];
+            if (esPedidoMultiUnidad(p)) return [renderMultiCard(p, cant, x)];
             return Array.from({ length: x.unidades }, (_, i) => renderCard(p, x.desde + i + 1, cant));
           };
           const lunesDe = (iso) => { const [y, m, d] = iso.split("-").map(Number); const f = new Date(y, m - 1, d); return isoLocal(new Date(y, m - 1, d - ((f.getDay() + 6) % 7))); };
@@ -22133,6 +22353,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
         />
       )}
       {ventanaQuienPaso}
+      {ventanaDividir}
       {pedidoParaReabrir && (
         <ModalMotivo
           titulo="¿Por qué hay que rehacerlo?"
@@ -26879,6 +27100,21 @@ function Style() {
       .dg-envio-costo > input { width:100%; min-width:0; }
       .dg-envio-checks { display:flex; flex-wrap:wrap; gap:6px 18px; }
       .dg-quien-modal { max-width:440px; }
+      .dg-dividir-modal { max-width:470px; }
+      .dg-dividir-resumen { margin:2px 0 10px; font-size:13px; color:var(--dg-text-dim); }
+      .dg-dividir-actual { margin:0 0 10px; font-size:12px; padding:8px 10px; border-radius:9px; background:rgba(var(--dg-accent-rgb),.10); color:var(--dg-text); }
+      .dg-dividir-arriba { display:grid; grid-template-columns: 120px 1fr; gap:10px; margin-bottom:12px; }
+      .dg-dividir-arriba label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--dg-text-faint); font-weight:600; }
+      .dg-dividir-modal input, .dg-dividir-modal select { font:inherit; font-size:16px; padding:7px 9px; border-radius:9px; border:1px solid rgba(var(--dg-line-rgb),.2); background:var(--dg-surface); color:var(--dg-text); min-width:0; }
+      .dg-dividir-filas { display:flex; flex-direction:column; gap:8px; }
+      .dg-dividir-fila { display:grid; grid-template-columns: 1fr 70px auto 32px; gap:8px; align-items:center; }
+      .dg-dividir-u { font-size:12px; color:var(--dg-text-faint); }
+      .dg-dividir-mas { align-self:flex-start; }
+      .dg-dividir-suma { margin:12px 0 0; font-size:13px; font-weight:700; }
+      .dg-dividir-ok { color:var(--dg-ok, #3C9A5F); }
+      .dg-dividir-mal { color:var(--dg-danger); }
+      .dg-dividir-acciones { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-top:14px; }
+      .dg-fab-multi-parte { font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; background:rgba(var(--dg-accent-rgb),.14); color:var(--dg-accent); white-space:nowrap; }
       .dg-quien-lista { list-style:none; margin:4px 0 0; padding:0; display:flex; flex-direction:column; gap:12px; }
       .dg-quien-lista li { display:flex; flex-direction:column; gap:2px; padding:10px 12px; border-radius:10px; background:rgba(var(--dg-line-rgb),.05); border:1px solid rgba(var(--dg-line-rgb),.1); }
       .dg-quien-lista li span { font-size:11px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--dg-text-dim); }
