@@ -9185,7 +9185,34 @@ function repartoTaller(pedido) {
   const antes = Math.max(0, Math.floor(Number(pedido.repartoHechosAntes) || 0));
   const cant = Math.max(1, Number(pedido.cant) || 1);
   if (antes + dias.reduce((t, x) => t + x.n, 0) !== cant) return null;
-  return { dias, antes };
+  // Qué espejos (por número) son de cada día (`espejos` en cada día, desde el
+  // 01/12/2026: así cada día es como un pedido aparte y marcar en la tarjeta
+  // de un día no toca los de otro). Si no está o no cierra, se asignan en
+  // orden: los más avanzados a los primeros días.
+  const guardados = new Map();
+  lista.forEach((x) => { if (Array.isArray(x?.espejos)) guardados.set(String(x.dia || ""), x.espejos.map(Number)); });
+  const usados = new Set();
+  const validos = dias.every((d) => {
+    const e = guardados.get(d.dia);
+    if (!e || e.length !== d.n) return false;
+    return e.every((i) => Number.isInteger(i) && i >= 0 && i < cant && !usados.has(i) && usados.add(i));
+  });
+  if (validos) return { dias: dias.map((d) => ({ ...d, espejos: guardados.get(d.dia) })), antes };
+  const orden = ordenEspejosParaRepartir(pedido).slice(antes);
+  let k = 0;
+  return { dias: dias.map((d) => { const espejos = orden.slice(k, k + d.n); k += d.n; return { ...d, espejos }; }), antes };
+}
+// Los espejos del pedido, los más avanzados primero (a igual paso, por número).
+function ordenEspejosParaRepartir(pedido) {
+  const unidades = unidadesDePedido(pedido);
+  return unidades.map((u, i) => ({ i, c: unidadPasosCompletados(u) })).sort((a, b) => b.c - a.c || a.i - b.i).map((x) => x.i);
+}
+// La parte de un día: qué espejos le tocan ese día. null si no está dividido
+// o ese día no tiene espejos del pedido.
+function parteDelDiaReparto(pedido, fecha) {
+  const r = fecha ? repartoTaller(pedido) : null;
+  if (!r) return null;
+  return r.dias.find((d) => d.dia === fecha) || null;
 }
 // La propuesta pareja: «porDia» espejos en cada uno de los días, en orden,
 // hasta completar. El último día lleva lo que sobra.
@@ -9301,45 +9328,35 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
   let ultimoReparto = "";
   conReparto.forEach((r, id) => {
     const p = r.pedido;
-    const cant = Math.max(1, Number(p.cant) || 1);
     const listo = pedidoEstaListo(p);
-    const pendientes = listo ? 0 : unidadesPendientesTaller(p);
+    const unidades = unidadesDePedido(p);
     let armadosTot = 0;
-    if (!listo) porEmbalarPorDia(p).forEach((n) => { armadosTot += n; });
-    armadosTot = Math.min(armadosTot, pendientes);
-    let hechos = Math.max(0, cant - pendientes - r.antes);
-    let armados = armadosTot;
-    let falta = pendientes - armadosTot;
-    let desde = r.antes;
-    let diaArmados = "";
-    r.dias.forEach(({ dia, n }) => {
+    r.dias.forEach(({ dia, espejos }) => {
       const fecha = dia < primero ? dia : diaFijadoValido(dia, primero);
-      let k = n;
-      const h = Math.min(k, hechos); hechos -= h; k -= h;
-      const a = Math.min(k, armados); armados -= a; k -= a;
-      const f = Math.min(k, falta); falta -= f;
+      const deEste = espejos.map((i) => unidades[i]).filter(Boolean);
+      const h = listo ? deEste.length : deEste.filter((u) => u.etapa === "embalado").length;
+      const a = listo ? 0 : deEste.filter((u) => esperaElEmbalado(u)).length;
+      const f = Math.max(0, deEste.length - h - a);
       if (h && fecha >= primero) sumarA(repartoHechos, fecha, { pedido: p, unidades: h, clase: claseTaller(p) });
-      if (a && !diaArmados) diaArmados = fecha;
+      if (a) {
+        armadosTot += a;
+        if (!enListaIds.has(id)) {
+          // Del interior: se embala en «Interior p/embalar», pero ocupa su lugar.
+          ocupadoInterior.set(fecha, (ocupadoInterior.get(fecha) || 0) + a);
+          if (fecha >= primero) sumarA(repartoInterior, fecha, { pedido: p, unidades: a, clase: claseTaller(p) });
+        } else sumarA(embalarPorDia, fecha, { pedido: p, unidades: a, clase: claseTaller(p) });
+      }
       if (f) {
-        const item = { pedido: p, clase: claseTaller(p), desde: desde + h + a, unidades: f, total: cant, fijadoAca: true, extra: false, dividido: true };
-        if (fecha < primero) sumarA(sinHacerPorDia, fecha, { ...item, fijadoAca: false, sinHacer: true });
+        // Como un pedido aparte: sin «parte 2 de 3», con la cantidad de ese día.
+        const item = { pedido: p, clase: claseTaller(p), desde: 0, unidades: f, total: espejos.length, fijadoAca: false, extra: false, dividido: true };
+        if (fecha < primero) sumarA(sinHacerPorDia, fecha, { ...item, sinHacer: true });
         else {
           sumarA(repartoDelDia, fecha, item);
           if (fecha > ultimoReparto) ultimoReparto = fecha;
         }
       }
-      desde += n;
     });
-    if (armadosTot && diaArmados) {
-      if (!listo && !enListaIds.has(id)) {
-        // Del interior: se embala en «Interior p/embalar», pero ocupa su lugar.
-        ocupadoInterior.set(diaArmados, (ocupadoInterior.get(diaArmados) || 0) + armadosTot);
-        if (diaArmados >= primero) sumarA(repartoInterior, diaArmados, { pedido: p, unidades: armadosTot, clase: claseTaller(p) });
-      } else {
-        sumarA(embalarPorDia, diaArmados, { pedido: p, unidades: armadosTot, clase: claseTaller(p) });
-        armadosDe.set(id, armadosTot);
-      }
-    }
+    if (armadosTot && enListaIds.has(id)) armadosDe.set(id, armadosTot);
   });
   pool.sort((a, b) => compararPrioridadTaller(a.pedido, b.pedido));
   // Acá había un castigo: lo atrasado se sumaba arriba del día de hoy. Se
@@ -9504,9 +9521,10 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
   dias.forEach((d) => d.items.forEach((i) => {
     const lista = diasDe.get(i.pedido.id);
     const k = lista.indexOf(d.fecha);
-    i.parte = k + 1;
-    i.partes = lista.length;
-    i.sigue = lista[k + 1] || "";
+    // Lo dividido a mano se muestra como un pedido aparte en cada día.
+    i.parte = i.dividido ? 1 : k + 1;
+    i.partes = i.dividido ? 1 : lista.length;
+    i.sigue = i.dividido ? "" : lista[k + 1] || "";
     delete i.x;
   }));
   return dias;
@@ -20935,7 +20953,12 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     const cant = Math.max(1, Number(p.cant) || 1);
     const faltan = unidadesPendientesTaller(p);
     const quien = session?.nombre || (session?.role === "admin" ? "Administrador" : "Fábrica");
-    const reparto = filas.map((f) => ({ dia: f.dia, n: Math.floor(Number(f.n) || 0) })).filter((f) => f.n > 0);
+    // Los que faltan, los más avanzados primero: van a los primeros días.
+    const libres = ordenEspejosParaRepartir(p).filter((i) => unidadesDePedido(p)[i]?.etapa !== "embalado");
+    let k = 0;
+    const reparto = filas.map((f) => ({ dia: f.dia, n: Math.floor(Number(f.n) || 0) })).filter((f) => f.n > 0)
+      .sort((a, b) => a.dia.localeCompare(b.dia))
+      .map((f) => { const espejos = libres.slice(k, k + f.n); k += f.n; return { ...f, espejos }; });
     onChange(pedidos.map((x) => (x.id === id
       ? { ...x, repartoDias: reparto, repartoHechosAntes: Math.max(0, cant - faltan), repartoPor: quien, diaTaller: "", diaTallerPor: "", diaTallerExtra: false, diaPlan: "" }
       : x)));
@@ -21315,7 +21338,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     if (onRegistrar && pedidoActual && labelPaso) onRegistrar("Actualizó producción", `#${pedidoActual.orden} — ${pedidoActual.cliente} — unidad ${idx + 1} · ${labelPaso}`);
   }
   // Avanza de golpe `cantidad` unidades que están justo en el paso anterior a `pasoId`.
-  function avanzarUnidadesBulk(id, pasoId, cantidad) {
+  function avanzarUnidadesBulk(id, pasoId, cantidad, soloEstos) {
     const ahora = new Date().toISOString();
     const responsable = session?.nombre || (session?.role === "admin" ? "Administrador" : "Fábrica");
     const destinoIdx = PRODUCCION_PASOS.findIndex((paso) => paso.id === pasoId);
@@ -21329,6 +21352,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
       const unids = unidadesDePedido(p).map((u) => ({ ...u }));
       let restan = cantidad;
       for (let i = 0; i < unids.length && restan > 0; i++) {
+        if (soloEstos && !soloEstos.includes(i)) continue;
         if (unidadPasosCompletados(unids[i]) === destinoIdx) {
           unids[i] = { ...unids[i], etapa: paso.id, [paso.fechaCampo]: ahora, [paso.responsableCampo]: responsable };
           restan--; movidas++;
@@ -21605,8 +21629,15 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
       </div>
     );
   };
-  const renderMultiCard = (p, cant, delDia) => {
-    const unids = unidadesDePedido(p);
+  const renderMultiCard = (p, cant, fechaDia) => {
+    // Pedido dividido en días: en cada día la tarjeta es como un pedido
+    // aparte, con sus espejos y nada más (01/12/2026).
+    const parteDia = parteDelDiaReparto(p, fechaDia);
+    const todas = unidadesDePedido(p);
+    const indices = parteDia ? parteDia.espejos : todas.map((_, i) => i);
+    const unids = indices.map((i) => todas[i]);
+    if (parteDia) cant = indices.length;
+    const claveTarjeta = parteDia ? `${p.id}|${fechaDia}` : p.id;
     const hechos = (n) => unids.filter((u) => unidadPasosCompletados(u) >= n).length;
     const enPaso = (n) => unids.filter((u) => unidadPasosCompletados(u) === n).length;
     const cortados = hechos(1), armados = hechos(2), embalados = hechos(3);
@@ -21615,8 +21646,8 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     const procesoInfo = TALLER_MODELOS.find((item) => item.id === pedidoProcesoTaller(p));
     const funciones = funcionesPedido(p, true);
     const observaciones = detalleFabrica(p);
-    const abierto = multiAbierto.has(p.id);
-    const menuOpen = menuAbierto === p.id;
+    const abierto = multiAbierto.has(claveTarjeta);
+    const menuOpen = menuAbierto === claveTarjeta;
     const resumen = cortados < cant ? `cortados ${cortados}/${cant}`
       : armados < cant ? `armados ${armados}/${cant}`
       : embalados < cant ? `embalados ${embalados}/${cant}`
@@ -21627,15 +21658,14 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
       { id: "embalado", hecho: "Embalados", pasado: "embalaron", n: 3 },
     ];
     return (
-      <div className={`dg-fab-card dg-fab-multi dg-fab-${entrega.clase} ${terminado ? "dg-fab-terminado" : ""} ${menuOpen ? "dg-fab-card-menu" : ""}`} key={p.id}>
+      <div className={`dg-fab-card dg-fab-multi dg-fab-${entrega.clase} ${terminado ? "dg-fab-terminado" : ""} ${menuOpen ? "dg-fab-card-menu" : ""}`} key={claveTarjeta}>
         {esEnvioInterior(p) && <FranjaInterior />}
-        <button type="button" className={`dg-fab-multi-head ${abierto ? "dg-fab-multi-abierto" : ""}`} onClick={() => toggleMulti(p.id)}>
+        <button type="button" className={`dg-fab-multi-head ${abierto ? "dg-fab-multi-abierto" : ""}`} onClick={() => toggleMulti(claveTarjeta)}>
           <ChevronRight size={16} className="dg-fab-multi-chevron" />
           <div className="dg-fab-multi-htxt">
             <div className="dg-fab-multi-l1">
               <span className="dg-fab-orden">{p.orden}</span>
               <span className="dg-fab-cliente">{p.cliente || "Sin nombre"}{esperaAcuseFabrica(p) && <span className="dg-pedido-flag dg-flag-nuevo">NUEVO</span>}{esUrgente(p) && <span className="dg-pedido-flag">{p.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}</span>
-              {delDia && delDia.partes > 1 && <span className="dg-fab-multi-parte">Este día: {delDia.unidades} de {cant}</span>}
               <span className="dg-fab-multi-resumen">{resumen}</span>
             </div>
             <div className="dg-fab-multi-l2">
@@ -21690,7 +21720,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                     </div>
                     <div className="dg-fab-multi-barra"><i style={{ width: `${Math.round((done / cant) * 100)}%` }} /></div>
                     {canEdit && listas > 0 && (
-                      <MultiPasoControl max={listas} pasado={paso.pasado} onMarcar={(qty) => avanzarUnidadesBulk(p.id, paso.id, qty)} />
+                      <MultiPasoControl max={listas} pasado={paso.pasado} onMarcar={(qty) => avanzarUnidadesBulk(p.id, paso.id, qty, parteDia ? indices : null)} />
                     )}
                     {canEdit && listas === 0 && done < cant && k > 0 && (
                       <span className="dg-fab-multi-espera">Primero hay que terminar {PASOS[k - 1].hecho.toLowerCase()}</span>
@@ -21710,8 +21740,8 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                     <div className="dg-fab-multi-uni" key={i}>
                       <span className="dg-fab-multi-uni-n">#{i + 1}</span>
                       <span className="dg-fab-multi-uni-est">{textoDeEspera(pasosDeUnaUnidad(u, p), p)}</span>
-                      {canEdit && sig && <button type="button" className="dg-fab-multi-uni-btn" onClick={() => avanzarUnidad(p.id, i)}><Check size={11} /> {sig.label}</button>}
-                      {canEdit && c >= 3 && <button type="button" className="dg-fab-multi-uni-btn dg-fab-multi-uni-reab" onClick={() => reabrirUnidad(p.id, i)}><RotateCcw size={11} /></button>}
+                      {canEdit && sig && <button type="button" className="dg-fab-multi-uni-btn" onClick={() => avanzarUnidad(p.id, indices[i])}><Check size={11} /> {sig.label}</button>}
+                      {canEdit && c >= 3 && <button type="button" className="dg-fab-multi-uni-btn dg-fab-multi-uni-reab" onClick={() => reabrirUnidad(p.id, indices[i])}><RotateCcw size={11} /></button>}
                     </div>
                   );
                 })}
@@ -21729,7 +21759,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
               </span>
               {canEdit && (
                 <div className="dg-fab-menu-wrap">
-                  <button type="button" className="dg-icon-btn" aria-label="Más acciones" onClick={() => setMenuAbierto(menuOpen ? null : p.id)}><MoreVertical size={16} /></button>
+                  <button type="button" className="dg-icon-btn" aria-label="Más acciones" onClick={() => setMenuAbierto(menuOpen ? null : claveTarjeta)}><MoreVertical size={16} /></button>
                   {menuOpen && (
                     <>
                       <div className="dg-fab-menu-backdrop" onClick={() => setMenuAbierto(null)} />
@@ -21881,11 +21911,11 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
           const coincide = (p) => coincidePedido(p, busqueda);
           // Un pedido repartido en varios días muestra en cada día solo sus unidades
           // (los simples de varias unidades usan la tarjeta de siempre, con su avance).
-          const cartas = (x) => {
+          const cartas = (x, fecha) => {
             const p = x.pedido;
             const cant = Math.max(1, Number(p.cant) || 1);
             if (cant <= 1) return [renderCard(p, 1, 1)];
-            if (esPedidoMultiUnidad(p)) return [renderMultiCard(p, cant, x)];
+            if (esPedidoMultiUnidad(p)) return [renderMultiCard(p, cant, fecha)];
             return Array.from({ length: x.unidades }, (_, i) => renderCard(p, x.desde + i + 1, cant));
           };
           const lunesDe = (iso) => { const [y, m, d] = iso.split("-").map(Number); const f = new Date(y, m - 1, d); return isoLocal(new Date(y, m - 1, d - ((f.getDay() + 6) % 7))); };
@@ -22098,7 +22128,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                     <div className="dg-dia-item-bar">
                                       <span className="dg-dia-item-tipo">Ya armado · solo falta embalarlo{x.unidades > 1 ? ` · ${x.unidades} u.` : ""}</span>
                                     </div>
-                                    {cartas({ ...x, desde: 0, total: Math.max(1, Number(x.pedido.cant) || 1) })}
+                                    {cartas({ ...x, desde: 0, total: Math.max(1, Number(x.pedido.cant) || 1) }, dia.fecha)}
                                   </div>
                                 ))}
                               </div>
@@ -22135,7 +22165,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                   </select>
                                 )}
                               </div>
-                              {cartas(x)}
+                              {cartas(x, dia.fecha)}
                             </div>
                           ))}
                           {puedeOrdenar && !dia.pasado && (() => {
@@ -27114,7 +27144,6 @@ function Style() {
       .dg-dividir-ok { color:var(--dg-ok, #3C9A5F); }
       .dg-dividir-mal { color:var(--dg-danger); }
       .dg-dividir-acciones { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-top:14px; }
-      .dg-fab-multi-parte { font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; background:rgba(var(--dg-accent-rgb),.14); color:var(--dg-accent); white-space:nowrap; }
       .dg-quien-lista { list-style:none; margin:4px 0 0; padding:0; display:flex; flex-direction:column; gap:12px; }
       .dg-quien-lista li { display:flex; flex-direction:column; gap:2px; padding:10px 12px; border-radius:10px; background:rgba(var(--dg-line-rgb),.05); border:1px solid rgba(var(--dg-line-rgb),.1); }
       .dg-quien-lista li span { font-size:11px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--dg-text-dim); }
