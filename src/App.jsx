@@ -947,29 +947,34 @@ function detalleCobroEntrega(pedido) { return textoCobroCliente([pedido]); }
 function detalleCobroEntregaGrupo(items) { return textoCobroCliente(items); }
 // Lo que el flete cobra, lo que se lleva y lo que nos entrega.
 function lineasCobroFlete(items, corto) {
-  // corto = dentro de una tanda: solo qué cobrar; el viaje y lo que nos
-  // entrega van una sola vez, en el resumen del final.
-  const c = cuentaCobroEntrega(items);
+  // corto = dentro de una tanda: lo que nos entrega va una sola vez, en el
+  // resumen del final. El viaje sí va en cada entrega.
+  const base = cuentaCobroEntrega(items);
+  const yaLePagamos = (items || []).some((p) => p && p.fleteLiquidado);
+  const c = yaLePagamos
+    ? { ...base, fleteSeQueda: 0, fleteLePagamos: 0, fleteRinde: base.total, yaLePagamos: true, viajeSinMonto: false }
+    : { ...base, yaLePagamos: false, viajeSinMonto: base.conEnvio && base.viaje <= 0 };
   const lineas = [];
   if (c.total > 0) {
     const partes = [c.saldo > 0 ? `saldo ${money(c.saldo)}` : "", c.envioPendiente > 0 ? `envío ${money(c.envioPendiente)}` : ""].filter(Boolean);
-    const detalle = partes.length > 1 ? ` (${partes.join(" + ")})` : c.saldo === 0 ? " (solo el envío)" : c.sinCargo ? " (saldo; envío sin cargo)" : " (saldo; el envío ya está pagado)";
-    lineas.push(`Cobrar: ${money(c.total)}${c.conEnvio ? detalle : ""}`);
+    const detalle = partes.length > 1 ? ` (${partes.join(" + ")})` : c.saldo === 0 ? " (solo el envío)" : c.sinCargo ? " (saldo; el envío es sin cargo)" : " (saldo; el envío ya lo pagó)";
+    lineas.push(`Cobrar al cliente: ${money(c.total)}${c.conEnvio ? detalle : ""}`);
   } else {
-    lineas.push(c.sinCargo ? "Cobrar: nada, está pagado (envío sin cargo)" : "Cobrar: nada, está pagado");
+    lineas.push(c.sinCargo ? "Cobrar al cliente: nada (ya pagó; el envío es sin cargo)" : "Cobrar al cliente: nada (ya pagó todo)");
   }
-  if (!corto) {
-    if (c.conEnvio && c.viaje > 0) {
+  if (c.conEnvio) {
+    if (c.viaje > 0) {
       let como;
-      if (c.fleteSeQueda > 0 && c.fleteLePagamos > 0) como = `te quedás con ${money(c.fleteSeQueda)} de lo cobrado y te pagamos ${money(c.fleteLePagamos)}`;
+      if (c.yaLePagamos) como = "ya te lo pagamos";
+      else if (c.fleteSeQueda > 0 && c.fleteLePagamos > 0) como = `te quedás con ${money(c.fleteSeQueda)} de lo cobrado y te pagamos ${money(c.fleteLePagamos)}`;
       else if (c.fleteSeQueda > 0) como = "lo descontás de lo cobrado";
       else como = "te lo pagamos nosotros";
       lineas.push(`Tu viaje: ${money(c.viaje)} (${como})`);
-    } else if (c.sinCargo) {
-      lineas.push("Tu viaje: te lo pagamos nosotros");
+    } else {
+      lineas.push("Tu viaje: a confirmar");
     }
-    if (c.total > 0) lineas.push(`A entregarnos: ${money(c.fleteRinde)}`);
   }
+  if (!corto && c.total > 0) lineas.push(`A entregarnos: ${money(c.fleteRinde)}`);
   return { lineas, c };
 }
 
@@ -14489,19 +14494,26 @@ function bloqueEntregaPedido(items, i) {
 // queda y cuánto nos entrega. Las salidas cargadas a mano suman a lo que cobra
 // y entrega (el viaje de esas se arregla aparte).
 function sumaDeLaVuelta() {
-  const t = { total: 0, viaje: 0, seQueda: 0, lePagamos: 0, rinde: 0 };
+  const t = { total: 0, viaje: 0, seQueda: 0, lePagamos: 0, yaPagado: 0, rinde: 0, aConfirmar: 0 };
   return {
-    agregar(c) { t.total += c.total; t.viaje += c.viaje; t.seQueda += c.fleteSeQueda; t.lePagamos += c.fleteLePagamos; t.rinde += c.fleteRinde; },
+    agregar(c) {
+      t.total += c.total; t.viaje += c.viaje; t.seQueda += c.fleteSeQueda; t.lePagamos += c.fleteLePagamos; t.rinde += c.fleteRinde;
+      if (c.yaLePagamos) t.yaPagado += c.viaje;
+      if (c.viajeSinMonto) t.aConfirmar += 1;
+    },
     agregarManual(monto) { const n = Number(monto) || 0; t.total += n; t.rinde += n; },
     lineas() {
       const out = ["Resumen", t.total > 0 ? `Total a cobrar: ${money(t.total)}` : "No hay nada para cobrar en esta vuelta."];
       if (t.viaje > 0) {
-        let como;
-        if (t.seQueda > 0 && t.lePagamos > 0) como = `te quedás con ${money(t.seQueda)} de lo cobrado y te pagamos ${money(t.lePagamos)}`;
-        else if (t.seQueda > 0) como = "los descontás de lo cobrado";
-        else como = "te los pagamos nosotros";
-        out.push(`Tus viajes: ${money(t.viaje)} (${como})`);
+        const partes = [
+          t.seQueda > 0 ? `te quedás con ${money(t.seQueda)} de lo cobrado` : "",
+          t.lePagamos > 0 ? `te pagamos ${money(t.lePagamos)}` : "",
+          t.yaPagado > 0 ? `${money(t.yaPagado)} ya te los pagamos` : "",
+        ].filter(Boolean);
+        const como = partes.length > 1 ? `${partes.slice(0, -1).join(", ")} y ${partes[partes.length - 1]}` : partes[0] || "";
+        out.push(`Tus viajes: ${money(t.viaje)}${como ? ` (${como})` : ""}`);
       }
+      if (t.aConfirmar > 0) out.push(`Viajes a confirmar: ${t.aConfirmar}`);
       if (t.total > 0) out.push(`A entregarnos: ${money(t.rinde)}`);
       return out;
     },
@@ -15553,6 +15565,10 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                     <strong>{elegidos.length}</strong> {elegidos.some((f) => f.manual) ? (elegidos.length === 1 ? "salida elegida" : "salidas elegidas") : (elegidos.length === 1 ? "envío elegido" : "envíos elegidos")}
                     {aCobrar > 0 && <small> · {money(aCobrar)} a cobrar</small>}
                     {!nombre && <small className="dg-sel-aviso"> · son de fletes distintos</small>}
+                    {(() => {
+                      const sinMonto = elegidos.filter((f) => !f.manual && lineasCobroFlete(f.items, true).c.viajeSinMonto).length;
+                      return sinMonto > 0 ? <small className="dg-sel-aviso"> · {sinMonto === 1 ? "1 envío no tiene" : `${sinMonto} envíos no tienen`} cargado lo que se lleva el flete (cargalo en «Se lleva»)</small> : null;
+                    })()}
                   </span>
                   {wa && (
                     <a className="dg-btn-primary dg-mini-btn" href={`${wa}?text=${encodeURIComponent(texto)}`} target="_blank" rel="noopener noreferrer">
