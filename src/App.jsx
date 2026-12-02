@@ -7820,6 +7820,15 @@ function fechaEnvioGrabado(pedido) {
 // «2 cm» nunca se corta en dos renglones: el espacio pasa a ser uno que no corta.
 const sinCortarMedidas = (t) => String(t ?? "").replace(/(\d)\s*(cm|mm)\b/gi, "$1\u00A0$2");
 const esRedondoRemito = (forma) => /redond|c[ií]rcul/i.test(String(forma || ""));
+// La forma va en su columna (02/12/2026, Facundo: «si es de puntas curvas
+// también tiene que decir, o si es ovalado»). Con nombre completo.
+function formaRemito(forma) {
+  const f = String(forma || "").trim();
+  if (!f) return "Rectangular";
+  if (esRedondoRemito(f)) return "Redondo";
+  if (/^p\.?\s*curvas$/i.test(f) || /puntas\s*curvas/i.test(f)) return "Puntas curvas";
+  return f;
+}
 function CeldasMedidaRemito({ forma, ancho, alto }) {
   if (esRedondoRemito(forma)) return <td colSpan={2} className="dg-remito-medida">{ancho}Ø Diam.</td>;
   return <><td className="dg-remito-medida">{ancho} cm</td><td className="dg-remito-medida">{alto} cm</td></>;
@@ -7830,7 +7839,7 @@ function lineasRemitoGrabadoDeHoy(orden, hoyIso) {
 function lineaRemitoDesdePedido(p) {
   return {
     cant: Math.max(1, Number(p?.cant) || 1),
-    forma: esRedondoRemito(p?.forma) ? "Redondo" : "Rectangular",
+    forma: p?.forma || "Rectangular",
     ancho: p?.ancho ?? "", alto: p?.alto ?? "",
     pulido: p?.pulido || "No",
     grabado: medidaGrabado(p) === "—" ? "" : medidaGrabado(p),
@@ -7871,7 +7880,9 @@ function AgregarAlRemitoGrabado({ lineas, pedidosParaTraer, canEdit, onAgregar, 
               )}
               <div className="dg-remito-extra-form">
                 <label>Cant.<input type="number" min={1} value={form.cant} onChange={(e) => cambiar("cant", e.target.value)} /></label>
-                <label>Forma<select value={redondo ? "Redondo" : "Rectangular"} onChange={(e) => cambiar("forma", e.target.value)}><option value="Rectangular">Rectangular</option><option value="Redondo">Redondo</option></select></label>
+                <label>Forma<select value={form.forma || "Rectangular"} onChange={(e) => cambiar("forma", e.target.value)}>
+                  {[...new Set([...FORMA_OPTIONS, form.forma].filter(Boolean))].map((f) => <option key={f} value={f}>{formaRemito(f)}</option>)}
+                </select></label>
                 <label>{redondo ? "Diámetro (cm)" : "Ancho (cm)"}<input type="number" min={1} value={form.ancho} onChange={(e) => cambiar("ancho", e.target.value)} /></label>
                 {!redondo && <label>Alto (cm)<input type="number" min={1} value={form.alto} onChange={(e) => cambiar("alto", e.target.value)} /></label>}
                 <label>Pulido<select value={form.pulido} onChange={(e) => cambiar("pulido", e.target.value)}><option value="No">No</option><option value="Sí">Sí</option></select></label>
@@ -7885,7 +7896,7 @@ function AgregarAlRemitoGrabado({ lineas, pedidosParaTraer, canEdit, onAgregar, 
             <ul className="dg-remito-extra-lista">
               {lineas.map((x) => (
                 <li key={x.id}>
-                  <span><b>{x.cant}×</b> {esRedondoRemito(x.forma) ? `${x.ancho}Ø Diam.` : `${x.ancho}×${x.alto} cm`} · pulido {x.pulido || "No"}{x.grabado ? ` · ${x.grabado}` : ""}{x.cliente ? ` · ${x.cliente}` : ""}</span>
+                  <span><b>{x.cant}×</b> {esRedondoRemito(x.forma) ? `${x.ancho}Ø Diam.` : `${x.ancho}×${x.alto} cm · ${formaRemito(x.forma)}`} · pulido {x.pulido || "No"}{x.grabado ? ` · ${x.grabado}` : ""}{x.cliente ? ` · ${x.cliente}` : ""}</span>
                   {canEdit && <button type="button" className="dg-icon-btn" onClick={() => onQuitar(x.id)} aria-label="Quitar del remito"><X size={14} /></button>}
                 </li>
               ))}
@@ -22441,13 +22452,14 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
           <>
             <table className="dg-print-table">
               <thead>
-                <tr><th>Cant.</th><th>Ancho</th><th>Alto</th><th>Pulido</th><th>Grabado</th><th>Cliente</th><th>Fecha</th></tr>
+                <tr><th>Cant.</th><th>Ancho</th><th>Alto</th><th>Forma</th><th>Pulido</th><th>Grabado</th><th>Cliente</th><th>Fecha</th></tr>
               </thead>
               <tbody>
                 {visibles.map((p) => (
                   <tr key={p.id}>
                     <td>{Number(p.cant) || 1}</td>
                     <CeldasMedidaRemito forma={p.forma} ancho={p.ancho} alto={p.alto} />
+                    <td className="dg-remito-medida">{formaRemito(p.forma)}</td>
                     <td>{p.pulido || "No"}</td>
                     <td>{sinCortarMedidas(medidaGrabado(p))}</td>
                     <td>{p.cliente}</td>
@@ -22458,6 +22470,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                   <tr key={x.id}>
                     <td>{Number(x.cant) || 1}</td>
                     <CeldasMedidaRemito forma={x.forma} ancho={x.ancho} alto={x.alto} />
+                    <td className="dg-remito-medida">{formaRemito(x.forma)}</td>
                     <td>{x.pulido || "No"}</td>
                     <td>{sinCortarMedidas(x.grabado || "—")}</td>
                     <td>{x.cliente || ""}</td>
