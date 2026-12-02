@@ -947,25 +947,29 @@ function detalleCobroEntrega(pedido) { return textoCobroCliente([pedido]); }
 function detalleCobroEntregaGrupo(items) { return textoCobroCliente(items); }
 // Lo que el flete cobra, lo que se lleva y lo que nos entrega.
 function lineasCobroFlete(items, corto) {
+  // corto = dentro de una tanda: solo qué cobrar; el viaje y lo que nos
+  // entrega van una sola vez, en el resumen del final.
   const c = cuentaCobroEntrega(items);
   const lineas = [];
   if (c.total > 0) {
     const partes = [c.saldo > 0 ? `saldo ${money(c.saldo)}` : "", c.envioPendiente > 0 ? `envío ${money(c.envioPendiente)}` : ""].filter(Boolean);
-    const detalle = partes.length > 1 ? ` (${partes.join(" + ")})` : c.saldo === 0 ? " (solo el envío)" : c.sinCargo ? " (saldo; el envío es sin cargo para el cliente)" : " (saldo; el envío ya está pagado)";
-    lineas.push(`💵 ${corto ? "COBRAR" : "COBRAR EN LA ENTREGA"}: ${money(c.total)}${c.conEnvio ? detalle : ""}`);
+    const detalle = partes.length > 1 ? ` (${partes.join(" + ")})` : c.saldo === 0 ? " (solo el envío)" : c.sinCargo ? " (saldo; envío sin cargo)" : " (saldo; el envío ya está pagado)";
+    lineas.push(`Cobrar: ${money(c.total)}${c.conEnvio ? detalle : ""}`);
   } else {
-    lineas.push(corto ? "💵 No cobra nada: está pagado." : "💵 No hay que cobrar nada: está todo pagado.");
+    lineas.push(c.sinCargo ? "Cobrar: nada, está pagado (envío sin cargo)" : "Cobrar: nada, está pagado");
   }
-  if (c.conEnvio && c.viaje > 0) {
-    let como;
-    if (c.fleteSeQueda > 0 && c.fleteLePagamos > 0) como = `te quedás con los ${money(c.fleteSeQueda)} del envío y los ${money(c.fleteLePagamos)} que faltan te los pagamos nosotros`;
-    else if (c.fleteSeQueda > 0) como = c.fleteSeQueda === c.envioPendiente ? "te quedás con el envío que cobrás" : `te quedás con ${money(c.fleteSeQueda)} de lo que cobrás`;
-    else como = "te lo pagamos nosotros";
-    lineas.push(`🚚 Tu viaje: ${money(c.viaje)} — ${como}.`);
-  } else if (c.sinCargo) {
-    lineas.push("🚚 El envío es sin cargo para el cliente: tu viaje te lo pagamos nosotros.");
+  if (!corto) {
+    if (c.conEnvio && c.viaje > 0) {
+      let como;
+      if (c.fleteSeQueda > 0 && c.fleteLePagamos > 0) como = `te quedás con ${money(c.fleteSeQueda)} de lo cobrado y te pagamos ${money(c.fleteLePagamos)}`;
+      else if (c.fleteSeQueda > 0) como = "lo descontás de lo cobrado";
+      else como = "te lo pagamos nosotros";
+      lineas.push(`Tu viaje: ${money(c.viaje)} (${como})`);
+    } else if (c.sinCargo) {
+      lineas.push("Tu viaje: te lo pagamos nosotros");
+    }
+    if (c.total > 0) lineas.push(`A entregarnos: ${money(c.fleteRinde)}`);
   }
-  if (c.total > 0) lineas.push(`↩️ Nos entregás: ${money(c.fleteRinde)}`);
   return { lineas, c };
 }
 
@@ -14236,10 +14240,11 @@ function bloqueSalidaManual(m, i) {
   const t = tipoDeSalida(m);
   const cobrar = Number(m.cobrar) || 0;
   return [
-    `${i + 1}) ${t.label.toUpperCase()}: ${m.cliente || "(sin nombre)"}${m.telefono ? ` — ${m.telefono}` : ""}`,
-    `📍 ${[m.direccion, m.piso].filter(Boolean).join(", ") || "(falta la dirección)"}${m.barrio ? ` — ${m.barrio}` : ""}`,
-    `📦 ${m.motivo || t.label} · 🕐 ${m.horario || "a coordinar"}`,
-    cobrar > 0 ? `💵 COBRAR: ${money(cobrar)}` : "💵 No hay que cobrar nada.",
+    `${i + 1}. ${t.label}: ${m.cliente || "(sin nombre)"}${m.telefono ? ` · ${m.telefono}` : ""}`,
+    `${[m.direccion, m.piso].filter(Boolean).join(", ") || "(falta la dirección)"}${m.barrio ? `, ${m.barrio}` : ""}`,
+    `${m.motivo || t.label}`,
+    `Horario: ${m.horario || "a coordinar"}`,
+    cobrar > 0 ? `Cobrar: ${money(cobrar)}` : "Cobrar: nada",
   ].join("\n");
 }
 
@@ -14409,7 +14414,7 @@ function telDeFletero(pedidos, nombre) {
 function mensajeParaElFlete(items, nombreFlete) {
   const lista = items || [];
   const p = lista[0] || {};
-  const hola = nombreFlete ? `Hola ${String(nombreFlete).trim()}!` : "Hola!";
+  const hola = nombreFlete ? `Hola ${String(nombreFlete).trim()}` : "Hola";
   const bultos = lista.reduce((t, x) => t + Math.max(1, Number(x.cant) || 1), 0);
   const medidas = lista
     .map((x) => medidaEspejo(x))
@@ -14418,21 +14423,20 @@ function mensajeParaElFlete(items, nombreFlete) {
   const cobro = lineasCobroFlete(lista, false);
 
   const lineas = [
-    `${hola} Tenemos un envío para coordinar.`,
+    `${hola}, tenemos un envío para coordinar:`,
     "",
-    `📦 ${bultos} ${bultos === 1 ? "espejo" : "espejos"}${medidas ? ` (${medidas})` : ""}`,
-    `👤 ${p.cliente || "(sin nombre)"}${p.celular ? ` — ${p.celular}` : ""}`,
-    `📍 ${donde || "(falta la dirección)"}${p.barrio ? ` — ${p.barrio}` : ""}`,
-    `🕐 Horario: ${p.horarioEntrega || "a coordinar con el cliente"}`,
-    ...(aclaracionEntregaDe(lista) ? [`📝 ${aclaracionEntregaDe(lista)}`] : []),
-    "",
+    `${p.cliente || "(sin nombre)"}${p.celular ? ` · ${p.celular}` : ""}`,
+    `${donde || "(falta la dirección)"}${p.barrio ? `, ${p.barrio.trim()}` : ""}`,
+    `${bultos} ${bultos === 1 ? "espejo" : "espejos"}${medidas ? `: ${medidas}` : ""}`,
+    `Horario: ${p.horarioEntrega || "a coordinar con el cliente"}`,
+    ...(aclaracionEntregaDe(lista) ? [`Nota: ${aclaracionEntregaDe(lista)}`] : []),
     ...cobro.lineas,
     "",
     p.fechaEnvio
       ? `Lo teníamos para el ${fechaLargaCorta(p.fechaEnvio)}. ¿Te queda bien o lo movemos?`
       : "¿Qué día lo podés hacer?",
   ];
-  return lineas.join("\n");
+    return lineas.join("\n");
 }
 
 // Un solo mensaje para varias entregas. Es lo que hacen en la práctica: le
@@ -14445,7 +14449,7 @@ function mensajeParaElFleteVarias(grupos, nombreFlete) {
   if (!lista.length) return "";
   if (lista.length === 1) return mensajeParaElFlete(lista[0], nombreFlete);
 
-  const hola = nombreFlete ? `Hola ${String(nombreFlete).trim()}!` : "Hola!";
+  const hola = nombreFlete ? `Hola ${String(nombreFlete).trim()}` : "Hola";
   const suma = sumaDeLaVuelta();
   const bloques = lista.map((items, i) => {
     const b = bloqueEntregaPedido(items, i);
@@ -14454,7 +14458,7 @@ function mensajeParaElFleteVarias(grupos, nombreFlete) {
   });
 
   return [
-    `${hola} Te paso ${lista.length} entregas para coordinar.`,
+    `${hola}, te paso ${lista.length} entregas para coordinar:`,
     "",
     bloques.join("\n\n"),
     "",
@@ -14472,10 +14476,11 @@ function bloqueEntregaPedido(items, i) {
   const donde = [p.detalleEntrega, p.piso].filter(Boolean).join(", ");
   const cobro = lineasCobroFlete(items, true);
   const texto = [
-    `${i + 1}) ${p.cliente || "(sin nombre)"}${p.celular ? ` — ${p.celular}` : ""}${p.celular2 ? ` / otro: ${p.celular2}` : ""}`,
-    `📍 ${donde || "(falta la dirección)"}${p.barrio ? ` — ${p.barrio}` : ""}`,
-    `📦 ${bultos} ${bultos === 1 ? "espejo" : "espejos"}${medidas ? ` (${medidas})` : ""} · 🕐 ${p.horarioEntrega || "a coordinar"}`,
-    ...(aclaracionEntregaDe(items) ? [`📝 ${aclaracionEntregaDe(items)}`] : []),
+    `${i + 1}. ${p.cliente || "(sin nombre)"}${p.celular ? ` · ${p.celular}` : ""}${p.celular2 ? ` / ${p.celular2}` : ""}`,
+    `${donde || "(falta la dirección)"}${p.barrio ? `, ${p.barrio.trim()}` : ""}`,
+    `${bultos} ${bultos === 1 ? "espejo" : "espejos"}${medidas ? `: ${medidas}` : ""}`,
+    `Horario: ${p.horarioEntrega || "a coordinar"}`,
+    ...(aclaracionEntregaDe(items) ? [`Nota: ${aclaracionEntregaDe(items)}`] : []),
     ...cobro.lineas,
   ].join("\n");
   return { texto, aCobrar: cobro.c.total, c: cobro.c };
@@ -14489,12 +14494,15 @@ function sumaDeLaVuelta() {
     agregar(c) { t.total += c.total; t.viaje += c.viaje; t.seQueda += c.fleteSeQueda; t.lePagamos += c.fleteLePagamos; t.rinde += c.fleteRinde; },
     agregarManual(monto) { const n = Number(monto) || 0; t.total += n; t.rinde += n; },
     lineas() {
-      const out = [t.total > 0 ? `💰 Total a cobrar en la vuelta: ${money(t.total)}` : "💰 No hay que cobrar nada en esta vuelta."];
+      const out = ["Resumen", t.total > 0 ? `Total a cobrar: ${money(t.total)}` : "No hay nada para cobrar en esta vuelta."];
       if (t.viaje > 0) {
-        const partes = [t.seQueda > 0 ? `te quedás con ${money(t.seQueda)} de lo que cobrás` : "", t.lePagamos > 0 ? `te pagamos ${money(t.lePagamos)}` : ""].filter(Boolean);
-        out.push(`🚚 Tus viajes: ${money(t.viaje)}${partes.length ? ` — ${partes.join(" y ")}` : ""}`);
+        let como;
+        if (t.seQueda > 0 && t.lePagamos > 0) como = `te quedás con ${money(t.seQueda)} de lo cobrado y te pagamos ${money(t.lePagamos)}`;
+        else if (t.seQueda > 0) como = "los descontás de lo cobrado";
+        else como = "te los pagamos nosotros";
+        out.push(`Tus viajes: ${money(t.viaje)} (${como})`);
       }
-      if (t.total > 0) out.push(`↩️ Nos entregás en total: ${money(t.rinde)}`);
+      if (t.total > 0) out.push(`A entregarnos: ${money(t.rinde)}`);
       return out;
     },
   };
@@ -14507,7 +14515,7 @@ function mensajeParaElFleteTanda(filas, nombreFlete) {
   const lista = (filas || []).filter(Boolean);
   if (!lista.length) return "";
   if (!lista.some((f) => f.manual)) return mensajeParaElFleteVarias(lista.map((f) => f.items), nombreFlete);
-  const hola = nombreFlete ? `Hola ${String(nombreFlete).trim()}!` : "Hola!";
+  const hola = nombreFlete ? `Hola ${String(nombreFlete).trim()}` : "Hola";
   const suma = sumaDeLaVuelta();
   const bloques = lista.map((f, i) => {
     if (f.manual) { suma.agregarManual(f.m.cobrar); return bloqueSalidaManual(f.m, i); }
@@ -14516,7 +14524,7 @@ function mensajeParaElFleteTanda(filas, nombreFlete) {
     return b.texto;
   });
   return [
-    `${hola} Te paso ${lista.length} ${lista.length === 1 ? "salida" : "salidas"} para coordinar.`,
+    `${hola}, te paso ${lista.length} ${lista.length === 1 ? "salida" : "salidas"} para coordinar:`,
     "",
     bloques.join("\n\n"),
     "",
