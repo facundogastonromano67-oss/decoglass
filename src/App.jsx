@@ -7809,6 +7809,82 @@ function fechaEnvioGrabado(pedido) {
   return d.toLocaleDateString("es-AR");
 }
 
+// Espejos sumados a mano al remito del grabador (02/12/2026, Facundo: «una
+// opción para agregar espejos en el remito para Grabado Cristal»): los que no
+// están en «Para mandar a grabar» (una reposición, uno de stock, otro pedido).
+// Se guardan en el kv compartido «orden-fabrica».remitoGrabado, cada uno con
+// la fecha del día; el remito solo muestra los de hoy y los viejos se borran
+// al agregar uno nuevo.
+function lineasRemitoGrabadoDeHoy(orden, hoyIso) {
+  return (Array.isArray(orden?.remitoGrabado) ? orden.remitoGrabado : []).filter((x) => x && x.fecha === hoyIso);
+}
+function lineaRemitoDesdePedido(p) {
+  return {
+    cant: Math.max(1, Number(p?.cant) || 1),
+    ancho: p?.ancho ?? "", alto: p?.alto ?? "",
+    pulido: p?.pulido || "No",
+    grabado: medidaGrabado(p) === "—" ? "" : medidaGrabado(p),
+    cliente: p?.cliente || "",
+    pedidoId: p?.id || "",
+  };
+}
+function AgregarAlRemitoGrabado({ lineas, pedidosParaTraer, canEdit, onAgregar, onQuitar }) {
+  const vacio = { cant: 1, ancho: "", alto: "", pulido: "No", grabado: "", cliente: "", pedidoId: "" };
+  const [form, setForm] = useState(vacio);
+  const [abierto, setAbierto] = useState(false);
+  const cambiar = (campo, valor) => setForm((f) => ({ ...f, [campo]: valor }));
+  const valido = Number(form.cant) > 0 && Number(form.ancho) > 0 && Number(form.alto) > 0;
+  const agregar = () => {
+    if (!valido) return;
+    onAgregar({ ...form, cant: Math.floor(Number(form.cant)), ancho: Number(form.ancho), alto: Number(form.alto), pulido: form.pulido || "No", grabado: String(form.grabado || "").trim(), cliente: String(form.cliente || "").trim() });
+    setForm(vacio);
+  };
+  const espejos = lineas.reduce((t, x) => t + (Number(x.cant) || 1), 0);
+  return (
+    <div className="dg-section-card dg-remito-extra">
+      <button type="button" className="dg-remito-extra-head" onClick={() => setAbierto((v) => !v)} aria-expanded={abierto}>
+        <span><Plus size={14} /> <strong>Agregar espejos al remito</strong>
+          {lineas.length > 0 && <small> · {espejos} espejo{espejos === 1 ? "" : "s"} agregado{espejos === 1 ? "" : "s"} hoy</small>}</span>
+        <ChevronRight size={16} className={abierto ? "dg-presu-chevron-on" : ""} />
+      </button>
+      {abierto && (
+        <div className="dg-remito-extra-body">
+          <p className="dg-hint">Para los espejos que van al grabador y no están en esta lista. Salen en el remito de hoy, abajo de los de la lista.</p>
+          {canEdit && (
+            <>
+              {pedidosParaTraer.length > 0 && (
+                <select className="dg-remito-extra-traer" value="" onChange={(e) => { const p = pedidosParaTraer.find((x) => x.id === e.target.value); if (p) setForm(lineaRemitoDesdePedido(p)); }}>
+                  <option value="">Traer los datos de un pedido…</option>
+                  {pedidosParaTraer.map((p) => <option key={p.id} value={p.id}>#{p.orden} {p.cliente} · {p.ancho}×{p.alto}{p.grabado ? ` · ${p.grabado}` : ""}</option>)}
+                </select>
+              )}
+              <div className="dg-remito-extra-form">
+                <label>Cant.<input type="number" min={1} value={form.cant} onChange={(e) => cambiar("cant", e.target.value)} /></label>
+                <label>Ancho (cm)<input type="number" min={1} value={form.ancho} onChange={(e) => cambiar("ancho", e.target.value)} /></label>
+                <label>Alto (cm)<input type="number" min={1} value={form.alto} onChange={(e) => cambiar("alto", e.target.value)} /></label>
+                <label>Pulido<select value={form.pulido} onChange={(e) => cambiar("pulido", e.target.value)}><option value="No">No</option><option value="Sí">Sí</option></select></label>
+                <label className="dg-remito-extra-ancho">Grabado<input value={form.grabado} placeholder="Ej.: Aura 2 cm" onChange={(e) => cambiar("grabado", e.target.value)} /></label>
+                <label className="dg-remito-extra-ancho">Cliente o detalle<input value={form.cliente} placeholder="Ej.: reposición, stock" onChange={(e) => cambiar("cliente", e.target.value)} /></label>
+              </div>
+              <button type="button" className="dg-btn-primary" disabled={!valido} onClick={agregar}><Plus size={14} /> Agregar al remito</button>
+            </>
+          )}
+          {lineas.length > 0 && (
+            <ul className="dg-remito-extra-lista">
+              {lineas.map((x) => (
+                <li key={x.id}>
+                  <span><b>{x.cant}×</b> {x.ancho}×{x.alto} cm · pulido {x.pulido || "No"}{x.grabado ? ` · ${x.grabado}` : ""}{x.cliente ? ` · ${x.cliente}` : ""}</span>
+                  {canEdit && <button type="button" className="dg-icon-btn" onClick={() => onQuitar(x.id)} aria-label="Quitar del remito"><X size={14} /></button>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function pedidoListaFabrica(pedido) {
   if (pedido?.estado === "Mandar a grabar") return "mandar_grabar";
   if (pedido?.estado === "En grabado") return "en_grabado";
@@ -20847,6 +20923,18 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
   }
   // «Terminado»: lo saca de la lista de ese día (24/11/2026). Lo puede tocar
   // el taller. Los días que ya pasaron se limpian solos.
+  function agregarAlRemitoGrabado(linea) {
+    if (!onChangeOrdenFabrica || !canEdit) return;
+    const id = `rg${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    onChangeOrdenFabrica({ ...ordenFabrica, remitoGrabado: [...lineasRemitoHoy, { ...linea, id, fecha: hoyTaller }] });
+    if (onRegistrar) onRegistrar("Agregó un espejo al remito de grabado", `${linea.cant}× ${linea.ancho}×${linea.alto} cm${linea.grabado ? ` · ${linea.grabado}` : ""}${linea.cliente ? ` — ${linea.cliente}` : ""}`);
+  }
+  function quitarDelRemitoGrabado(id) {
+    if (!onChangeOrdenFabrica || !canEdit) return;
+    const x = lineasRemitoHoy.find((l) => l.id === id);
+    onChangeOrdenFabrica({ ...ordenFabrica, remitoGrabado: lineasRemitoHoy.filter((l) => l.id !== id) });
+    if (onRegistrar && x) onRegistrar("Quitó un espejo del remito de grabado", `${x.cant}× ${x.ancho}×${x.alto} cm${x.cliente ? ` — ${x.cliente}` : ""}`);
+  }
   function marcarTerminadoEnLista(fecha, p, volver = false) {
     if (!onChangeOrdenFabrica || !canEdit || !p) return;
     const clave = claveSumados("simples", fecha);
@@ -20902,6 +20990,8 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
   }
   // Lista por día: hoy abierto, el resto cerrado.
   const hoyTaller = isoLocal(new Date());
+  // Los espejos sumados a mano al remito del grabador (ver AgregarAlRemitoGrabado).
+  const lineasRemitoHoy = lineasRemitoGrabadoDeHoy(ordenFabrica, hoyTaller);
   const [diasAbiertos, setDiasAbiertos] = useState(() => new Set([primerDiaTaller(isoLocal(new Date())), "demorados"]));
   const [tarjetaMarcada, marcarTarjeta] = useTarjetaMarcada();
   function toggleDia(fecha) {
@@ -21876,7 +21966,16 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
         );
       })()}
 
-      {filtroEstado !== "fotos" && visibles.length === 0 && !(filtroEstado === "activos" && demoradosLista.length > 0) && <div className="dg-empty">{filtroEstado === "demorados" ? "No hay espejos demorados." : filtroEstado === "historial" ? "Todavía no hay espejos terminados en el historial." : `No hay espejos en “${infoPestana(lista)?.label || "esta lista"}”.`}</div>}
+      {lista === "mandar_grabar" && filtroEstado === "activos" && onChangeOrdenFabrica && (
+        <AgregarAlRemitoGrabado
+          lineas={lineasRemitoHoy}
+          pedidosParaTraer={pedidos.filter((p) => p.estado !== "Cancelado" && p.estado !== "Sin pasar a fábrica" && !pedidoEstaListo(p) && pedidoProcesoTaller(p) === "esmerilados" && !visibles.some((v) => v.id === p.id)).sort((a, b) => (Number(b.orden) || 0) - (Number(a.orden) || 0))}
+          canEdit={canEdit}
+          onAgregar={agregarAlRemitoGrabado}
+          onQuitar={quitarDelRemitoGrabado}
+        />
+      )}
+      {filtroEstado !== "fotos" && visibles.length === 0 && !(filtroEstado === "activos" && demoradosLista.length > 0) && !(lista === "mandar_grabar" && lineasRemitoHoy.length > 0) && <div className="dg-empty">{filtroEstado === "demorados" ? "No hay espejos demorados." : filtroEstado === "historial" ? "Todavía no hay espejos terminados en el historial." : `No hay espejos en “${infoPestana(lista)?.label || "esta lista"}”.`}</div>}
       <div className="dg-fab-lista">
 
         {filtroEstado === "fotos" ? <FotosDeListasPanel pedidos={pedidos} hoyIso={hoyTaller} listaInicial={lista} /> : (lista === "simples" && filtroEstado === "activos") ? (() => {
@@ -22344,10 +22443,21 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                     <td>{fechaEnvioGrabado(p)}</td>
                   </tr>
                 ))}
+                {lineasRemitoHoy.map((x) => (
+                  <tr key={x.id}>
+                    <td>{Number(x.cant) || 1}</td>
+                    <td>{x.ancho} cm</td>
+                    <td>{x.alto} cm</td>
+                    <td>{x.pulido || "No"}</td>
+                    <td>{x.grabado || "—"}</td>
+                    <td>{x.cliente || ""}</td>
+                    <td>{new Date().toLocaleDateString("es-AR")}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
             <div className="dg-print-remito-total">
-              Total entregado: <strong>{totalUnidades(visibles)}</strong> espejo(s) en {visibles.length} renglón(es)
+              Total entregado: <strong>{totalUnidades(visibles) + lineasRemitoHoy.reduce((t, x) => t + (Number(x.cant) || 1), 0)}</strong> espejo(s) en {visibles.length + lineasRemitoHoy.length} renglón(es)
             </div>
             <div className="dg-print-firmas">
               <div><span>Entregado por</span></div>
@@ -27130,6 +27240,21 @@ function Style() {
       .dg-envio-costo > input { width:100%; min-width:0; }
       .dg-envio-checks { display:flex; flex-wrap:wrap; gap:6px 18px; }
       .dg-quien-modal { max-width:440px; }
+      .dg-remito-extra { margin:0 0 12px; padding:0; overflow:hidden; }
+      .dg-remito-extra-head { width:100%; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 14px; background:transparent; border:none; color:var(--dg-text); cursor:pointer; font:inherit; text-align:left; }
+      .dg-remito-extra-head span { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+      .dg-remito-extra-head small { color:var(--dg-text-faint); }
+      .dg-remito-extra-body { padding:0 14px 14px; display:flex; flex-direction:column; gap:10px; }
+      .dg-remito-extra-body .dg-hint { margin:0; }
+      .dg-remito-extra-form { display:grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap:8px; }
+      .dg-remito-extra-form label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--dg-text-faint); font-weight:600; min-width:0; }
+      .dg-remito-extra-ancho { grid-column: span 2; }
+      .dg-remito-extra input, .dg-remito-extra select { font:inherit; font-size:16px; padding:7px 9px; border-radius:9px; border:1px solid rgba(var(--dg-line-rgb),.2); background:var(--dg-surface); color:var(--dg-text); min-width:0; width:100%; box-sizing:border-box; }
+      .dg-remito-extra-body > .dg-btn-primary { align-self:flex-start; }
+      .dg-remito-extra-lista { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+      .dg-remito-extra-lista li { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-radius:9px; background:rgba(var(--dg-line-rgb),.05); border:1px solid rgba(var(--dg-line-rgb),.1); font-size:13px; }
+      @media (max-width: 640px) { .dg-remito-extra-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      @media print { .dg-remito-extra { display:none !important; } }
       .dg-dividir-modal { max-width:470px; }
       .dg-dividir-resumen { margin:2px 0 10px; font-size:13px; color:var(--dg-text-dim); }
       .dg-dividir-actual { margin:0 0 10px; font-size:12px; padding:8px 10px; border-radius:9px; background:rgba(var(--dg-accent-rgb),.10); color:var(--dg-text); }
