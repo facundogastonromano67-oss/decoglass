@@ -484,7 +484,7 @@ const QUICK_BUTTONS = [
   { estado: "venta_cerrada", label: "¡Compró!", icon: "ShoppingCart", color: "var(--dg-success)" },
 ];
 
-const FORMA_OPTIONS = ["Rectangular", "Pastilla", "Circular", "P. Curvas", "Ovalado", "Orgánico", "Capilla Arriba", "Capilla Abajo", "Capilla Izquierda", "Soft Orgánico", "Otro"];
+const FORMA_OPTIONS = ["Rectangular", "Pastilla", "Circular", "P. Curvas", "Ovalado", "Orgánico", "Capilla Arriba", "Capilla Abajo", "Capilla Izquierda", "Capilla Derecha", "Soft Orgánico", "Otro"];
 const TIPO_PEDIDO_OPTIONS = ["Simple", "Importado", "Esm.", "Sin led", "Biselado"];
 const TOUCH_OPTIONS = ["Touch", "Doble touch (frontal + perimetral)", "No"];
 const DESEMP_OPTIONS = ["Desempañante", "No"];
@@ -25926,7 +25926,7 @@ function espejoDePresupuestoAPedido(e, monto) {
   let forma = FORMA_DESDE_PRESUPUESTO[fila.display] || "Otro";
   let aclaracionTaller = "";
   if (fila.display === "Capilla") {
-    forma = e.capillaCurva === "Curva abajo" ? "Capilla Abajo" : e.capillaCurva === "Curva a la izquierda" ? "Capilla Izquierda" : e.capillaCurva === "Curva arriba" ? "Capilla Arriba" : "Otro";
+    forma = e.capillaCurva === "Curva abajo" ? "Capilla Abajo" : e.capillaCurva === "Curva a la izquierda" ? "Capilla Izquierda" : e.capillaCurva === "Curva a la derecha" ? "Capilla Derecha" : e.capillaCurva === "Curva arriba" ? "Capilla Arriba" : "Otro";
     if (forma === "Otro") aclaracionTaller = `Capilla: ${String(e.capillaCurva || "").toLowerCase()}`;
   }
   if (fila.display === "Irregular") aclaracionTaller = "Forma irregular: ver el presupuesto";
