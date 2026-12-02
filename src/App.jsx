@@ -3664,9 +3664,15 @@ const PARTES_PRINCIPAL = [
   { id: "automatico", titulo: "Es un mensaje automático", texto: "Este es un mensaje automático, luego que nos respondas te escribiremos. Recordar que si es fin de semana o después de las 18hs posiblemente nos contactaremos el lunes o al día siguiente." },
   { id: "firma", titulo: "Firma", texto: "¡Saludos cordiales!\nFacundo Romano\nDECOGLASS SRL" },
 ];
-const GRUPOS_MENSAJES = ["Mensaje principal", "Envíos al interior", "Envíos CABA y GBA", "Retira en el local", "Otros"];
+const GRUPOS_MENSAJES = ["Mensaje principal", "Falta el tono de luz", "Envíos al interior", "Envíos CABA y GBA", "Retira en el local", "Otros"];
 const MENSAJES_BASE = [
   { id: "principal", grupo: "Mensaje principal", titulo: "Mensaje principal", partes: true, usa: [] },
+  // Los de Facundo cuando el cliente contestó pero no dijo el tono (02/12/2026,
+  // sacados de su charla con Martín en Mercado Libre; solo se corrigió el tipeo).
+  { id: "falta_tono", grupo: "Falta el tono de luz", titulo: "Pedir el tono de luz", usa: [],
+    texto: "Me quedaría pendiente saber qué tono de luz vas a querer para el espejo: puede ser 1 solo tono fijo, fría, cálida o neutra, o los 3 tonos intercambiables." },
+  { id: "aguardo_tono", grupo: "Falta el tono de luz", titulo: "Si sigue sin contestar", usa: [],
+    texto: "Buenos días, aguardo la confirmación del tono de luz para comenzar a preparar el espejo. Saludos!" },
   { id: "otras_localidades", grupo: "Envíos al interior", titulo: "Otras localidades (sin Vía Cargo)", usa: ["transporte", "alias2"],
     texto: "⭕ ¡Por Favor leer detenidamente! ⭕\n\n¿Hola {nombre,} cómo estás? ¡Gracias por tu compra! El envio a tu localidad lo podemos realizar mediante: {transporte}\n\nCada espejo lleva un embalaje reforzado de madera y telgopor (por unidad), que tiene un costo de $15.000 c/u. \n\nEl embalaje se abona al siguiente alias:\n\n{alias2}\n\nEsto demora de 10-15 días hábiles para la producción del embalaje y logística hasta el transporte. \nEl envío se abona al transporte al momento de recibir.\n\n{pedirDatosInterior}\n\nGracias!" },
   { id: "via_cargo", grupo: "Envíos al interior", titulo: "Vía Cargo", usa: ["alias1"],
