@@ -14209,19 +14209,7 @@ function buscarContactosSalida(contactos, texto, tipoSalida) {
 
 // Una salida cargada a mano en el mensaje para el flete.
 function bloqueSalidaManual(m) {
-  const t = tipoDeSalida(m);
-  const cobrar = Number(m.cobrar) || 0;
-  const dir = [m.direccion, m.piso].filter(Boolean).join(", ") || "(falta la dirección)";
-  return [
-    `${t.label} — ${m.cliente || "(sin nombre)"}:`,
-    ...(m.telefono ? [m.telefono] : []),
-    "",
-    `📍 ${dir}${m.barrio ? ` — ${m.barrio}` : ""}`,
-    `🕐 Horario: ${m.horario || "a coordinar"}`,
-    ...(m.motivo ? [`📝 ${m.motivo}`] : []),
-    "",
-    cobrar > 0 ? `💵 Hay que cobrar ${montoFlete(cobrar)}` : "💵 No hay que cobrar nada.",
-  ].join("\n");
+  return textoFilaFlete(filaPlanillaFleteManual(m));
 }
 
 const TURNOS_ENVIO = [
@@ -14385,90 +14373,148 @@ function telDeFletero(pedidos, nombre) {
 
 // Los montos como los escribe Facundo: «$15.000», sin espacio.
 const montoFlete = (n) => money(n).replace(/^\$\s+/, "$");
-// Lo del cobro y del viaje de UNA entrega.
-function lineasPlataFlete(items) {
-  const base = cuentaCobroEntrega(items);
-  const yaLePagamos = (items || []).some((p) => p && p.fleteLiquidado);
-  const c = { ...base, yaLePagamos };
-  const viaje = c.viaje > 0 ? montoFlete(c.viaje) : "a confirmar";
-  const lineas = [];
-  if (c.total > 0) {
-    lineas.push(`💵 El cliente debe ${montoFlete(c.total)}`);
-    // Al cliente le cobramos menos de lo que se lleva: la diferencia la ponemos nosotros.
-    if (c.conEnvio && c.envioPendiente > 0 && c.fleteLePagamos > 0 && !yaLePagamos) {
-      lineas.push(`🚚 + Diferencia de ${montoFlete(c.fleteLePagamos)}`, "", `Total: ${montoFlete(c.total + c.fleteLePagamos)}`);
-    }
-  } else {
-    lineas.push("💵 No hay que cobrar nada.");
-  }
-  // El envío no lo cobra él: igual hay que decirle cuánto es su viaje.
-  if (c.conEnvio && c.envioPendiente === 0) {
-    if (yaLePagamos) lineas.push(`🚚 Tu viaje ya está pagado: ${viaje}`);
-    else if (c.sinCargo) lineas.push(`🚚 El envío es sin cargo para el cliente: ${viaje}`);
-    else lineas.push(`🚚 El envío ya lo pagó el cliente: ${viaje}`);
-  }
-  return { lineas, c };
+// Qué lleva: «45×85 Pastilla Cálida», «70×80 Esmerilado P. Curvas + Touch».
+function productoParaFlete(items) {
+  return (items || []).filter(Boolean).map((x) => {
+    const cant = Math.max(1, Number(x.cant) || 1);
+    const tipo = /esm/i.test(String(x.tipo || "")) ? "Esmerilado" : /bisel/i.test(String(x.tipo || "")) ? "Biselado" : /sin led/i.test(String(x.tipo || "")) ? "Sin led" : "";
+    const funciones = funcionesPedido(x).map((f) => f.label.charAt(0) + f.label.slice(1).toLowerCase());
+    const base = [medidaEspejo(x, { cm: false }), tipo, formaAparte(x), x.tono || ""].map((t) => String(t || "").trim()).filter(Boolean).join(" ");
+    return `${cant > 1 ? `${cant}× ` : ""}${base}${funciones.length ? ` + ${funciones.join(" + ")}` : ""}`;
+  }).filter(Boolean).join(" · ");
 }
-// Una entrega, con el formato de Facundo.
-function bloqueEntregaPedido(items) {
-  const p = items[0] || {};
-  const dir = [p.detalleEntrega, p.piso].filter(Boolean).join(", ") || "(falta la dirección)";
-  const tels = [p.celular, p.celular2].map((x) => String(x || "").trim()).filter(Boolean);
-  const plata = lineasPlataFlete(items);
-  const texto = [
-    `${p.cliente || "(sin nombre)"}:`,
-    ...(tels.length ? [tels.join(" / ")] : []),
-    "",
-    `📍 ${dir}${p.barrio ? ` — ${p.barrio.trim()}` : ""}`,
-    `🕐 Horario: ${p.horarioEntrega || "a coordinar"}`,
-    ...(aclaracionEntregaDe(items) ? [`📝 ${aclaracionEntregaDe(items)}`] : []),
-    "",
-    ...plata.lineas,
+// Una fila de la planilla para una entrega de un pedido.
+function filaPlanillaFlete(items) {
+  const p = (items || [])[0] || {};
+  const c = cuentaCobroEntrega(items || []);
+  const yaLePagamos = (items || []).some((x) => x && x.fleteLiquidado);
+  return {
+    debe: c.total,
+    barrio: String(p.barrio || "").trim(),
+    nombre: p.cliente || "(sin nombre)",
+    producto: productoParaFlete(items),
+    celular: [p.celular, p.celular2].map((x) => String(x || "").trim()).filter(Boolean).join(" / "),
+    direccion: [p.detalleEntrega, p.piso].filter(Boolean).join(", "),
+    horario: String(p.horarioEntrega || "").trim(),
+    nota: aclaracionEntregaDe(items || []) || "",
+    envio: c.conEnvio ? c.viaje : 0,
+    envioYaPagado: yaLePagamos,
+    fecha: p.fechaEnvio || "",
+  };
+}
+// Una salida cargada a mano (retiro, devolución, material…).
+function filaPlanillaFleteManual(m) {
+  const t = tipoDeSalida(m);
+  return {
+    debe: Number(m.cobrar) || 0,
+    barrio: String(m.barrio || "").trim(),
+    nombre: `${t.label}: ${m.cliente || "(sin nombre)"}`,
+    producto: m.motivo || t.label,
+    celular: String(m.telefono || "").trim(),
+    direccion: [m.direccion, m.piso].filter(Boolean).join(", "),
+    horario: String(m.horario || "").trim(),
+    nota: "",
+    envio: Number(m.flete) || 0,
+    envioYaPagado: !!m.fletePagado,
+    fecha: m.fecha || "",
+  };
+}
+const envioDeFila = (f) => (f.envio > 0 ? `${montoFlete(f.envio)}${f.envioYaPagado ? " (ya pagado)" : ""}` : "a confirmar");
+// La fecha de la tanda: la de los envíos si todos tienen la misma. Sin
+// fecha, el texto le pregunta qué día puede (lo pidió Facundo en octubre) y la
+// hoja impresa lleva la de hoy.
+function fechaDePlanillaFlete(filas, siNoHay = "") {
+  const fechas = [...new Set((filas || []).map((f) => f.fecha).filter(Boolean))];
+  const iso = fechas.length === 1 && (filas || []).every((f) => f.fecha) ? fechas[0] : siNoHay;
+  const [, m, d] = String(iso || "").split("-").map(Number);
+  return m && d ? `${d}/${m}` : "";
+}
+// El renglón de texto de una fila, en el orden de la planilla.
+function textoFilaFlete(f) {
+  return [
+    `Debe: ${montoFlete(f.debe)}`,
+    `${f.nombre}${f.barrio ? ` — ${f.barrio}` : ""}`,
+    f.direccion || "(falta la dirección)",
+    `Cel: ${f.celular || "-"}`,
+    ...(f.producto ? [f.producto] : []),
+    ...(f.horario ? [`Horario: ${f.horario}`] : []),
+    ...(f.nota ? [`Nota: ${f.nota}`] : []),
+    `Envío: ${envioDeFila(f)}`,
   ].join("\n");
-  return { texto, aCobrar: plata.c.total, c: plata.c };
 }
 const SEPARADOR_FLETE = "\n\n— — —\n\n";
-// El mensaje para preguntarle al flete qué día puede: una entrega.
-function mensajeParaElFlete(items, nombreFlete) {
-  const p = (items || [])[0] || {};
-  const hola = nombreFlete ? `Hola ${String(nombreFlete).trim()}` : "Hola";
-  return [
-    `${hola}, tenemos un envío para coordinar:`,
-    "",
-    bloqueEntregaPedido(items || []).texto,
-    "",
-    p.fechaEnvio ? `Lo teníamos para el ${fechaLargaCorta(p.fechaEnvio)}. ¿Te queda bien o lo movemos?` : "¿Qué día lo podés hacer?",
-  ].join("\n");
-}
-// Un solo mensaje para varias entregas (la vuelta del día). Cada grupo es una
-// entrega, aunque tenga varios espejos.
-function mensajeParaElFleteVarias(grupos, nombreFlete) {
-  const lista = (grupos || []).filter((g) => g && g.length);
-  if (!lista.length) return "";
-  if (lista.length === 1) return mensajeParaElFlete(lista[0], nombreFlete);
-  const hola = nombreFlete ? `Hola ${String(nombreFlete).trim()}` : "Hola";
-  return [
-    `${hola}, te paso ${lista.length} entregas para coordinar:`,
-    "",
-    lista.map((items) => bloqueEntregaPedido(items).texto).join(SEPARADOR_FLETE),
-    "",
-    "¿Qué día las podés hacer?",
-  ].join("\n");
-}
-// La tanda con todo lo elegido en la tabla: entregas de pedidos y salidas
-// cargadas a mano (retiros, devoluciones, material…).
-function mensajeParaElFleteTanda(filas, nombreFlete) {
+function textoPlanillaFlete(filas) {
   const lista = (filas || []).filter(Boolean);
   if (!lista.length) return "";
-  if (!lista.some((f) => f.manual)) return mensajeParaElFleteVarias(lista.map((f) => f.items), nombreFlete);
-  const hola = nombreFlete ? `Hola ${String(nombreFlete).trim()}` : "Hola";
+  const fecha = fechaDePlanillaFlete(lista);
   return [
-    `${hola}, te paso ${lista.length} ${lista.length === 1 ? "salida" : "salidas"} para coordinar:`,
+    fecha || "Envíos para coordinar",
     "",
-    lista.map((f) => (f.manual ? bloqueSalidaManual(f.m) : bloqueEntregaPedido(f.items).texto)).join(SEPARADOR_FLETE),
-    "",
-    `¿Qué día ${lista.length === 1 ? "la" : "las"} podés hacer?`,
+    lista.map(textoFilaFlete).join(SEPARADOR_FLETE),
+    ...(fecha ? [] : ["", `¿Qué día ${lista.length === 1 ? "lo" : "los"} podés hacer?`]),
   ].join("\n");
+}
+// Se usa para el cálculo y las pruebas: la entrega de un pedido en texto.
+function bloqueEntregaPedido(items) {
+  const f = filaPlanillaFlete(items);
+  return { texto: textoFilaFlete(f), aCobrar: f.debe, fila: f };
+}
+// El mensaje para el flete: una entrega, varias, o la tanda con salidas a mano.
+function mensajeParaElFlete(items) {
+  return textoPlanillaFlete([filaPlanillaFlete(items || [])]);
+}
+function mensajeParaElFleteVarias(grupos) {
+  const lista = (grupos || []).filter((g) => g && g.length);
+  return textoPlanillaFlete(lista.map(filaPlanillaFlete));
+}
+function filasPlanillaDeTanda(filas) {
+  return (filas || []).filter(Boolean).map((f) => (f.manual ? filaPlanillaFleteManual(f.m) : filaPlanillaFlete(f.items)));
+}
+function mensajeParaElFleteTanda(filas) {
+  return textoPlanillaFlete(filasPlanillaDeTanda(filas));
+}
+// La misma planilla como hoja: para imprimir o sacarle una captura.
+function hojaPlanillaFlete(filas) {
+  const lista = (filas || []).filter(Boolean);
+  const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const fecha = fechaDePlanillaFlete(lista, isoLocal(new Date()));
+  const totalDebe = lista.reduce((t, f) => t + (Number(f.debe) || 0), 0);
+  const totalEnvio = lista.reduce((t, f) => t + (Number(f.envio) || 0), 0);
+  const filasHtml = lista.map((f) => `
+      <tr>
+        <td class="num">${esc(montoFlete(f.debe))}</td>
+        <td>${esc(f.barrio || "—")}</td>
+        <td>${esc(f.nombre)}</td>
+        <td>${esc(f.producto || "—")}</td>
+        <td class="nw">${esc(f.celular || "-")}</td>
+        <td>${esc(f.direccion || "—")}${f.horario || f.nota ? `<small>${esc([f.horario, f.nota].filter(Boolean).join(" · "))}</small>` : ""}</td>
+        <td class="num">${esc(envioDeFila(f))}</td>
+      </tr>`).join("");
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Envíos ${esc(fecha)}</title>
+<style>
+  @page { size: A4 landscape; margin: 10mm; }
+  body { font-family: Arial, Helvetica, sans-serif; margin: 16px; color: #111; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .fecha th { background: #3B4A6B; color: #fff; font-size: 30px; padding: 6px; letter-spacing: 1px; }
+  thead tr.cols th { background: #C9DAF8; border: 1px solid #9aa7bd; padding: 8px 6px; font-size: 12px; }
+  td { background: #E4E4E4; border: 1px solid #b9b9b9; padding: 8px 6px; text-align: center; vertical-align: middle; }
+  td small { display: block; color: #555; font-size: 10.5px; margin-top: 3px; }
+  td.num, td.nw { white-space: nowrap; }
+  tfoot td { background: #fff; font-weight: 700; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+</style></head><body>
+<table>
+  <thead>
+    <tr class="fecha"><th colspan="7">${esc(fecha)}</th></tr>
+    <tr class="cols"><th>DEBE</th><th>BARRIO</th><th>NOMBRE</th><th>PRODUCTO</th><th>CELULAR</th><th>DIRECCIÓN</th><th>ENVÍO</th></tr>
+  </thead>
+  <tbody>${filasHtml}
+  </tbody>
+  <tfoot>
+    <tr><td class="num">${esc(montoFlete(totalDebe))}</td><td colspan="5" style="text-align:right">Total a cobrar · total de envíos</td><td class="num">${esc(montoFlete(totalEnvio))}</td></tr>
+  </tfoot>
+</table>
+</body></html>`;
 }
 
 // El flete que comparten los envíos elegidos. Si cada uno lo lleva alguien
@@ -15504,6 +15550,9 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                     const lugares = elegidos.map((f) => lugarParaMapa(f.manual ? f.m : f.p));
                     return <BotonesRecorrido lugares={lugares} sinDireccion={lugares.filter((x) => !x).length} />;
                   })()}
+                  <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => abrirParaImprimir(hojaPlanillaFlete(filasPlanillaDeTanda(elegidos)))}>
+                    <Printer size={13} /> Planilla para el flete
+                  </button>
                   <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => copiarTexto(texto, "tanda")}>
                     {copiadoQue === "tanda" ? <Check size={13} /> : <Copy size={13} />} {copiadoQue === "tanda" ? "Copiado" : "Copiar el mensaje"}
                   </button>
