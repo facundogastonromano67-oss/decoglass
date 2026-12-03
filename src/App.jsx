@@ -14503,14 +14503,16 @@ function resumenFleteParaMi(filas) {
     const c = cuentaFleteDeFila(f);
     t.cobra += Number(f.debe) || 0;
     t.rinde += c.rinde;
-    if (c.envio <= 0) { sinMonto++; return `${f.nombre}: a confirmar`; }
+    // Facundo (03/12/2026): al lado del nombre, el saldo que paga el cliente.
+    const quien = `${f.nombre}: saldo ${montoFlete(Number(f.saldo) || 0)} · envío`;
+    if (c.envio <= 0) { sinMonto++; return `${quien} a confirmar`; }
     t.envio += c.envio;
-    if (f.envioYaPagado) { t.yaPagado += c.envio; return `${f.nombre}: ${montoFlete(c.envio)}, ya pagado`; }
+    if (f.envioYaPagado) { t.yaPagado += c.envio; return `${quien} ${montoFlete(c.envio)}, ya pagado`; }
     t.seQueda += c.seQueda;
     t.lePagamos += c.lePagamos;
-    if (!c.seQueda) return `${f.nombre}: ${montoFlete(c.envio)}, se lo pagás vos`;
-    if (!c.lePagamos) return `${f.nombre}: ${montoFlete(c.envio)}, lo cobra del cliente`;
-    return `${f.nombre}: ${montoFlete(c.envio)}, cobra ${montoFlete(c.seQueda)} del cliente y le pagás ${montoFlete(c.lePagamos)}`;
+    if (!c.seQueda) return `${quien} ${montoFlete(c.envio)}, se lo pagás vos`;
+    if (!c.lePagamos) return `${quien} ${montoFlete(c.envio)}, lo cobra del cliente`;
+    return `${quien} ${montoFlete(c.envio)}, cobra ${montoFlete(c.seQueda)} del cliente y le pagás ${montoFlete(c.lePagamos)}`;
   });
   const neto = t.rinde - t.lePagamos;
   return [
