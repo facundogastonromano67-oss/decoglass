@@ -14380,7 +14380,7 @@ function productoParaFlete(items) {
     const tipo = /esm/i.test(String(x.tipo || "")) ? "Esmerilado" : /bisel/i.test(String(x.tipo || "")) ? "Biselado" : /sin led/i.test(String(x.tipo || "")) ? "Sin led" : "";
     const funciones = funcionesPedido(x).map((f) => f.label.charAt(0) + f.label.slice(1).toLowerCase());
     const base = [medidaEspejo(x, { cm: false }), tipo, formaAparte(x), x.tono || ""].map((t) => String(t || "").trim()).filter(Boolean).join(" ");
-    return `${cant > 1 ? `${cant}× ` : ""}${base}${funciones.length ? ` + ${funciones.join(" + ")}` : ""}`;
+    return `${cant > 1 ? `${cant}u. ` : ""}${base}${funciones.length ? ` + ${funciones.join(" + ")}` : ""}`;
   }).filter(Boolean).join(" · ");
 }
 // Una fila de la planilla para una entrega de un pedido.
@@ -14390,6 +14390,8 @@ function filaPlanillaFlete(items) {
   const yaLePagamos = (items || []).some((x) => x && x.fleteLiquidado);
   return {
     debe: c.total,
+    saldo: c.saldo,
+    debeEnvio: c.envioPendiente,
     barrio: String(p.barrio || "").trim(),
     nombre: p.cliente || "(sin nombre)",
     producto: productoParaFlete(items),
@@ -14407,6 +14409,8 @@ function filaPlanillaFleteManual(m) {
   const t = tipoDeSalida(m);
   return {
     debe: Number(m.cobrar) || 0,
+    saldo: Number(m.cobrar) || 0,
+    debeEnvio: 0,
     barrio: String(m.barrio || "").trim(),
     nombre: `${t.label}: ${m.cliente || "(sin nombre)"}`,
     producto: m.motivo || t.label,
@@ -14429,18 +14433,24 @@ function fechaDePlanillaFlete(filas, siNoHay = "") {
   const [, m, d] = String(iso || "").split("-").map(Number);
   return m && d ? `${d}/${m}` : "";
 }
-// El renglón de texto de una fila, en el orden de la planilla.
+// Lo que debe, separado como lo pidió Facundo (03/12/2026): el saldo del
+// espejo + el envío si también lo debe: «$137.000 + $15.000 (Envío)».
+function debeDeFila(f) {
+  const envio = Number(f.debeEnvio) || 0;
+  const saldo = Number(f.saldo) || 0;
+  if (envio <= 0) return montoFlete(f.debe);
+  return saldo > 0 ? `${montoFlete(saldo)} + ${montoFlete(envio)} (Envío)` : `${montoFlete(envio)} (Envío)`;
+}
+// El texto de una entrega, en el formato de Facundo (03/12/2026): quién,
+// dónde, qué lleva y lo del envío, en bloques separados por un renglón.
 function textoFilaFlete(f) {
-  return [
-    `Debe: ${montoFlete(f.debe)}`,
-    `${f.nombre}${f.barrio ? ` — ${f.barrio}` : ""}`,
-    f.direccion || "(falta la dirección)",
-    `Cel: ${f.celular || "-"}`,
-    ...(f.producto ? [f.producto] : []),
-    ...(f.horario ? [`Horario: ${f.horario}`] : []),
-    ...(f.nota ? [`Nota: ${f.nota}`] : []),
-    `Envío: ${envioDeFila(f)}`,
-  ].join("\n");
+  const bloques = [
+    [`Debe: ${debeDeFila(f)}`, f.nombre, `Cel: ${f.celular || "-"}`],
+    [f.barrio, f.direccion || "(falta la dirección)"],
+    [f.producto, f.horario ? `Horario: ${f.horario}` : ""],
+    [f.nota ? `Nota: ${f.nota}` : "", `Envío: ${envioDeFila(f)}`],
+  ];
+  return bloques.map((b) => b.filter(Boolean).join("\n")).filter(Boolean).join("\n\n");
 }
 const SEPARADOR_FLETE = "\n\n— — —\n\n";
 function textoPlanillaFlete(filas) {
@@ -14482,7 +14492,7 @@ function hojaPlanillaFlete(filas) {
   const totalEnvio = lista.reduce((t, f) => t + (Number(f.envio) || 0), 0);
   const filasHtml = lista.map((f) => `
       <tr>
-        <td class="num">${esc(montoFlete(f.debe))}</td>
+        <td class="num">${esc(debeDeFila(f))}</td>
         <td>${esc(f.barrio || "—")}</td>
         <td>${esc(f.nombre)}</td>
         <td>${esc(f.producto || "—")}</td>
