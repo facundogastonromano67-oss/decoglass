@@ -14483,6 +14483,54 @@ function filasPlanillaDeTanda(filas) {
 function mensajeParaElFleteTanda(filas) {
   return textoPlanillaFlete(filasPlanillaDeTanda(filas));
 }
+// La cuenta con el flete de una fila: cuánto se lleva, cuánto cobra él del
+// cliente por el envío (y se queda) y cuánto le pagamos nosotros.
+function cuentaFleteDeFila(f) {
+  const envio = Number(f.envio) || 0;
+  const seQueda = f.envioYaPagado ? 0 : Math.min(Number(f.debeEnvio) || 0, envio);
+  const lePagamos = f.envioYaPagado ? 0 : Math.max(0, envio - seQueda);
+  return { envio, seQueda, lePagamos, rinde: Math.max(0, (Number(f.debe) || 0) - seQueda) };
+}
+// El segundo mensaje, para Facundo (03/12/2026): el resumen de lo que hay
+// que pagarle al flete por la tanda y lo que él tiene que rendir.
+function resumenFleteParaMi(filas) {
+  const lista = (filas || []).filter(Boolean);
+  if (!lista.length) return "";
+  const fecha = fechaDePlanillaFlete(lista);
+  const t = { envio: 0, seQueda: 0, lePagamos: 0, yaPagado: 0, cobra: 0, rinde: 0 };
+  let sinMonto = 0;
+  const renglones = lista.map((f) => {
+    const c = cuentaFleteDeFila(f);
+    t.cobra += Number(f.debe) || 0;
+    t.rinde += c.rinde;
+    if (c.envio <= 0) { sinMonto++; return `${f.nombre}: a confirmar`; }
+    t.envio += c.envio;
+    if (f.envioYaPagado) { t.yaPagado += c.envio; return `${f.nombre}: ${montoFlete(c.envio)}, ya pagado`; }
+    t.seQueda += c.seQueda;
+    t.lePagamos += c.lePagamos;
+    if (!c.seQueda) return `${f.nombre}: ${montoFlete(c.envio)}, se lo pagás vos`;
+    if (!c.lePagamos) return `${f.nombre}: ${montoFlete(c.envio)}, lo cobra del cliente`;
+    return `${f.nombre}: ${montoFlete(c.envio)}, cobra ${montoFlete(c.seQueda)} del cliente y le pagás ${montoFlete(c.lePagamos)}`;
+  });
+  const neto = t.rinde - t.lePagamos;
+  return [
+    `Resumen del flete${fecha ? ` — ${fecha}` : ""}`,
+    "",
+    ...renglones,
+    "",
+    `🚚 Sus envíos: ${montoFlete(t.envio)}`,
+    ...(t.yaPagado ? [`Ya pagado: ${montoFlete(t.yaPagado)}`] : []),
+    ...(t.seQueda ? [`Lo cobra de los clientes: ${montoFlete(t.seQueda)}`] : []),
+    `Le tenés que pagar: ${montoFlete(t.lePagamos)}`,
+    "",
+    `💵 Cobra en total: ${montoFlete(t.cobra)}`,
+    `Te tiene que rendir: ${montoFlete(t.rinde)}`,
+    ...(t.lePagamos && t.rinde
+      ? ["", neto >= 0 ? `Descontando lo suyo, te entrega ${montoFlete(neto)}` : `Descontando lo que rinde, le pagás ${montoFlete(-neto)}`]
+      : []),
+    ...(sinMonto ? ["", `Falta cargar lo que se lleva en ${sinMonto === 1 ? "1 envío" : `${sinMonto} envíos`}: no está en la cuenta.`] : []),
+  ].join("\n");
+}
 // La misma planilla como hoja: para imprimir o sacarle una captura.
 function hojaPlanillaFlete(filas) {
   const lista = (filas || []).filter(Boolean);
@@ -15565,6 +15613,9 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                   </button>
                   <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => copiarTexto(texto, "tanda")}>
                     {copiadoQue === "tanda" ? <Check size={13} /> : <Copy size={13} />} {copiadoQue === "tanda" ? "Copiado" : "Copiar el mensaje"}
+                  </button>
+                  <button type="button" className="dg-btn-ghost dg-mini-btn" title="Lo que le tenés que pagar al flete y lo que te tiene que rendir (para vos, no para él)" onClick={() => copiarTexto(resumenFleteParaMi(filasPlanillaDeTanda(elegidos)), "tanda-resumen")}>
+                    {copiadoQue === "tanda-resumen" ? <Check size={13} /> : <Copy size={13} />} {copiadoQue === "tanda-resumen" ? "Copiado" : "Copiar mi resumen"}
                   </button>
                   <button type="button" className="dg-btn-ghost dg-mini-btn dg-sel-limpiar" onClick={() => setSeleccion(new Set())}>
                     <X size={13} /> Limpiar
