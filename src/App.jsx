@@ -14447,7 +14447,7 @@ function textoFilaFlete(f) {
   const bloques = [
     [`💵 Debe: ${debeDeFila(f)}`, f.nombre, `Cel: ${f.celular || "-"}`],
     [`📍 ${f.barrio || f.direccion || "(falta la dirección)"}`, f.barrio ? f.direccion || "(falta la dirección)" : ""],
-    [f.producto ? `📦 ${f.producto}` : "", f.horario ? `🕐 Horario: ${f.horario}` : ""],
+    [f.producto ? `📦 ${f.producto}` : "", f.horario ? `Horario: ${f.horario}` : ""],
     [f.nota ? `📝 Nota: ${f.nota}` : "", `🚚 Envío: ${envioDeFila(f)}`],
   ];
   return bloques.map((b) => b.filter(Boolean).join("\n")).filter(Boolean).join("\n\n");
