@@ -3094,6 +3094,20 @@ function App() {
   const ml = useMercadoLibre(session, pedidos, persistPedidosAnotado, registrarActividad);
   // El link del aviso (o la vuelta de conectar): abre el sector de quien entra
   // (PostVenta si es de PostVenta; si no, Ventas) en la pestaña Mercado Libre.
+  // Sergio (07/12/2026, lo pidió Facundo): al abrir la app entra directo al
+  // anotador de pagos (Administración › Finanzas › Resumen, que es lo primero
+  // que muestra ese sector). Una sola vez por sesión: después navega libre.
+  const inicioPropioHecho = useRef("");
+  useEffect(() => {
+    const nombre = String(session?.nombre || "");
+    if (!nombre || inicioPropioHecho.current === nombre) return;
+    inicioPropioHecho.current = nombre;
+    if (abrirML) return;
+    if (session?.role === "admin" && /sergio/i.test(nombre)) {
+      setActiveSectorId("administracion");
+      setVistaPanel(false); setVistaPendientes(false); setVistaConsultas(false);
+    }
+  }, [session?.nombre, session?.role]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!abrirML || !puedeVerML(session)) return;
     setActiveSectorId(session.sectorId === "postventa" ? "postventa" : "ventas");
