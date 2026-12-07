@@ -264,7 +264,12 @@ function tareasConDefecto(guardado) {
   return { ...g, ...TAREAS_POR_DEFECTO, v: TAREAS_VERSION };
 }
 
-const GUIA_VERSION = 3;
+// Sube a 4 el 07/12/2026: el paso v26 (datos técnicos del desempañador y del
+// LED). Ventas ya tenía su guía guardada en la versión 3, así que de la 3 en
+// adelante NO se reemplaza la guía: solo se suman los pasos nuevos que diga
+// GUIA_AGREGADOS, en su lugar, y lo que Facundo haya editado queda como está.
+const GUIA_VERSION = 4;
+const GUIA_AGREGADOS = { 4: { ventas: ["v26"] } };
 const GUIA_POR_DEFECTO = {
   // En Fábrica los pasos van CORTOS, de una línea, sin explicaciones: la regla
   // del sector es que todo se entienda a la primera sin leer nada. Un párrafo
@@ -302,6 +307,8 @@ const GUIA_POR_DEFECTO = {
       detalle: "Si se maquilla o se afeita, frontal: ilumina el rostro. Si busca ambientación, perimetral. Y el tono se elige mirando el baño: beige con luz cálida se ve más cálido todavía; beige con luz fría tira a celeste; blanco con luz blanca queda limpio. Preguntá «¿el revestimiento es blanco, beige o gris?» antes de que elija a ciegas." },
     { id: "v11", titulo: "Desempañador: solo si le sirve, y ojo con la medida",
       detalle: "No lo ofrezcas de arranque. Preguntá si es un baño con mucho vapor o si la ducha está cerca. Si va, mirá la medida: el espejo tiene que tener al menos 15 cm más de ancho y de alto que el panel. En un 50×70 el panel más grande que entra es 35×45. Si no entra, el presupuestador te avisa «revisá la medida» y el precio sale calculado con el panel más chico — no lo pases así, confirmalo en el taller." },
+    { id: "v26", titulo: "Datos técnicos: humedad y luz que no se pone amarilla",
+      detalle: "Para cuando pregunten si aguanta el baño o por qué el nuestro y no otro.\n· Desempañador: IP 54, protegido contra el polvo y las salpicaduras de agua.\n· LED: IP 20. Va dentro del espejo, no queda expuesto al agua.\n· Usamos LED sin recubrimiento de silicona, a propósito: con el tiempo la silicona se reseca y se pone amarilla, cambia el tono de la luz y baja la intensidad. Si el cliente compara con un espejo de LED siliconado, ese es el argumento: el nuestro mantiene el mismo tono y la misma potencia con los años." },
     { id: "v12", titulo: "Bluetooth y extras: lo que necesita, no lo que existe",
       detalle: "«¿Sos de escuchar música mientras te preparás?» Si dice que no, no insistas. Llenar la cotización de funciones no la hace mejor, la hace más cara y más difícil de decidir." },
     { id: "v13", titulo: "Una recomendada y una alternativa. Nada más",
@@ -6671,7 +6678,33 @@ function guiasConDefecto(guardado) {
   const g = guardado && typeof guardado === "object" ? guardado : null;
   if (!g) return { ...GUIA_POR_DEFECTO, v: GUIA_VERSION };
   if (Number(g.v) >= GUIA_VERSION) return { ...GUIA_POR_DEFECTO, ...g };
+  if (Number(g.v) >= 3) return { ...GUIA_POR_DEFECTO, ...sumarPasosNuevos(g), v: GUIA_VERSION };
   return { ...g, ...GUIA_POR_DEFECTO, v: GUIA_VERSION };
+}
+
+// Mete en la guía guardada los pasos agregados después de su versión, cada uno
+// detrás del paso que lo antecede en el manual (o al final si ese ya no está).
+// Si el paso ya existe, no lo toca.
+function sumarPasosNuevos(g) {
+  const out = { ...g };
+  for (const [ver, porSector] of Object.entries(GUIA_AGREGADOS)) {
+    if (Number(ver) <= Number(g.v)) continue;
+    for (const [sector, ids] of Object.entries(porSector)) {
+      if (!Array.isArray(out[sector])) continue;
+      let lista = [...out[sector]];
+      for (const id of ids) {
+        if (lista.some((x) => x && x.id === id)) continue;
+        const manual = GUIA_POR_DEFECTO[sector] || [];
+        const i = manual.findIndex((x) => x.id === id);
+        if (i < 0) continue;
+        const antes = i > 0 ? lista.findIndex((x) => x && x.id === manual[i - 1].id) : -1;
+        const donde = antes >= 0 ? antes + 1 : i === 0 ? 0 : lista.length;
+        lista = [...lista.slice(0, donde), manual[i], ...lista.slice(donde)];
+      }
+      out[sector] = lista;
+    }
+  }
+  return out;
 }
 
 // Un textarea que se estira solo para mostrar todo lo que tiene adentro.
@@ -28987,7 +29020,7 @@ function Style() {
         font-family:'Jost',sans-serif; font-weight:700; font-size:14px; font-variant-numeric:tabular-nums; }
       .dg-guia-cuerpo { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:6px; }
       .dg-guia-cuerpo > strong { font-family:'Jost',sans-serif; font-size:16px; font-weight:600; color:var(--dg-text); line-height:1.3; }
-      .dg-guia-cuerpo > p { margin:0; font-size:14.5px; line-height:1.62; color:var(--dg-text-dim); max-width:72ch; }
+      .dg-guia-cuerpo > p { margin:0; font-size:14.5px; line-height:1.62; color:var(--dg-text-dim); max-width:72ch; white-space:pre-line; }
       /* Los campos del administrador imitan al texto de arriba. El borde y el
          fondo aparecen al pasar por encima o al entrar a escribir: así la
          pantalla se lee igual para todos y no parece un formulario. */
