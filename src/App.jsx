@@ -16715,6 +16715,29 @@ function pedidoDeCambioDe(r, pedidos) {
   if (!r?.id) return null;
   return (pedidos || []).find((p) => p && p.reclamoId === r.id && p.estado !== "Cancelado") || null;
 }
+// Los pedidos de cambio de un reclamo que todavía no salieron. Si el reclamo
+// se cierra a mano tienen que cerrarse con él (07/12/2026: Douglas cerró el
+// de Florencia Magnano marcando los pasos y el #774 quedó para fabricar).
+function pedidosDeCambioAbiertos(r, pedidos) {
+  if (!r?.id) return [];
+  return (pedidos || []).filter((p) => p && p.reclamoId === r.id && p.estado !== "Entregado" && p.estado !== "Cancelado");
+}
+// Pedidos cargados a mano para el mismo cliente desde el día del reclamo, sin
+// conectar: puede ser el espejo del cambio (el #722 de Florencia Magnano se
+// cargó aparte y el reclamo quedó abierto dos semanas).
+function pedidosSueltosDelCliente(r, pedidos) {
+  if (!r) return [];
+  const nombre = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
+  const tel = (s) => String(s || "").replace(/\D/g, "").slice(-8);
+  const nom = nombre(r.cliente);
+  const cel = tel(r.celular);
+  const desde = String(r.fecha || r.creado || "").slice(0, 10);
+  if (!nom && cel.length < 8) return [];
+  return (pedidos || []).filter((p) => p && !p.reclamoId && p.estado !== "Cancelado"
+    && String(p.orden || "") !== String(r.ordenOrigen || "")
+    && (!desde || String(p.fecha || "") >= desde)
+    && ((nom && nombre(p.cliente) === nom) || (cel.length === 8 && tel(p.celular) === cel)));
+}
 function pasoSegunPedidoDeCambio(p) {
   if (!p) return "";
   if (p.estado === "Entregado") return "entregado";
@@ -17099,11 +17122,38 @@ function ReclamosPanel({ reclamos, onChange, onCrearPedido, onChangePedidos, ped
     } catch (e) { window.alert("No se pudo conectar con el servidor."); }
     finally { setAvisandoId(null); }
   }
+  // El reclamo se cierra (o se borra) y su pedido de cambio sigue abierto:
+  // preguntar si se cancela, para que fábrica no lo haga igual.
+  function cerrarPedidosDeCambio(r, que = "se cierra") {
+    const abiertos = pedidosDeCambioAbiertos(r, pedidos);
+    if (!abiertos.length || !onChangePedidos) return;
+    const ordenes = [...new Set(abiertos.map((p) => p.orden).filter(Boolean))].map((o) => `#${o}`).join(", ");
+    if (!window.confirm(`El reclamo ${que}, pero el pedido de cambio ${ordenes || ""} sigue abierto («${abiertos[0].estado}»).\n\n¿Lo cancelo para que fábrica no lo haga?`)) return;
+    const ids = new Set(abiertos.map((p) => p.id));
+    onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, estado: "Cancelado", motivoCancelacion: "Se cerró el reclamo sin usar este pedido de cambio" } : p)));
+  }
   function removeReclamo(r) {
     if (!window.confirm(`¿Borrar el reclamo de ${r.cliente || "este cliente"}? No se puede deshacer.`)) return;
     onChange(reclamos.filter((x) => x.id !== r.id));
+    cerrarPedidosDeCambio(r, "se borró");
   }
-  function finalizar(id) { onChange(reclamos.map((r) => (r.id === id ? { ...r, finalizado: true, estado: "Finalizado", finalizadoFecha: hoy } : r))); }
+  function finalizar(id) {
+    const r = reclamos.find((x) => x.id === id);
+    onChange(reclamos.map((x) => (x.id === id ? { ...x, finalizado: true, estado: "Finalizado", finalizadoFecha: hoy } : x)));
+    if (r) cerrarPedidosDeCambio(r);
+  }
+  // Marcar un paso a mano. En los de espejo nuevo los pasos se marcan solos con
+  // el pedido de cambio: si sigue abierto, primero se pregunta.
+  function avanzarAMano(r) {
+    const abiertos = flujoDeReclamo(r) === "nuevo" ? pedidosDeCambioAbiertos(r, pedidos) : [];
+    if (abiertos.length) {
+      const ordenes = [...new Set(abiertos.map((p) => p.orden).filter(Boolean))].map((o) => `#${o}`).join(", ");
+      if (!window.confirm(`Este paso se marca solo cuando el pedido de cambio ${ordenes} avanza en fábrica y en envíos (ahora está «${abiertos[0].estado}»).\n\n¿Lo marcás igual?`)) return;
+    }
+    const despues = reclamoAvanzado(r, hoy);
+    cambiarReclamo(r.id, (x) => reclamoAvanzado(x, hoy));
+    if (reclamoFinalizado(despues)) cerrarPedidosDeCambio(r);
+  }
   function reabrir(id) { onChange(reclamos.map((r) => (r.id === id ? { ...r, finalizado: false, estado: "Pendiente", finalizadoFecha: "" } : r))); }
   function elegirSolucion(r, id, comoLlega) {
     const avanzado = pasoActualReclamo(r).idx > 0;
@@ -17145,6 +17195,19 @@ function ReclamosPanel({ reclamos, onChange, onCrearPedido, onChangePedidos, ped
   }
   function mandarEspejoNuevo(r) {
     if (!onCrearPedido) return;
+    // ¿Ya cargaron el espejo del cambio a mano? Conectarlo en vez de hacer otro.
+    const sueltos = pedidosSueltosDelCliente(r, pedidos);
+    if (sueltos.length && onChangePedidos) {
+      const orden = sueltos[0].orden;
+      const delMismo = sueltos.filter((p) => p.orden === orden);
+      const estado = delMismo[0].estado === "Entregado" ? "ya se entregó" : `está «${delMismo[0].estado}»`;
+      if (window.confirm(`${r.cliente || "Este cliente"} ya tiene el pedido #${orden || "?"}, cargado el ${fechaEntregaCorta(delMismo[0].fecha)} (${estado}).\n\n¿Es el espejo de este cambio?\nAceptar: lo conecto al reclamo y no se hace otro.\nCancelar: se hace un pedido nuevo.`)) {
+        const ids = new Set(delMismo.map((p) => p.id));
+        onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, reclamoId: r.id } : p)));
+        setCampoReclamo(r.id, { pedidoCreado: true });
+        return;
+      }
+    }
     const origen = pedidos.find((p) => p.id === r.pedidoOrigenId);
     const ficha = clienteDelReclamo(clientesConocidos, r);
     const motivo = etiquetaMotivoReclamo(r);
@@ -17284,7 +17347,7 @@ function ReclamosPanel({ reclamos, onChange, onCrearPedido, onChangePedidos, ped
                                     {sol ? (
                                       <PasosDelReclamo r={r} editable
                                         accionEspecial={accionEspecial}
-                                        onAvanzar={() => cambiarReclamo(r.id, (x) => reclamoAvanzado(x, hoy))}
+                                        onAvanzar={() => avanzarAMano(r)}
                                         onVolver={() => cambiarReclamo(r.id, (x) => reclamoRetrocedido(x))}
                                         onFecha={(campo, v) => setCampoReclamo(r.id, { [campo]: v })} />
                                     ) : (
