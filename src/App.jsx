@@ -1207,16 +1207,24 @@ function fechaLargaCorta(iso) {
   return `${dia ? dia.toLowerCase() + " " : ""}${fechaEntregaCorta(iso) || ""}`.trim();
 }
 
-function entregaWaLink(p) {
+// El aviso de «tu espejo está listo». Va con TODOS los espejos que salen
+// juntos (07/12/2026: a Muriel Zappino, #748 con dos espejos, el saldo le
+// llegó con uno solo y pagó de menos). Sin la lista, solo ese espejo.
+function entregaWaLink(p, items) {
   const base = waLink(p.celular);
   if (!base) return null;
   const nombre = p.cliente ? ` ${p.cliente}` : "";
-  const saldoTexto = detalleCobroEntrega(p);
+  const lista = [...new Map([p, ...(items || [])].filter((x) => x && x.estado !== "Cancelado").map((x) => [x.id, x])).values()];
+  const saldoTexto = textoCobroCliente(lista);
+  const varios = lista.reduce((t, x) => t + Math.max(1, Number(x.cant) || 1), 0) > 1;
+  const medidas = lista.map((x) => `${Number(x.cant) > 1 ? `${x.cant} × ` : ""}${medidaEspejo(x)}`);
+  const queEs = `${varios ? "tus espejos" : "tu espejo"} ${medidas.length > 1 ? `${medidas.slice(0, -1).join(", ")} y ${medidas[medidas.length - 1]}` : medidas[0]}`;
+  const esta = varios ? "ya están listos" : "ya está listo";
   let cuerpo;
   if (p.metodo === "Retira") {
-    cuerpo = `te confirmamos que tu espejo ${medidaEspejo(p)} ya está listo para retirar. ¿Qué día y en qué horario pasás?\n\n${textoLocalParaRetirar()}\n\n${saldoTexto}`;
+    cuerpo = `te confirmamos que ${queEs} ${esta} para retirar. ¿Qué día y en qué horario pasás?\n\n${textoLocalParaRetirar()}\n\n${saldoTexto}`;
   } else if (p.metodo === "Colocación") {
-    cuerpo = `te confirmamos que tu espejo ${medidaEspejo(p)} ya está listo. ¿Coordinamos día y horario para la colocación?\n\n${saldoTexto}`;
+    cuerpo = `te confirmamos que ${queEs} ${esta}. ¿Coordinamos día y horario para la colocación?\n\n${saldoTexto}`;
   } else {
     // Lo primero que quiere saber el cliente es CUÁNDO lo recibe, no que esté
     // listo. Si la fecha ya está coordinada se la damos; si no, se le propone
@@ -1224,9 +1232,9 @@ function entregaWaLink(p) {
     const { fecha, propuesta } = fechaDeEnvioParaElCliente(p);
     const cuando = fechaLargaCorta(fecha);
     const linea = propuesta
-      ? `te lo podemos enviar el ${cuando}. Si te queda bien, confirmanos y lo dejamos agendado.`
+      ? `te ${varios ? "los" : "lo"} podemos enviar el ${cuando}. Si te queda bien, confirmanos y lo dejamos agendado.`
       : `tu envío quedó agendado para el ${cuando}.`;
-    cuerpo = `tu espejo ${medidaEspejo(p)} ya está listo y ${linea}\n\nConfirmanos que estos datos son correctos:\n\n📞 Teléfono: ${p.celular || "(sin dato)"}\n🏘️ Barrio: ${p.barrio || "(sin dato)"}\n📍 Dirección: ${p.detalleEntrega || "(sin dato)"}\n🏢 Piso / Depto (o casa): ${p.piso || "(sin dato)"}\n🕐 Horario de entrega: ${p.horarioEntrega || "a coordinar"}\n\n${saldoTexto}`;
+    cuerpo = `${queEs} ${esta} y ${linea}\n\nConfirmanos que estos datos son correctos:\n\n📞 Teléfono: ${p.celular || "(sin dato)"}\n🏘️ Barrio: ${p.barrio || "(sin dato)"}\n📍 Dirección: ${p.detalleEntrega || "(sin dato)"}\n🏢 Piso / Depto (o casa): ${p.piso || "(sin dato)"}\n🕐 Horario de entrega: ${p.horarioEntrega || "a coordinar"}\n\n${saldoTexto}`;
   }
   const mensaje = `Hola${nombre}! 👋 ${cuerpo.charAt(0).toUpperCase()}${cuerpo.slice(1)}`;
   return `${base}?text=${encodeURIComponent(mensaje)}`;
@@ -10852,7 +10860,7 @@ function BotonArchivo({ bucket, valor, children, className = "dg-factura-actual"
   );
 }
 
-function FlujoPedido({ pedido, canEdit = false, onVerificar, onClienteConfirmado, onEnvioConfirmado, onEntregar, onVolverPaso = null }) {
+function FlujoPedido({ pedido, grupo = null, canEdit = false, onVerificar, onClienteConfirmado, onEnvioConfirmado, onEntregar, onVolverPaso = null }) {
   const conEnvio = esPedidoConEnvio(pedido);
   const entregado = pedido.estado === "Entregado";
   const verificado = pedidoFueVerificado(pedido) || entregado;
@@ -10860,7 +10868,8 @@ function FlujoPedido({ pedido, canEdit = false, onVerificar, onClienteConfirmado
   const clienteConfirmado = Boolean(pedido.clienteAvisado) || entregado;
   const envioConfirmado = !conEnvio || Boolean(pedido.envioConfirmado) || entregado;
   const confirmacionCompleta = clienteConfirmado && envioConfirmado;
-  const waEntrega = listo && !entregado ? entregaWaLink(pedido) : null;
+  // Los otros espejos de la venta que también están listos van en el mismo aviso.
+  const waEntrega = listo && !entregado ? entregaWaLink(pedido, (grupo || []).filter((e) => pedidoEstaListo(e) && e.estado !== "Entregado")) : null;
   const produccionCompletada = pasosProduccionCompletados(pedido);
   const proximoPasoProduccion = PRODUCCION_PASOS[produccionCompletada];
   const controlTaller = proximoControlTaller(pedido);
@@ -12249,6 +12258,7 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
                           <FichaEspejoPaso pedido={espejo} />
                           <FlujoPedido
                             pedido={espejo}
+                            grupo={espejos}
                             canEdit={canEditFull}
                             onVerificar={(p) => setVerificando(p)}
                             onClienteConfirmado={marcarClienteAvisado}
@@ -14940,7 +14950,7 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                                 const envioPend = envioPendienteDeVarios(f.items);
                                 const seLleva = sumaPorVenta(f.items, pagoAlFletePedido);
                                 const nosQueda = f.flete - seLleva;
-                                const waCliente = listo && !entregado ? entregaWaLink(p) : null;
+                                const waCliente = listo && !entregado ? entregaWaLink(p, f.items) : null;
                                 const abiertoEditar = editandoFila === f.clave;
                                 return (
                                 <div className="dg-salida-panel" onClick={(ev) => ev.stopPropagation()}>
@@ -17933,9 +17943,9 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
     const pedido = items.find((p) => String(p[field] || "").trim());
     return pedido ? pedido[field] : fallback;
   }
-  function controlesEspejo(p) {
+  function controlesEspejo(p, items) {
     return (
-      <FlujoPedido pedido={p} canEdit={canEdit} onEntregar={marcarEntregado} />
+      <FlujoPedido pedido={p} grupo={items} canEdit={canEdit} onEntregar={marcarEntregado} />
     );
   }
 
@@ -18163,14 +18173,14 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
                         <small>#{p.orden}</small>
                         <ChevronRight size={16} />
                       </summary>
-                      <div className="dg-logistics-mirror-body">{controlesEspejo(p)}</div>
+                      <div className="dg-logistics-mirror-body">{controlesEspejo(p, items)}</div>
                     </details>
                   ))}
                 </div>
               ) : (
                 <div className="dg-logistics-single">
                   <div className="dg-logistics-single-head"><span>Espejo</span><strong>{medidaEspejo(principal)}{formaAparte(principal) ? ` · ${formaAparte(principal)}` : ""}</strong></div>
-                  {controlesEspejo(principal)}
+                  {controlesEspejo(principal, items)}
                 </div>
               )}
 
