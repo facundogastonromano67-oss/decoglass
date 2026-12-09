@@ -14862,6 +14862,15 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
   // Las salidas cargadas a mano (ver «SALIDAS CARGADAS A MANO»). Lo que se
   // anota en el registro sale solo de lo que cambia en la lista.
   const [formSalida, setFormSalida] = useState(null);
+  // El formulario se dibuja arriba de la lista: al tocar «Editar» en una
+  // fila de más abajo se abría fuera de la vista y parecía que el botón no
+  // andaba. Al abrirlo (o cambiar de salida) la pantalla baja hasta él.
+  const formSalidaRef = useRef(null);
+  const formSalidaClave = formSalida ? (formSalida.id || "nueva") : "";
+  useEffect(() => {
+    if (!formSalidaClave || !formSalidaRef.current) return;
+    formSalidaRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [formSalidaClave]);
   const listaSalidas = Array.isArray(salidas) ? salidas : [];
   // El buscador del nombre: solo mientras el campo tiene el foco.
   const [buscandoContacto, setBuscandoContacto] = useState(false);
@@ -15387,7 +15396,7 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
           : formSalida.tipo === "arreglo" ? "Qué hay que arreglar"
           : "Qué hay que llevar";
         return (
-          <div className="dg-section-card dg-salida-form">
+          <div className="dg-section-card dg-salida-form" ref={formSalidaRef}>
             <div className="dg-section-header"><Truck size={14} /> {formSalida.id ? "Editar la salida" : "Cargar una salida"}</div>
             <EnterFlow onSubmit={guardarSalida} autoFocus={false}>
               <div className="dg-field-grid">
@@ -28568,7 +28577,7 @@ function Style() {
       .dg-envios-dia small { margin-left:10px; font-size:12px; color:var(--dg-text-dim); }
       .dg-envios-dia-atrasado b { color:color-mix(in srgb, var(--dg-danger) 70%, var(--dg-text)); }
       .dg-cargar-salida { margin-left:auto; }
-      .dg-salida-form { margin-bottom:14px; }
+      .dg-salida-form { margin-bottom:14px; scroll-margin-top:150px; }
       /* Retiros en el local: misma tabla que Envíos, columnas propias. Los
          nth-child son el ORDEN de las columnas. */
       .dg-retiros-head { cursor:default; grid-template-columns:minmax(0,1fr); }
