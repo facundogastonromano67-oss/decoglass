@@ -8,7 +8,7 @@ import {
   FileText, Printer, Copy, Settings2, AlertTriangle, Save, ClipboardList, Check,
   Instagram, MessageCircle, UserPlus, Users, Filter, ExternalLink, BarChart3,
   Wrench, Package, CheckCircle2, XCircle, CircleDollarSign, ArrowLeft, Download, PackagePlus, ChevronRight, CalendarDays, MoreVertical, Sun, Moon, Phone, MapPin, Bell, BellOff, Bluetooth, AlertCircle, Camera, Search, Send, MessageSquare,
-  Mic, NotebookPen, CalendarClock, Undo2, Scissors, Ruler,
+  Mic, NotebookPen, CalendarClock, Undo2, Scissors, Ruler, ImageDown,
   Landmark, Receipt, PiggyBank, CalendarRange, LayoutList, ChevronUp, ChevronDown, ChevronLeft, GripVertical, Eye
 } from "lucide-react";
 import {
@@ -14732,6 +14732,161 @@ function hojaPlanillaFlete(filas) {
 </body></html>`;
 }
 
+// ---- La planilla como imagen, para el celular del flete (09/12/2026) ----
+// La hoja del PDF es apaisada: en un celular parado hay que hacer zoom para
+// leer cada renglón. La imagen lleva los mismos datos y los mismos colores,
+// pero una entrega debajo de la otra, con letra grande. Se dibuja a mano en
+// un canvas: no hace falta ninguna librería y no sale nada de la página.
+function partirEnRenglones(ctx, texto, ancho) {
+  const renglones = [];
+  String(texto ?? "").split("\n").forEach((parrafo) => {
+    let linea = "";
+    parrafo.split(/\s+/).filter(Boolean).forEach((palabra) => {
+      let p = palabra;
+      // Una palabra más larga que el ancho (un link, un número pegado) se corta.
+      while (ctx.measureText(p).width > ancho && p.length > 1) {
+        let k = p.length - 1;
+        while (k > 1 && ctx.measureText(p.slice(0, k)).width > ancho) k--;
+        if (linea) { renglones.push(linea); linea = ""; }
+        renglones.push(p.slice(0, k));
+        p = p.slice(k);
+      }
+      const prueba = linea ? `${linea} ${p}` : p;
+      if (linea && ctx.measureText(prueba).width > ancho) { renglones.push(linea); linea = p; } else linea = prueba;
+    });
+    renglones.push(linea);
+  });
+  return renglones.length ? renglones : [""];
+}
+// Los bloques de cada entrega, en el orden en que los mira el flete.
+function datosImagenFlete(f) {
+  return {
+    titulo: f.barrio || f.direccion || "Falta la dirección",
+    debe: debeDeFila(f),
+    campos: [
+      ["Nombre", f.nombre || "—"],
+      ["Celular", f.celular || "-"],
+      ["Dirección", f.direccion || "—"],
+      ...(f.horario ? [["Horario", f.horario]] : []),
+      ["Producto", f.producto || "—"],
+      ...(f.nota ? [["Nota", f.nota]] : []),
+      ["Envío", envioDeFila(f)],
+    ],
+  };
+}
+// Dibuja la planilla y devuelve el alto. Con dibujar=false solo mide.
+function dibujarImagenFlete(ctx, filas, dibujar) {
+  const lista = (filas || []).filter(Boolean);
+  const W = 720, M = 20, P = 18, LAB = 118;
+  const fecha = fechaDePlanillaFlete(lista, isoLocal(new Date()));
+  const totalDebe = lista.reduce((t, f) => t + (Number(f.debe) || 0), 0);
+  const totalEnvio = lista.reduce((t, f) => t + (Number(f.envio) || 0), 0);
+  const fuente = (peso, px) => { ctx.font = `${peso} ${px}px Arial, Helvetica, sans-serif`; };
+  const caja = (x, y, w, h, fondo, borde) => {
+    if (!dibujar) return;
+    ctx.fillStyle = fondo; ctx.fillRect(x, y, w, h);
+    if (borde) { ctx.strokeStyle = borde; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1); }
+  };
+  const texto = (t, x, y, color, alinear = "left") => {
+    if (!dibujar) return;
+    ctx.fillStyle = color; ctx.textAlign = alinear; ctx.textBaseline = "top"; ctx.fillText(t, x, y);
+  };
+  if (dibujar) { ctx.fillStyle = "#FFFFFF"; ctx.fillRect(0, 0, W, ctx.canvas.height); }
+  let y = M;
+  // La fecha, en la misma franja azul de la hoja impresa.
+  caja(M, y, W - 2 * M, 64, "#3B4A6B");
+  fuente("bold", 34);
+  texto(fecha || "Envíos", W / 2, y + 15, "#FFFFFF", "center");
+  y += 64;
+  caja(M, y, W - 2 * M, 34, "#C9DAF8", "#9AA7BD");
+  fuente("bold", 15);
+  texto(`${lista.length} ${lista.length === 1 ? "ENTREGA" : "ENTREGAS"}`, M + P, y + 10, "#1F2A44");
+  texto(`A COBRAR ${montoFlete(totalDebe)}`, W - M - P, y + 10, "#1F2A44", "right");
+  y += 34 + 14;
+  lista.forEach((f, i) => {
+    const d = datosImagenFlete(f);
+    const x0 = M, ancho = W - 2 * M;
+    // Medir primero el alto de la tarjeta.
+    fuente("bold", 24);
+    const anchoDebe = Math.min(300, ctx.measureText(d.debe).width);
+    const tit = partirEnRenglones(ctx, `${i + 1}. ${d.titulo}`, ancho - 2 * P - anchoDebe - 24);
+    fuente("normal", 21);
+    const campos = d.campos.map(([k, v]) => [k, partirEnRenglones(ctx, v, ancho - 2 * P - LAB)]);
+    const altoTit = Math.max(tit.length * 30, 52) + 22;
+    const altoCampos = campos.reduce((t, [, r]) => t + r.length * 27 + 12, 0) + 8;
+    const alto = altoTit + altoCampos;
+    caja(x0, y, ancho, alto, "#E4E4E4", "#B9B9B9");
+    caja(x0, y, ancho, altoTit, "#D3D9E6");
+    fuente("bold", 24);
+    tit.forEach((r, k) => texto(r, x0 + P, y + 14 + k * 30, "#111111"));
+    fuente("bold", 13);
+    texto("COBRAR", x0 + ancho - P, y + 12, "#4A5570", "right");
+    fuente("bold", 24);
+    texto(d.debe, x0 + ancho - P, y + 30, "#111111", "right");
+    let yc = y + altoTit + 10;
+    campos.forEach(([k, r]) => {
+      fuente("bold", 14);
+      texto(k.toUpperCase(), x0 + P, yc + 5, "#55606F");
+      fuente(k === "Celular" ? "bold" : "normal", 21);
+      r.forEach((linea, j) => texto(linea, x0 + P + LAB, yc + j * 27, "#111111"));
+      yc += r.length * 27 + 12;
+    });
+    y += alto + 12;
+  });
+  // El pie, como el de la hoja: lo que hay que cobrar y lo de los envíos.
+  caja(M, y, W - 2 * M, 66, "#FFFFFF", "#B9B9B9");
+  fuente("bold", 15);
+  texto("TOTAL A COBRAR", M + P, y + 12, "#55606F");
+  texto("TOTAL DE ENVÍOS", W - M - P, y + 12, "#55606F", "right");
+  fuente("bold", 24);
+  texto(montoFlete(totalDebe), M + P, y + 32, "#111111");
+  texto(montoFlete(totalEnvio), W - M - P, y + 32, "#111111", "right");
+  y += 66 + M;
+  return { ancho: W, alto: Math.ceil(y), fecha };
+}
+function canvasPlanillaFlete(filas, escala = 2) {
+  const medir = document.createElement("canvas").getContext("2d");
+  const { ancho, alto, fecha } = dibujarImagenFlete(medir, filas, false);
+  const canvas = document.createElement("canvas");
+  canvas.width = ancho * escala;
+  canvas.height = alto * escala;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(escala, escala);
+  dibujarImagenFlete(ctx, filas, true);
+  return { canvas, fecha };
+}
+// En el celular se abre el menú de compartir (WhatsApp, guardar en la
+// galería…); en la compu se descarga el archivo. Todo se arma de una, sin
+// esperas, porque el celular solo deja compartir justo después del toque.
+function imagenPlanillaFlete(filas) {
+  const lista = (filas || []).filter(Boolean);
+  if (!lista.length) return;
+  const { canvas, fecha } = canvasPlanillaFlete(lista);
+  const url = canvas.toDataURL("image/png");
+  const nombre = `envios-${(fecha || isoLocal(new Date())).replace(/\//g, "-")}.png`;
+  const binario = atob(url.split(",")[1]);
+  const bytes = new Uint8Array(binario.length);
+  for (let i = 0; i < binario.length; i++) bytes[i] = binario.charCodeAt(i);
+  const archivo = typeof File === "function" ? new File([bytes], nombre, { type: "image/png" }) : null;
+  const esCelular = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+  const descargar = () => {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = nombre;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+  if (esCelular && archivo && navigator.canShare && navigator.canShare({ files: [archivo] })) {
+    // Si cierra el menú sin elegir, no pasa nada; si el celular no deja
+    // compartir, se descarga igual.
+    navigator.share({ files: [archivo], title: `Envíos ${fecha}` }).catch((e) => { if (e && e.name !== "AbortError") descargar(); });
+    return;
+  }
+  descargar();
+}
+
 // El flete que comparten los envíos elegidos. Si cada uno lo lleva alguien
 // distinto devuelve vacío: mejor que copien el mensaje y se lo manden a quien
 // sea, antes que abrirle el WhatsApp al que no va.
@@ -15776,6 +15931,9 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                   })()}
                   <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => abrirParaImprimir(hojaPlanillaFlete(filasPlanillaDeTanda(elegidos)))}>
                     <Printer size={13} /> Planilla para el flete
+                  </button>
+                  <button type="button" className="dg-btn-ghost dg-mini-btn" title="La misma planilla como imagen, una entrega debajo de la otra, para mandarla al celular del flete" onClick={() => imagenPlanillaFlete(filasPlanillaDeTanda(elegidos))}>
+                    <ImageDown size={13} /> Planilla como imagen
                   </button>
                   <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => copiarTexto(texto, "tanda")}>
                     {copiadoQue === "tanda" ? <Check size={13} /> : <Copy size={13} />} {copiadoQue === "tanda" ? "Copiado" : "Copiar el mensaje"}
