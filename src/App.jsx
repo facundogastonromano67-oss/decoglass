@@ -5698,13 +5698,42 @@ function UsuariosPanel({ usuarios, onChange, session, sectors }) {
 const SIN_FLETERO = "Sin anotar quién lo llevó";
 function fleteSeLePaga(p) { return p.envioCobro === "anticipado" || !!p.envioSinCargo; }
 
+// Junta los espejos de una misma venta en una sola fila para Fletes. Los datos
+// del envío (fletero, quién cobró, barrio) se toman del primero que los tenga;
+// el flete es uno solo por venta (el mayor, como sumaPorVenta). Una venta cuenta
+// como liquidada si cualquiera de sus espejos lo está: antes del 09/12/2026 se
+// liquidaban de a uno y algunos quedaron con los dos marcados.
+function ventasDeFlete(items) {
+  const m = new Map();
+  (items || []).forEach((p) => { const k = p.grupoId || p.id; if (!m.has(k)) m.set(k, []); m.get(k).push(p); });
+  return [...m.values()].map((espejos) => {
+    const ord = espejos.slice().sort((a, b) => (Number(a.orden) || 0) - (Number(b.orden) || 0));
+    const primero = (campo) => { const x = ord.find((e) => String(e[campo] ?? "").trim() !== ""); return x ? x[campo] : ord[0][campo]; };
+    const liq = ord.filter((e) => e.fleteLiquidado);
+    return {
+      ...ord[0],
+      fletero: primero("fletero"), envioCobro: primero("envioCobro"), cliente: primero("cliente"),
+      barrio: primero("barrio"), localidad: primero("localidad"), detalleEntrega: primero("detalleEntrega"),
+      envioSinCargo: ord.some((e) => e.envioSinCargo),
+      entregadoFecha: ord.map((e) => String(e.entregadoFecha || "")).sort().pop(),
+      ids: ord.map((e) => e.id), espejos: ord.length,
+      monto: Math.max(0, ...ord.map(fleteMonto)),
+      fleteLiquidado: liq.length > 0,
+      montoLiquidado: Math.max(0, ...liq.map((e) => Number(e.fleteLiquidadoMonto) || 0)),
+    };
+  });
+}
+
 function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
   const [verPagados, setVerPagados] = useState(false);
   const [aviso, setAviso] = useState(null);
   const [soloDe, setSoloDe] = useState("");
+  const [busca, setBusca] = useState("");
   const sugeridos = fleterosUsados(pedidos);
 
-  const entregados = (pedidos || []).filter((p) => p.estado === "Entregado" && esPedidoConEnvio(p) && fleteConViaje(p));
+  // Una fila por venta, no por espejo (09/12/2026): antes un pedido de 2 espejos
+  // salía 2 veces y su flete se sumaba (y se liquidaba) dos veces.
+  const entregados = ventasDeFlete((pedidos || []).filter((p) => p.estado === "Entregado" && esPedidoConEnvio(p) && fleteConViaje(p)));
   const pendientes = entregados.filter((p) => !p.fleteLiquidado);
   const pagados = entregados.filter((p) => p.fleteLiquidado);
   const lista = verPagados ? pagados : pendientes;
@@ -5715,24 +5744,32 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
   const grupos = Object.entries(porFletero).map(([fletero, items]) => ({
     fletero, items: items.slice().sort((a, b) => String(b.entregadoFecha || "").localeCompare(String(a.entregadoFecha || ""))),
     // Lo que cobró él en la entrega ya es suyo; solo se le debe lo que cobramos nosotros.
-    aPagar: items.reduce((t, p) => t + (verPagados ? Number(p.fleteLiquidadoMonto) || 0 : (fleteSeLePaga(p) ? fleteMonto(p) : 0)), 0),
-    yaCobro: items.filter((p) => p.envioCobro === "entrega").reduce((t, p) => t + fleteMonto(p), 0),
+    aPagar: items.reduce((t, p) => t + (verPagados ? p.montoLiquidado : (fleteSeLePaga(p) ? p.monto : 0)), 0),
+    yaCobro: items.filter((p) => p.envioCobro === "entrega").reduce((t, p) => t + p.monto, 0),
     sinDefinir: items.filter((p) => !p.envioCobro && !p.envioSinCargo).length,
   })).sort((a, b) => (a.fletero === SIN_FLETERO) - (b.fletero === SIN_FLETERO) || b.aPagar - a.aPagar);
-  const visibles = soloDe ? grupos.filter((g) => g.fletero === soloDe) : grupos;
+  const buscado = textoComparable(busca);
+  const coincide = (p) => !buscado || textoComparable(`#${p.orden} ${p.orden} ${p.cliente || ""} ${p.barrio || ""} ${p.localidad || ""} ${p.detalleEntrega || ""}`).includes(buscado);
+  const visibles = (soloDe ? grupos.filter((g) => g.fletero === soloDe) : grupos)
+    .map((g) => ({ ...g, filas: g.items.filter(coincide) }))
+    .filter((g) => g.filas.length > 0);
 
   const totalAPagar = grupos.reduce((t, g) => t + g.aPagar, 0);
   const hoy = () => isoLocal(hoyLocal());
 
-  function marcar(ids) {
-    onChangePedidos(pedidos.map((p) => (ids.has(p.id)
-      ? { ...p, fleteLiquidado: true, fleteLiquidadoMonto: fleteMonto(p), fleteLiquidadoFecha: hoy() }
+  // Se marcan todos los espejos de la venta con el mismo monto: al leerlo se
+  // toma uno solo (ventasDeFlete), así no se cuenta doble.
+  function marcar(ventas) {
+    const monto = new Map();
+    ventas.forEach((v) => v.ids.forEach((id) => monto.set(id, v.monto)));
+    onChangePedidos(pedidos.map((p) => (monto.has(p.id)
+      ? { ...p, fleteLiquidado: true, fleteLiquidadoMonto: monto.get(p.id), fleteLiquidadoFecha: hoy() }
       : p)));
   }
   function liquidar(grupo) {
     const items = grupo.items.filter(fleteSeLePaga);
     if (grupo.aPagar <= 0 || !items.length) return;
-    marcar(new Set(items.map((p) => p.id)));
+    marcar(items);
     if (onCreatePurchase) {
       onCreatePurchase({
         id: uid(), concepto: `Fletes ${grupo.fletero} — ${items.length} entrega(s)`,
@@ -5744,9 +5781,9 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
     avisar(`Le liquidaste ${money(grupo.aPagar)} a ${grupo.fletero}. Quedó registrado como gasto en Compras.`);
   }
   function liquidarUno(p) {
-    const monto = fleteMonto(p);
+    const monto = p.monto;
     if (!(monto > 0) || !fleteSeLePaga(p)) return;
-    marcar(new Set([p.id]));
+    marcar([p]);
     if (onCreatePurchase) {
       onCreatePurchase({
         id: uid(), concepto: `Flete #${p.orden} ${p.cliente || ""} — ${nombreDe(p)}`.replace(/\s+/g, " ").trim(),
@@ -5757,11 +5794,13 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
     avisar(`Le liquidaste ${money(monto)} a ${nombreDe(p)} por el pedido #${p.orden}. Quedó registrado como gasto en Compras.`);
   }
   function avisar(t) { setAviso(t); setTimeout(() => setAviso(null), 5000); }
-  function revertir(id) {
-    onChangePedidos(pedidos.map((p) => (p.id === id ? { ...p, fleteLiquidado: false, fleteLiquidadoMonto: 0, fleteLiquidadoFecha: "" } : p)));
+  function revertir(v) {
+    const ids = new Set(v.ids);
+    onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, fleteLiquidado: false, fleteLiquidadoMonto: 0, fleteLiquidadoFecha: "" } : p)));
   }
-  function cambiar(id, campos) {
-    onChangePedidos(pedidos.map((p) => (p.id === id ? { ...p, ...campos } : p)));
+  function cambiar(v, campos) {
+    const ids = new Set(v.ids);
+    onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, ...campos } : p)));
   }
 
   return (
@@ -5773,6 +5812,11 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
           <button type="button" className={verPagados ? "" : "dg-periodo-on"} onClick={() => { setVerPagados(false); setSoloDe(""); }}>Por liquidar ({pendientes.length})</button>
           <button type="button" className={verPagados ? "dg-periodo-on" : ""} onClick={() => { setVerPagados(true); setSoloDe(""); }}>Ya liquidados ({pagados.length})</button>
         </div>
+        <label className="dg-tdeu-buscar dg-fletes-buscar">
+          <Search size={14} />
+          <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar cliente, barrio o número" aria-label="Buscar cliente, barrio o número de pedido" />
+          {busca && <button type="button" className="dg-icon-btn" onClick={() => setBusca("")} aria-label="Borrar la búsqueda"><X size={13} /></button>}
+        </label>
       </div>
 
       {grupos.length > 0 && (
@@ -5800,6 +5844,7 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
         </div>
       )}
 
+      {grupos.length > 0 && visibles.length === 0 && buscado && <div className="dg-empty">Ningún envío coincide con «{busca.trim()}».</div>}
       {grupos.length === 0 && <div className="dg-empty">{verPagados ? "Todavía no liquidaste ningún flete." : "No hay entregas con flete para liquidar."}</div>}
 
       <datalist id="dg-fleteros-liquidar">{sugeridos.map((n) => (<option key={n} value={n} />))}</datalist>
@@ -5826,31 +5871,31 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
             <table className="dg-tabla dg-flete-liq-tabla">
               <thead><tr><th>Pedido</th><th>Entregado</th><th>Cliente</th><th>Quién lo llevó</th><th>Quién cobró</th><th className="dg-num">Flete</th><th /></tr></thead>
               <tbody>
-                {g.items.map((p) => (
+                {g.filas.map((p) => (
                   <tr key={p.id}>
-                    <td data-label="Pedido">#{p.orden}</td>
+                    <td data-label="Pedido">#{p.orden}{p.espejos > 1 ? <small className="dg-flete-barrio">{p.espejos} espejos</small> : null}</td>
                     <td data-label="Entregado">{p.entregadoFecha ? fechaEntregaCorta(String(p.entregadoFecha).slice(0, 10)) : "—"}</td>
                     <td data-label="Cliente">{p.cliente || "—"}{p.barrio ? <small className="dg-flete-barrio">{p.barrio}</small> : null}</td>
                     <td data-label="Quién lo llevó">
                       {verPagados ? nombreDe(p) : (
                         <input className="dg-flete-input" list="dg-fleteros-liquidar" defaultValue={p.fletero || ""} placeholder="Escribí quién"
-                          onBlur={(e) => { const v = e.target.value.trim(); if (v !== String(p.fletero || "").trim()) cambiar(p.id, { fletero: v }); }}
+                          onBlur={(e) => { const v = e.target.value.trim(); if (v !== String(p.fletero || "").trim()) cambiar(p, { fletero: v }); }}
                           onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} aria-label={`Quién llevó el pedido ${p.orden}`} />
                       )}
                     </td>
                     <td data-label="Quién cobró">
                       {p.envioSinCargo ? "Sin cargo para el cliente" : verPagados ? (p.envioCobro === "anticipado" ? "Nosotros, por adelantado" : p.envioCobro === "entrega" ? "Él, en la entrega" : "—") : (
-                        <select className={`dg-flete-input ${p.envioCobro ? "" : "dg-flete-falta"}`} value={p.envioCobro || ""} onChange={(e) => cambiar(p.id, { envioCobro: e.target.value })} aria-label={`Quién cobró el envío del pedido ${p.orden}`}>
+                        <select className={`dg-flete-input ${p.envioCobro ? "" : "dg-flete-falta"}`} value={p.envioCobro || ""} onChange={(e) => cambiar(p, { envioCobro: e.target.value })} aria-label={`Quién cobró el envío del pedido ${p.orden}`}>
                           <option value="">Sin definir</option>
                           <option value="anticipado">Nosotros, por adelantado</option>
                           <option value="entrega">Él, en la entrega</option>
                         </select>
                       )}
                     </td>
-                    <td className="dg-num" data-label="Flete">{money(verPagados ? Number(p.fleteLiquidadoMonto) || 0 : fleteMonto(p))}</td>
+                    <td className="dg-num" data-label="Flete">{money(verPagados ? p.montoLiquidado : p.monto)}</td>
                     <td className="dg-flete-accion">
                       {verPagados
-                        ? <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => revertir(p.id)}><RotateCcw size={12} /> Deshacer</button>
+                        ? <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => revertir(p)}><RotateCcw size={12} /> Deshacer</button>
                         : fleteSeLePaga(p) && String(p.fletero || "").trim()
                           ? <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => liquidarUno(p)}><Check size={12} /> Liquidar</button>
                           : <span className="dg-flete-nota">{p.envioCobro === "entrega" ? "Ya lo cobró él" : !String(p.fletero || "").trim() ? "Falta quién" : "Falta quién cobró"}</span>}
@@ -32669,6 +32714,9 @@ function Style() {
       @media (max-width: 1080px) {
         .dg-pf { grid-template-columns:minmax(0,1fr); }
       }
+
+      .dg-fletes-buscar { margin-left:auto; min-width:260px; }
+      @media (max-width: 760px) { .dg-fletes-buscar { margin-left:0; flex:1 1 100%; min-width:0; } }
 
       /* ---- Tabla de deudas (propuesta del lienzo, 09/12/2026) ---- */
       .dg-tdeu-numeros { display:grid; grid-template-columns:minmax(0,1.5fr) repeat(3, minmax(0,1fr)); gap:0; padding:18px 0; }
