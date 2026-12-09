@@ -3429,8 +3429,9 @@ function App() {
         {chatEquipoOpen && session && (
           <ChatEquipoPanel session={session} onClose={() => { setChatEquipoOpen(false); setChatEquipoSinLeer(0); }} sectors={sectors} onUpdateSector={updateSector} isAdmin={isAdmin} />
         )}
-      </div>
 
+      {/* Estas ventanas van adentro de .dg-app para recibir los colores del
+          tema: afuera no tenían ninguno y el buscador quedaba con letra negra. */}
       {panelNotifOpen && session && <PanelNotificaciones session={session} onClose={() => setPanelNotifOpen(false)} />}
       {misMensajesOpen && esDuenoDeMensajes(session) && <MisMensajesPanel pedidos={pedidos} onClose={() => setMisMensajesOpen(false)} />}
 
@@ -3465,6 +3466,7 @@ function App() {
           onSuccess={startSession}
         />
       )}
+      </div>
     </div>
   );
 }
@@ -30751,7 +30753,7 @@ function Style() {
       .dg-cal-det-fila { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:2px 10px; margin-bottom:8px; }
       .dg-cal-det-estado { grid-column:1 / -1; font-size:11px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; }
       .dg-cal-det-pendiente .dg-cal-det-estado { color:#FFB547; }
-      .dg-cal-det-vencido .dg-cal-det-estado { color:#FF6B7A; }
+      .dg-cal-det-vencido .dg-cal-det-estado { color:#FF95A0; }
       .dg-cal-det-pagado .dg-cal-det-estado { color:#3DD6B0; }
       .dg-cal-det-fila strong { font-size:15px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       .dg-cal-det-fila b { font-family:'JetBrains Mono', monospace; font-size:15px; font-variant-numeric:tabular-nums; }
@@ -31992,15 +31994,22 @@ function Style() {
          el oscuro dado vuelta. El encabezado y los títulos de las tablas
          quedan índigo, como un sello sobre papel, y las tarjetas son blancas
          con sombra. Facundo eligió las dos el 9/12/2026. */
-      .dg-app[data-theme="light"] .dg-header {
+      /* Encabezado y ventanas: islas índigo dentro del claro. Redefinen los
+         colores para fondo oscuro, así nada de adentro queda tinta sobre
+         índigo (pasaba en la ventana del día del calendario). */
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) {
         --dg-bg:#221E3D; --dg-surface:#2C2750; --dg-surface-2:#352F5E; --dg-surface-3:#433C70;
         --dg-line-rgb:244,238,230;
         --dg-text:#F4EEE6; --dg-text-dim:#D3CDE8; --dg-text-faint:#BDB6DA;
         --dg-accent:#6CB8E6; --dg-accent-rgb:108,184,230; --dg-accent-2:#9AD0F0; --dg-on-accent:#0C2233; --dg-accent-solido:#6CB8E6;
         --dg-success:#5CC9A7; --dg-success-rgb:92,201,167; --dg-danger:#EF7F86; --dg-danger-rgb:239,127,134;
         --dg-warning:#E59A5C; --dg-warning-rgb:229,154,92;
+        --dg-warning-2:#E59A5C; --dg-flex:#F2C94C; --dg-interior:#A99BF0; --dg-interior-rgb:169,155,240;
+        --dg-order-info:#2C2750; --dg-order-flow:#1B1832; --dg-shadow:rgba(0,0,0,.45);
         --panel:rgba(244,238,230,.06); --panel-border:rgba(244,238,230,.24); --text:#F4EEE6; --text-dim:#D3CDE8;
-        color:var(--dg-text);
+        color:var(--dg-text); color-scheme:dark;
+      }
+      .dg-app[data-theme="light"] .dg-header {
         background:#221E3D; box-shadow:0 0 0 100vmax #221E3D; clip-path:inset(0 -100vmax); border-bottom-color:transparent;
         color-scheme:dark;
       }
@@ -32045,7 +32054,7 @@ function Style() {
       /* Opción B: en oscuro cada tarjeta de números lleva un toque de su color. */
       .dg-app:not([data-theme="light"]) :is(.dg-total-card, .dg-hist-stat) { background:color-mix(in srgb, var(--c, var(--dg-accent)) 9%, var(--dg-surface)); }
       /* En claro las ventanas van en el índigo del encabezado (opción A); en oscuro, grafito. */
-      .dg-app[data-theme="light"] .dg-modal { background:#2C2750 !important; border-color:rgba(244,238,230,.2) !important; }
+      .dg-app[data-theme="light"] .dg-modal:not(.dg-op) { background:#2C2750 !important; border-color:rgba(244,238,230,.2) !important; }
       .dg-app[data-theme="light"] .dg-overlay { background:#17142B; }
     `}</style>
   );
