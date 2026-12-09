@@ -24455,6 +24455,7 @@ function AnotadorVoz({ session, purchases, onChangePurchases, incomes, onChangeI
    =========================================================================== */
 
 const DIAS_SEMANA_CORTOS = ["Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do"];
+const DIAS_SEMANA_LARGOS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
 const TIPOS_DEUDA = { cuotas: "Préstamo / plan en cuotas", tarjeta: "Tarjeta (resumen mensual)", unico: "Pago único", flexible: "Flexible (fuera del total)" };
 const TIPOS_DEUDA_CORTO = { cuotas: "Cuotas", tarjeta: "Tarjeta", unico: "Pago único", flexible: "Flexible" };
 const HORIZONTE_TARJETAS = 12;   // meses que se proyectan las tarjetas sin fecha de fin
@@ -24516,6 +24517,34 @@ function restaPagarDeuda(d) {
   if (tipoDeuda(d) === "flexible") return Number(d.monto) || 0;
   if (tipoDeuda(d) === "tarjeta") return Number(d.saldo) || 0;
   return pagosProgramados(d).reduce((t, p) => t + p.monto, 0);
+}
+// El calendario grande de la agenda (09/12/2026), como la hoja de papel de
+// Facundo: cada día con lo que se paga. Lo pagado va con la fecha en que
+// vencía (así lo guarda «Pagar» y «Poner al día»); lo que falta sale de
+// pagosProgramados. Los familiares no entran, igual que en el resto.
+function calendarioDePagos(deudas, ym, hoyIso) {
+  const dias = {};
+  const meter = (it) => { (dias[it.fecha] = dias[it.fecha] || []).push(it); };
+  (deudas || []).forEach((d) => {
+    if (tipoDeuda(d) === "flexible") return;
+    (d.pagos || []).forEach((p, i) => {
+      const fecha = String(p.vencimiento || p.fecha || "").slice(0, 10);
+      if (fecha.slice(0, 7) !== ym) return;
+      meter({ clave: `${d.id}:p${p.id || i}`, deuda: d, fecha, monto: Number(p.monto) || 0, estado: "pagado", etiqueta: p.nro ? `cuota ${p.nro}` : "" });
+    });
+    if (!deudaActiva(d)) return;
+    pagosProgramados(d).forEach((p) => {
+      if (p.fecha.slice(0, 7) !== ym) return;
+      meter({ ...p, estado: p.fecha < hoyIso ? "vencido" : "pendiente" });
+    });
+  });
+  const orden = { vencido: 0, pendiente: 1, pagado: 2 };
+  Object.values(dias).forEach((l) => l.sort((a, b) => orden[a.estado] - orden[b.estado] || b.monto - a.monto));
+  const todos = Object.values(dias).flat();
+  const sumar = (f) => todos.filter(f).reduce((s, x) => s + x.monto, 0);
+  const pagado = sumar((x) => x.estado === "pagado");
+  const pendiente = sumar((x) => x.estado !== "pagado");
+  return { dias, pagado, pendiente, vencido: sumar((x) => x.estado === "vencido"), total: pagado + pendiente, estimado: todos.some((x) => x.estado !== "pagado" && x.estimado) };
 }
 function deudaActiva(d) {
   const tipo = tipoDeuda(d);
@@ -25134,13 +25163,20 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
   const huecos = (primerDia.getDay() + 6) % 7;
   const diasDelMes = ultimoDiaMes(mes.y, mes.m);
   const claveDia = (d) => `${mes.y}-${String(mes.m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-  const porDia = {};
-  programados.forEach((p) => { (porDia[p.fecha] = porDia[p.fecha] || []).push(p); });
   const ymMirado = claveDia(1).slice(0, 7);
-  const delMesMirado = programados.filter((p) => p.fecha.slice(0, 7) === ymMirado);
+  const cal = calendarioDePagos(lista, ymMirado, hoyIso);
+  const huecosFinal = (7 - ((huecos + diasDelMes) % 7)) % 7;
+  // Como en Sueldos: se elige el mes de una lista, o se pasa de a uno con las flechas.
+  const mesesParaElegir = [...new Set([...Array.from({ length: 25 }, (_, k) => fechaMasMeses(`${mesHoy}-01`, k - 12, 1).slice(0, 7)), ymMirado])].sort();
   function moverMes(delta) {
     setDiaElegido(null);
     setMes((x) => { const d = new Date(x.y, x.m + delta, 1); return { y: d.getFullYear(), m: d.getMonth() }; });
+  }
+  function elegirMes(ym) {
+    const [y, m] = String(ym).split("-").map(Number);
+    if (!y || !m) return;
+    setDiaElegido(null);
+    setMes({ y, m: m - 1 });
   }
 
   // ---- Recorrido de pagos: 12 meses desde el actual ----
@@ -25162,7 +25198,7 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
     return { ym, celdas, sueltosTotal, total };
   });
 
-  const verPagosDia = diaElegido ? programados.filter((p) => p.fecha === diaElegido) : null;
+  const verPagosDia = diaElegido ? cal.dias[diaElegido] || [] : null;
 
   function tarjetaDeuda(d) {
     const tipo = tipoDeuda(d);
@@ -25245,6 +25281,73 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
 
   return (
     <div className="dg-page dg-venc">
+      <div className="dg-section-card dg-cal-grande">
+        <div className="dg-cal-grande-head">
+          <button type="button" className="dg-icon-btn" onClick={() => moverMes(-1)} aria-label="Mes anterior"><ArrowLeft size={16} /></button>
+          <div className="dg-cal-grande-titulo">
+            <select value={ymMirado} onChange={(e) => elegirMes(e.target.value)} aria-label="Elegir el mes">
+              {mesesParaElegir.map((ym) => (<option key={ym} value={ym}>{nombreMesLargo(ym)}</option>))}
+            </select>
+            <small>Calendario mensual de pagos</small>
+          </div>
+          <button type="button" className="dg-icon-btn" onClick={() => moverMes(1)} aria-label="Mes siguiente"><ChevronRight size={16} /></button>
+        </div>
+        {ymMirado !== mesHoy && (
+          <button type="button" className="dg-btn-ghost dg-mini-btn dg-cal-volver" onClick={() => elegirMes(mesHoy)}>Volver a {nombreMesLargo(mesHoy).split(" ")[0].toLowerCase()}</button>
+        )}
+        <div className="dg-cal-grande-grid">
+          {DIAS_SEMANA_LARGOS.map((d) => (<div className="dg-cal-dow" key={d}><span className="dg-cal-largo">{d}</span><span className="dg-cal-corto">{d.slice(0, 2)}</span></div>))}
+          {Array.from({ length: huecos }, (_, i) => (<div key={`h${i}`} className="dg-cal-dia dg-cal-vacio" />))}
+          {Array.from({ length: diasDelMes }, (_, i) => {
+            const dia = i + 1;
+            const k = claveDia(dia);
+            const items = cal.dias[k] || [];
+            const debe = items.filter((x) => x.estado !== "pagado");
+            const cls = ["dg-cal-dia", k === hoyIso ? "dg-cal-hoy" : "", items.length ? "dg-cal-con" : "", debe.some((x) => x.estado === "vencido") ? "dg-cal-con-vencido" : debe.length ? "dg-cal-con-pendiente" : items.length ? "dg-cal-todo-pagado" : "", diaElegido === k ? "dg-cal-elegido" : ""].join(" ");
+            return (
+              <button type="button" key={k} className={cls} disabled={!items.length} onClick={() => setDiaElegido(diaElegido === k ? null : k)}
+                aria-label={items.length ? `${dia}: ${items.length} pago(s), ${money(suma(items))}` : String(dia)}>
+                <span className="dg-cal-num">{dia}</span>
+                {items.length > 0 && (
+                  <span className="dg-cal-items">
+                    {items.slice(0, 3).map((it) => (
+                      <span className={`dg-cal-item dg-cal-${it.estado}`} key={it.clave}>
+                        <span>{it.estado === "pagado" ? "✓ " : ""}{nombreDeuda(it.deuda)}</span>
+                        <b>{it.estimado && it.estado !== "pagado" ? "~ " : ""}{money(it.monto)}</b>
+                      </span>
+                    ))}
+                    {items.length > 3 && <span className="dg-cal-mas">+{items.length - 3} más</span>}
+                  </span>
+                )}
+                {items.length > 0 && <span className="dg-cal-chico">{montoCorto(suma(items))}</span>}
+              </button>
+            );
+          })}
+          {Array.from({ length: huecosFinal }, (_, i) => (<div key={`f${i}`} className="dg-cal-dia dg-cal-vacio" />))}
+        </div>
+        {verPagosDia && (
+          <div className="dg-venc-dia-detalle">
+            <div className="dg-venc-dia-detalle-head">
+              <strong>{fechaLargaAnotador(diaElegido)}</strong>
+              <button type="button" className="dg-icon-btn" onClick={() => setDiaElegido(null)} aria-label="Cerrar"><X size={14} /></button>
+            </div>
+            {verPagosDia.map((p) => (
+              <div className="dg-venc-resumen-fila" key={p.clave}>
+                <span className={`dg-cal-estado-${p.estado}`}>{{ pagado: "Pagado", vencido: "Vencido", pendiente: "A pagar" }[p.estado]}{p.etiqueta ? ` · ${p.etiqueta}` : ""}</span>
+                <strong>{nombreDeuda(p.deuda)}</strong>
+                <b>{p.estimado && p.estado !== "pagado" ? "~ " : ""}{money(p.monto)}</b>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="dg-cal-pie">
+          <div><span>Total del mes</span><strong>{money(cal.total)}</strong></div>
+          <div><span>Pagado</span><strong className="dg-cal-pie-pagado">{money(cal.pagado)}</strong></div>
+          <div><span>Pendiente</span><strong className={cal.vencido > 0 ? "dg-cal-pie-vencido" : ""}>{money(cal.pendiente)}</strong>{cal.vencido > 0 && <small>{money(cal.vencido)} ya vencido</small>}</div>
+        </div>
+        <p className="dg-cal-leyenda">✓ pagado · en rojo, vencido sin pagar{cal.estimado ? " · ~ monto estimado" : ""} · tocá un día para ver el detalle. Los familiares no suman acá.</p>
+      </div>
+
       {vencidos.length > 0 && !alDiaCerrado && (
         <div className="dg-section-card dg-aldia">
           <div className="dg-aldia-head">
@@ -25567,51 +25670,6 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
           ))}
         </div>
       )}
-
-      <div className="dg-section-card dg-venc-cal">
-        <div className="dg-section-header"><CalendarClock size={14} /> Calendario de pagos</div>
-        <div className="dg-venc-cal-head">
-          <button type="button" className="dg-icon-btn" onClick={() => moverMes(-1)} aria-label="Mes anterior"><ArrowLeft size={16} /></button>
-          <div className="dg-venc-cal-mes">
-            <strong>{nombreMesLargo(ymMirado)}</strong>
-            <small>{delMesMirado.length ? `${money(suma(delMesMirado))} a pagar` : "Sin pagos pendientes"}</small>
-          </div>
-          <button type="button" className="dg-icon-btn" onClick={() => moverMes(1)} aria-label="Mes siguiente"><ChevronRight size={16} /></button>
-        </div>
-        <div className="dg-venc-grid" role="grid">
-          {DIAS_SEMANA_CORTOS.map((d) => (<div className="dg-venc-dow" key={d}>{d}</div>))}
-          {Array.from({ length: huecos }, (_, i) => (<div key={`h${i}`} className="dg-venc-dia dg-venc-vacio" />))}
-          {Array.from({ length: diasDelMes }, (_, i) => {
-            const dia = i + 1;
-            const k = claveDia(dia);
-            const items = porDia[k] || [];
-            const total = suma(items);
-            const cls = ["dg-venc-dia", k === hoyIso ? "dg-venc-hoy" : "", items.length ? (k < hoyIso ? "dg-venc-con-vencida" : "dg-venc-con-pago") : "", diaElegido === k ? "dg-venc-elegido" : ""].join(" ");
-            return (
-              <button type="button" key={k} className={cls} disabled={!items.length} onClick={() => setDiaElegido(diaElegido === k ? null : k)}
-                aria-label={items.length ? `${dia}: ${items.length} pago(s), ${money(total)}` : String(dia)}>
-                <span className="dg-venc-num">{dia}</span>
-                {items.length > 0 && <span className="dg-venc-monto">{montoCorto(total)}</span>}
-              </button>
-            );
-          })}
-        </div>
-        {verPagosDia && (
-          <div className="dg-venc-dia-detalle">
-            <div className="dg-venc-dia-detalle-head">
-              <strong>{fechaLargaAnotador(diaElegido)}</strong>
-              <button type="button" className="dg-icon-btn" onClick={() => setDiaElegido(null)} aria-label="Cerrar"><X size={14} /></button>
-            </div>
-            {verPagosDia.map((p) => (
-              <div className="dg-venc-resumen-fila" key={p.clave}>
-                <span>{p.etiqueta || TIPOS_DEUDA_CORTO[tipoDeuda(p.deuda)]}</span>
-                <strong>{nombreDeuda(p.deuda)}</strong>
-                <b>{p.estimado ? "~ " : ""}{money(p.monto)}</b>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
 
       {columnas.length + unicos.length > 0 && (
         <div className="dg-section-card dg-recorrido">
@@ -30375,6 +30433,65 @@ function Style() {
 
       .dg-venc-tab-badge { display:inline-block; margin-left:6px; min-width:16px; padding:0 5px; border-radius:8px; background:var(--dg-danger); color:#fff; font-size:10px; font-weight:700; line-height:16px; text-align:center; }
       .dg-venc-totales { grid-template-columns:repeat(3, minmax(0,1fr)); margin-top:0; }
+      .dg-cal-grande { padding:18px; }
+      .dg-cal-grande-head { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:10px; margin-bottom:12px; }
+      .dg-cal-grande-titulo { display:flex; flex-direction:column; align-items:center; gap:2px; }
+      .dg-cal-grande-titulo select { font-family:'Jost',sans-serif; font-size:24px; font-weight:700; color:var(--dg-text); background:transparent; border:none; text-align:center; text-align-last:center; cursor:pointer; padding:2px 6px; border-radius:8px; }
+      .dg-cal-grande-titulo select:hover, .dg-cal-grande-titulo select:focus-visible { background:rgba(var(--dg-line-rgb),.06); }
+      .dg-cal-grande-titulo select option { font-size:15px; color:var(--dg-text); background:var(--dg-surface); }
+      .dg-cal-grande-titulo small { font-size:13px; font-weight:600; color:var(--dg-text-dim); }
+      .dg-cal-volver { display:block; margin:-4px auto 12px; }
+      .dg-cal-grande-grid { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); border-top:1px solid rgba(var(--dg-line-rgb),.18); border-left:1px solid rgba(var(--dg-line-rgb),.18); border-radius:10px; overflow:hidden; }
+      .dg-cal-dow { text-align:center; font-family:'Jost',sans-serif; font-size:14px; font-weight:600; color:var(--dg-text); padding:8px 2px; background:rgba(var(--dg-line-rgb),.07); border-right:1px solid rgba(var(--dg-line-rgb),.18); border-bottom:1px solid rgba(var(--dg-line-rgb),.18); }
+      .dg-cal-corto { display:none; }
+      .dg-cal-dia { min-height:104px; min-width:0; display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; gap:4px; padding:6px 7px; text-align:left; font:inherit; color:var(--dg-text); background:transparent; border:none; border-right:1px solid rgba(var(--dg-line-rgb),.18); border-bottom:1px solid rgba(var(--dg-line-rgb),.18); border-radius:0; }
+      button.dg-cal-dia:disabled { cursor:default; opacity:1; }
+      button.dg-cal-con { cursor:pointer; }
+      button.dg-cal-con:hover { background:rgba(var(--dg-line-rgb),.04); }
+      .dg-cal-vacio { background:rgba(var(--dg-line-rgb),.025); }
+      .dg-cal-num { font-size:14px; font-weight:700; }
+      .dg-cal-hoy { box-shadow:inset 0 0 0 2px var(--dg-accent); }
+      .dg-cal-hoy .dg-cal-num { color:var(--dg-accent-2); }
+      .dg-cal-elegido { box-shadow:inset 0 0 0 2px var(--dg-text); }
+      .dg-cal-items { display:flex; flex-direction:column; gap:3px; min-width:0; }
+      .dg-cal-item { display:flex; flex-direction:column; min-width:0; padding:3px 5px; border-radius:6px; line-height:1.2; border-left:3px solid transparent; }
+      .dg-cal-item span { font-size:11.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .dg-cal-item b { font-family:'JetBrains Mono', monospace; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .dg-cal-pendiente { background:rgba(var(--dg-warning-rgb),.12); border-left-color:var(--dg-warning); }
+      .dg-cal-vencido { background:rgba(var(--dg-danger-rgb),.12); border-left-color:var(--dg-danger); }
+      .dg-cal-vencido b { color:var(--dg-danger); }
+      .dg-cal-pagado { background:rgba(var(--dg-success-rgb),.1); border-left-color:var(--dg-success); color:var(--dg-text-dim); }
+      .dg-cal-pagado b { color:var(--dg-success); }
+      .dg-cal-mas { font-size:11px; font-weight:600; color:var(--dg-text-dim); padding-left:5px; }
+      .dg-cal-chico { display:none; }
+      .dg-cal-estado-pagado { color:var(--dg-success) !important; }
+      .dg-cal-estado-vencido { color:var(--dg-danger) !important; font-weight:600; }
+      .dg-cal-pie { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px; margin-top:14px; padding:12px 14px; border:1px solid rgba(var(--dg-line-rgb),.18); border-radius:10px; }
+      .dg-cal-pie > div { display:flex; flex-direction:column; gap:2px; min-width:0; }
+      .dg-cal-pie span { font-size:12px; font-weight:600; color:var(--dg-text-dim); }
+      .dg-cal-pie strong { font-family:'JetBrains Mono', monospace; font-size:18px; font-variant-numeric:tabular-nums; color:var(--dg-text); }
+      .dg-cal-pie small { font-size:11.5px; color:var(--dg-danger); }
+      .dg-cal-pie-pagado { color:var(--dg-success) !important; }
+      .dg-cal-pie-vencido { color:var(--dg-danger) !important; }
+      .dg-cal-leyenda { margin:10px 0 0; font-size:12px; color:var(--dg-text-dim); }
+      @media (max-width:760px) {
+        .dg-cal-grande { padding:12px; }
+        .dg-cal-largo { display:none; }
+        .dg-cal-corto { display:inline; }
+        .dg-cal-dow { font-size:12px; padding:6px 0; }
+        .dg-cal-dia { min-height:58px; padding:4px 2px; align-items:center; gap:3px; }
+        .dg-cal-num { font-size:12px; }
+        .dg-cal-items { display:none; }
+        .dg-cal-chico { display:block; font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:700; padding:1px 3px; border-radius:5px; white-space:nowrap; }
+        .dg-cal-con-pendiente .dg-cal-chico { background:rgba(var(--dg-warning-rgb),.3); }
+        .dg-cal-con-vencido .dg-cal-chico { background:rgba(var(--dg-danger-rgb),.3); }
+        .dg-cal-todo-pagado .dg-cal-chico { background:rgba(var(--dg-success-rgb),.25); }
+        .dg-cal-grande-titulo select { font-size:19px; }
+        .dg-cal-pie { grid-template-columns:1fr; gap:6px; padding:10px 12px; }
+        .dg-cal-pie > div { display:grid; grid-template-columns:1fr auto; align-items:baseline; column-gap:10px; }
+        .dg-cal-pie small { grid-column:1 / -1; text-align:right; }
+        .dg-cal-pie strong { font-size:15px; }
+      }
       .dg-venc-cal-head { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:10px; margin-bottom:12px; }
       .dg-venc-cal-mes { display:flex; flex-direction:column; align-items:center; gap:1px; }
       .dg-venc-cal-mes strong { font-family:'Jost',sans-serif; font-size:17px; color:var(--dg-text); }
