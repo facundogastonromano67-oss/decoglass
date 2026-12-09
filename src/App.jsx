@@ -5729,6 +5729,10 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
   const [aviso, setAviso] = useState(null);
   const [soloDe, setSoloDe] = useState("");
   const [busca, setBusca] = useState("");
+  // Editar el monto y la fecha de un envío (09/12/2026). Por liquidar: lo que se
+  // le paga al flete y el día que se entregó. Ya liquidados: lo que se le pagó y
+  // el día que se le pagó. Se guarda en todos los espejos de la venta.
+  const [editFila, setEditFila] = useState(null);
   const sugeridos = fleterosUsados(pedidos);
 
   // Una fila por venta, no por espejo (09/12/2026): antes un pedido de 2 espejos
@@ -5797,6 +5801,18 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
   function revertir(v) {
     const ids = new Set(v.ids);
     onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, fleteLiquidado: false, fleteLiquidadoMonto: 0, fleteLiquidadoFecha: "" } : p)));
+  }
+  function empezarEdicion(v) {
+    setEditFila(verPagados
+      ? { id: v.id, fecha: String(v.fleteLiquidadoFecha || "").slice(0, 10), monto: String(v.montoLiquidado || "") }
+      : { id: v.id, fecha: String(v.entregadoFecha || "").slice(0, 10), monto: String(v.monto || "") });
+  }
+  function guardarEdicion(v) {
+    if (!editFila) return;
+    const monto = ((x) => Number(String(x).replace(/[^0-9]/g, "")) || 0)(editFila.monto);
+    if (verPagados) cambiar(v, { fleteLiquidadoMonto: monto, ...(editFila.fecha ? { fleteLiquidadoFecha: editFila.fecha } : {}) });
+    else cambiar(v, { fletePago: monto, ...(editFila.fecha ? { entregadoFecha: editFila.fecha } : {}) });
+    setEditFila(null);
   }
   function cambiar(v, campos) {
     const ids = new Set(v.ids);
@@ -5869,12 +5885,18 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
           </div>
           <div className="dg-flete-scroll">
             <table className="dg-tabla dg-flete-liq-tabla">
-              <thead><tr><th>Pedido</th><th>Entregado</th><th>Cliente</th><th>Quién lo llevó</th><th>Quién cobró</th><th className="dg-num">Flete</th><th /></tr></thead>
+              <thead><tr><th>Pedido</th><th>{verPagados ? "Pagado el" : "Entregado"}</th><th>Cliente</th><th>Quién lo llevó</th><th>Quién cobró</th><th className="dg-num">Flete</th><th /></tr></thead>
               <tbody>
-                {g.filas.map((p) => (
+                {g.filas.map((p) => {
+                  const edit = editFila && editFila.id === p.id ? editFila : null;
+                  const teclas = (ev) => { if (ev.key === "Enter") guardarEdicion(p); if (ev.key === "Escape") setEditFila(null); };
+                  const fechaVer = verPagados ? (p.fleteLiquidadoFecha || p.entregadoFecha) : p.entregadoFecha;
+                  return (
                   <tr key={p.id}>
                     <td data-label="Pedido">#{p.orden}{p.espejos > 1 ? <small className="dg-flete-barrio">{p.espejos} espejos</small> : null}</td>
-                    <td data-label="Entregado">{p.entregadoFecha ? fechaEntregaCorta(String(p.entregadoFecha).slice(0, 10)) : "—"}</td>
+                    <td data-label={verPagados ? "Pagado el" : "Entregado"}>{edit
+                      ? <input type="date" className="dg-flete-input" value={edit.fecha} onChange={(ev) => setEditFila({ ...edit, fecha: ev.target.value })} onKeyDown={teclas} aria-label={verPagados ? "Día que se le pagó" : "Día que se entregó"} />
+                      : fechaVer ? fechaEntregaCorta(String(fechaVer).slice(0, 10)) : "—"}</td>
                     <td data-label="Cliente">{p.cliente || "—"}{p.barrio ? <small className="dg-flete-barrio">{p.barrio}</small> : null}</td>
                     <td data-label="Quién lo llevó">
                       {verPagados ? nombreDe(p) : (
@@ -5892,16 +5914,29 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
                         </select>
                       )}
                     </td>
-                    <td className="dg-num" data-label="Flete">{money(verPagados ? p.montoLiquidado : p.monto)}</td>
+                    <td className="dg-num" data-label="Flete">{edit
+                      ? <input className="dg-flete-input dg-flete-monto-input" inputMode="numeric" value={edit.monto} autoFocus onChange={(ev) => setEditFila({ ...edit, monto: ev.target.value })} onKeyDown={teclas} aria-label="Monto del flete" />
+                      : money(verPagados ? p.montoLiquidado : p.monto)}</td>
                     <td className="dg-flete-accion">
+                      {edit ? (
+                        <span className="dg-flete-edit-btns">
+                          <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => guardarEdicion(p)}><Check size={12} /> Guardar</button>
+                          <button type="button" className="dg-icon-btn" onClick={() => setEditFila(null)} title="Cancelar" aria-label="Cancelar"><X size={13} /></button>
+                        </span>
+                      ) : (
+                      <span className="dg-flete-edit-btns">
+                      <button type="button" className="dg-icon-btn" onClick={() => empezarEdicion(p)} title="Editar monto y fecha" aria-label={`Editar monto y fecha del pedido ${p.orden}`}><Pencil size={13} /></button>
                       {verPagados
                         ? <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => revertir(p)}><RotateCcw size={12} /> Deshacer</button>
                         : fleteSeLePaga(p) && String(p.fletero || "").trim()
                           ? <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => liquidarUno(p)}><Check size={12} /> Liquidar</button>
                           : <span className="dg-flete-nota">{p.envioCobro === "entrega" ? "Ya lo cobró él" : !String(p.fletero || "").trim() ? "Falta quién" : "Falta quién cobró"}</span>}
+                      </span>
+                      )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -7140,6 +7175,8 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
   const [conIva, setConIva] = useState(false);
   const [gastoFijo, setGastoFijo] = useState(false);
   const [filtro, setFiltro] = useState("todos");
+  // Editar el monto y la fecha de un movimiento ya cargado (09/12/2026).
+  const [editando, setEditando] = useState(null);
   const [montoTocado, setMontoTocado] = useState(false);
   const [fechaTocada, setFechaTocada] = useState(false);
   const [tipoTocado, setTipoTocado] = useState(false);
@@ -7186,6 +7223,14 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
     foto.quitar();
   }
   function toggleEstado(id) { onChange(entries.map((e) => (e.id === id ? { ...e, estado: e.estado === "pendiente" ? "pagado" : "pendiente" } : e))); }
+  function empezarEdicion(e) { setEditando({ id: e.id, fecha: String(e.fecha || "").slice(0, 10), monto: String(Number(e.monto) || "") }); }
+  function guardarEdicion() {
+    if (!editando) return;
+    const monto = ((x) => Number(String(x).replace(/[^0-9]/g, "")) || 0)(editando.monto);
+    if (!(monto > 0)) return;
+    onChange(entries.map((e) => (e.id === editando.id ? { ...e, monto, fecha: editando.fecha || e.fecha } : e)));
+    setEditando(null);
+  }
   function removeEntry(id) { onChange(entries.filter((e) => e.id !== id)); }
   function nombreProveedor(id) { return (proveedores || []).find((p) => p.id === id)?.nombre || "—"; }
 
@@ -7350,13 +7395,17 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
                   const cuentaTxt = [isIncome && e.cuenta ? CUENTA_INGRESO[e.cuenta] : "", e.cuentaBanco ? PAYMENT_METHODS[e.cuentaBanco] : "", isIncome && !e.cuentaBanco && e.metodo ? PAYMENT_METHODS[e.metodo] : ""].filter(Boolean).join(" · ");
                   const marcas = [!isIncome && e.conIva ? "con IVA" : "", !isIncome && e.gastoFijo ? "gasto fijo" : "", sectors.find((x) => x.id === e.sectorId)?.name].filter(Boolean);
                   const hecho = e.estado === "pagado";
+                  const edit = editando && editando.id === e.id ? editando : null;
+                  const teclas = (ev) => { if (ev.key === "Enter") guardarEdicion(); if (ev.key === "Escape") setEditando(null); };
                   return (
                     <tr key={e.id} className={hecho ? "dg-mov-hecho" : "dg-mov-pendiente"}>
                       <td className="dg-mov-col-estado">
                         <button type="button" className={`dg-checkbox ${hecho ? "dg-checkbox-on" : ""}`} onClick={() => toggleEstado(e.id)}
                           title={hecho ? "Marcar como pendiente" : isIncome ? "Marcar como cobrado" : "Marcar como pagado"} aria-label={hecho ? "Marcar como pendiente" : isIncome ? "Marcar como cobrado" : "Marcar como pagado"} />
                       </td>
-                      <td data-label="Fecha" className="dg-mov-fecha">{e.fecha ? fechaEntregaCorta(String(e.fecha).slice(0, 10)) : "—"}</td>
+                      <td data-label="Fecha" className="dg-mov-fecha">{edit
+                        ? <input type="date" className="dg-mov-edit-input" value={edit.fecha} onChange={(ev) => setEditando({ ...edit, fecha: ev.target.value })} onKeyDown={teclas} aria-label="Fecha" />
+                        : e.fecha ? fechaEntregaCorta(String(e.fecha).slice(0, 10)) : "—"}</td>
                       <td data-label="Concepto" className="dg-mov-concepto">
                         <strong>{e.concepto}</strong>
                         {(e.detalle || marcas.length > 0) && <small>{[...marcas, e.detalle].filter(Boolean).join(" · ")}</small>}
@@ -7365,14 +7414,26 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
                       <td data-label={partyLabel}>{parte || <span className="dg-recorrido-vacio">—</span>}</td>
                       <td data-label={isIncome ? "Cuenta" : "Medio"}>{cuentaTxt || <span className="dg-recorrido-vacio">—</span>}</td>
                       <td data-label="Monto" className="dg-num dg-mov-monto">
-                        {money(e.monto)}
+                        {edit
+                          ? <input className="dg-mov-edit-input dg-mov-edit-monto" inputMode="numeric" value={edit.monto} autoFocus onChange={(ev) => setEditando({ ...edit, monto: ev.target.value })} onKeyDown={teclas} aria-label="Monto" />
+                          : money(e.monto)}
                         <small className={hecho ? "dg-mov-estado-ok" : "dg-mov-estado-pend"}>{hecho ? (isIncome ? "Cobrado" : "Pagado") : "Pendiente"}</small>
                       </td>
                       <td className="dg-mov-acciones">
                         {e.facturaUrl && (
                           <BotonArchivo bucket="facturas" valor={e.facturaUrl} className="dg-icon-btn"><FileText size={14} /></BotonArchivo>
                         )}
-                        <button type="button" className="dg-icon-btn dg-task-del" onClick={() => removeEntry(e.id)} title="Borrar" aria-label="Borrar"><Trash2 size={14} /></button>
+                        {edit ? (
+                          <>
+                            <button type="button" className="dg-btn-primary dg-mini-btn" onClick={guardarEdicion}><Check size={13} /> Guardar</button>
+                            <button type="button" className="dg-icon-btn" onClick={() => setEditando(null)} title="Cancelar" aria-label="Cancelar"><X size={14} /></button>
+                          </>
+                        ) : (
+                          <>
+                            <button type="button" className="dg-icon-btn" onClick={() => empezarEdicion(e)} title="Editar monto y fecha" aria-label={`Editar monto y fecha de ${e.concepto}`}><Pencil size={14} /></button>
+                            <button type="button" className="dg-icon-btn dg-task-del" onClick={() => removeEntry(e.id)} title="Borrar" aria-label="Borrar"><Trash2 size={14} /></button>
+                          </>
+                        )}
                       </td>
                     </tr>
                   );
@@ -32716,6 +32777,11 @@ function Style() {
       }
 
       .dg-fletes-buscar { margin-left:auto; min-width:260px; }
+      .dg-flete-edit-btns { display:inline-flex; align-items:center; gap:6px; justify-content:flex-end; }
+      .dg-flete-monto-input { width:110px; text-align:right; }
+      .dg-mov-edit-input { width:140px; min-height:36px; padding:6px 8px; font-size:14px; }
+      .dg-mov-edit-monto { width:120px; text-align:right; display:block; margin-left:auto; }
+      .dg-mov-acciones { white-space:nowrap; }
       @media (max-width: 760px) { .dg-fletes-buscar { margin-left:0; flex:1 1 100%; min-width:0; } }
 
       /* ---- Tabla de deudas (propuesta del lienzo, 09/12/2026) ---- */
