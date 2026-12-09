@@ -6654,6 +6654,7 @@ function FinanzasPanel({ incomes, purchases, sectors, onChangeIncomes, onChangeP
       <div className="dg-quickviews" style={{ marginBottom: 16 }}>
         <button className={`dg-quickview-btn ${tab === "resumen" ? "dg-quickview-on" : ""}`} onClick={() => setTab("resumen")}><Wallet size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Resumen</button>
         <button className={`dg-quickview-btn ${tab === "vencimientos" ? "dg-quickview-on" : ""}`} onClick={() => setTab("vencimientos")}><CalendarClock size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Agenda de pagos{vencidasFin.length > 0 && <span className="dg-venc-tab-badge">{vencidasFin.length}</span>}</button>
+        <button className={`dg-quickview-btn ${tab === "deudas-tabla" ? "dg-quickview-on" : ""}`} onClick={() => setTab("deudas-tabla")}><Landmark size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Tabla de deudas</button>
         <button className={`dg-quickview-btn ${tab === "gastos" ? "dg-quickview-on" : ""}`} onClick={() => setTab("gastos")}><Receipt size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Gastos del mes</button>
         <button className={`dg-quickview-btn ${tab === "ingresos" ? "dg-quickview-on" : ""}`} onClick={() => setTab("ingresos")}><TrendingUp size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Ingresos</button>
         <button className={`dg-quickview-btn ${tab === "compras" ? "dg-quickview-on" : ""}`} onClick={() => setTab("compras")}><TrendingDown size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Compras</button>
@@ -6728,7 +6729,8 @@ function FinanzasPanel({ incomes, purchases, sectors, onChangeIncomes, onChangeP
         </div>
       )}
 
-      {tab === "vencimientos" && <DeudasPanel deudas={deudas} onChangeDeudas={onChangeDeudas} purchases={purchases} onChangePurchases={onChangePurchases} session={session} onRegistrar={onRegistrar} />}
+      {tab === "vencimientos" && <DeudasPanel modo="agenda" onIrATabla={() => setTab("deudas-tabla")} deudas={deudas} onChangeDeudas={onChangeDeudas} purchases={purchases} onChangePurchases={onChangePurchases} session={session} onRegistrar={onRegistrar} />}
+      {tab === "deudas-tabla" && <DeudasPanel modo="tabla" deudas={deudas} onChangeDeudas={onChangeDeudas} purchases={purchases} onChangePurchases={onChangePurchases} session={session} onRegistrar={onRegistrar} />}
       {tab === "gastos" && <GastosEmpresaPanel purchases={purchases} deudas={deudas} proveedores={proveedores} onIrACompras={() => setTab("compras")} />}
       {tab === "ingresos" && <MoneyPage kind="income" entries={incomes} sectors={sectors} onChange={onChangeIncomes} proveedores={proveedores} onChangeProveedores={onChangeProveedores} driveFacturasUrl={driveFacturasUrl} />}
       {tab === "compras" && <MoneyPage kind="purchase" entries={purchases} sectors={sectors} onChange={onChangePurchases} proveedores={proveedores} onChangeProveedores={onChangeProveedores} driveFacturasUrl={driveFacturasUrl} />}
@@ -24714,6 +24716,97 @@ function deudaActiva(d) {
   return d.estado !== "terminada";
 }
 
+// ---- La agenda por fecha (09/12/2026, propuesta 2 del lienzo) ----
+// Responde «qué tengo que pagar y cuándo»: los pagos del mes agrupados por
+// semana, con lo vencido arriba y lo ya pagado al final.
+function diasEntreFechas(desdeIso, hastaIso) {
+  const [a, b, c] = desdeIso.split("-").map(Number);
+  const [x, y, z] = hastaIso.split("-").map(Number);
+  return Math.round((Date.UTC(x, y - 1, z) - Date.UTC(a, b - 1, c)) / 86400000);
+}
+function cuandoVence(fecha, hoyIso) {
+  const n = diasEntreFechas(hoyIso, fecha);
+  if (n < -1) return `Venció hace ${-n} días`;
+  if (n === -1) return "Venció ayer";
+  if (n === 0) return "Vence hoy";
+  if (n === 1) return "Mañana";
+  return `En ${n} días`;
+}
+function mesCortoDe(iso) { return ANOTADOR_MESES[Number(iso.slice(5, 7)) - 1].slice(0, 3); }
+function rangoDias(desde, hasta) {
+  const d1 = Number(desde.slice(8, 10));
+  const d2 = Number(hasta.slice(8, 10));
+  return d1 === d2 ? `${d1} ${mesCortoDe(desde)}` : `${d1} al ${d2} ${mesCortoDe(hasta)}`;
+}
+function agendaPorFecha(deudas, ym, hoyIso) {
+  const mesHoy = hoyIso.slice(0, 7);
+  const cal = calendarioDePagos(deudas, ym, hoyIso);
+  const todos = Object.values(cal.dias).flat();
+  const pendientes = todos.filter((x) => x.estado !== "pagado");
+  // En el mes de hoy también entra lo que quedó vencido de meses anteriores:
+  // si no, una cuota de noviembre sin pagar no aparecería en ningún lado.
+  const anteriores = ym === mesHoy
+    ? (deudas || []).filter((d) => tipoDeuda(d) !== "flexible" && deudaActiva(d))
+      .flatMap(pagosProgramados).filter((p) => p.fecha < `${ym}-01`).map((p) => ({ ...p, estado: "vencido" }))
+    : [];
+  const porFecha = (a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : b.monto - a.monto);
+  const suma = (arr) => arr.reduce((t, x) => t + (Number(x.monto) || 0), 0);
+  const vencidos = [...anteriores, ...pendientes.filter((x) => x.estado === "vencido")].sort(porFecha);
+  const futuros = pendientes.filter((x) => x.estado !== "vencido").sort(porFecha);
+  const grupos = [];
+  const meter = (clave, titulo, sub, tono, items) => { if (items.length) grupos.push({ clave, titulo, sub, tono, items, total: suma(items) }); };
+  meter("vencido", "Vencido", anteriores.length ? "incluye meses anteriores" : "", "rojo", vencidos);
+  const finMes = `${ym}-${String(ultimoDiaMes(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1)).padStart(2, "0")}`;
+  const lunesDe = (iso) => { const d = new Date(`${iso}T12:00:00`); return isoLocal(sumarDias(d, -((d.getDay() + 6) % 7))); };
+  if (ym === mesHoy) {
+    const domingo = isoLocal(sumarDias(new Date(`${lunesDe(hoyIso)}T12:00:00`), 6));
+    const domingo2 = isoLocal(sumarDias(new Date(`${domingo}T12:00:00`), 7));
+    const tope = (x) => (x > finMes ? finMes : x);
+    meter("semana", "Esta semana", rangoDias(hoyIso, tope(domingo)), "ambar", futuros.filter((x) => x.fecha <= domingo));
+    if (domingo < finMes) {
+      const lunes2 = isoLocal(sumarDias(new Date(`${domingo}T12:00:00`), 1));
+      meter("proxima", "Semana que viene", rangoDias(lunes2, tope(domingo2)), "normal", futuros.filter((x) => x.fecha > domingo && x.fecha <= domingo2));
+      if (domingo2 < finMes) {
+        const lunes3 = isoLocal(sumarDias(new Date(`${domingo2}T12:00:00`), 1));
+        meter("despues", "Más adelante", rangoDias(lunes3, finMes), "normal", futuros.filter((x) => x.fecha > domingo2));
+      }
+    }
+  } else if (ym > mesHoy) {
+    // Un mes que viene: una tanda por semana, de lunes a domingo.
+    const semanas = {};
+    futuros.forEach((x) => { const l = lunesDe(x.fecha); (semanas[l] = semanas[l] || []).push(x); });
+    Object.keys(semanas).sort().forEach((l) => {
+      const desde = l < `${ym}-01` ? `${ym}-01` : l;
+      const dom = isoLocal(sumarDias(new Date(`${l}T12:00:00`), 6));
+      meter(`s${l}`, "Semana", rangoDias(desde, dom > finMes ? finMes : dom), "normal", semanas[l]);
+    });
+  }
+  const pagados = todos.filter((x) => x.estado === "pagado").sort(porFecha);
+  return {
+    grupos, pagados,
+    total: cal.total, pagado: cal.pagado,
+    pendiente: cal.pendiente, vencido: suma(vencidos), vencidoDelMes: cal.vencido,
+    estimado: cal.estimado,
+  };
+}
+// En qué mes se termina cada plan en cuotas, y desde cuándo ya no queda ninguno.
+function finDeLasCuotas(deudas, hoyIso) {
+  const planes = (deudas || []).filter((d) => tipoDeuda(d) === "cuotas" && deudaActiva(d))
+    .map((d) => ({ deuda: d, fin: fechaFinDeuda(d) })).filter((x) => x.fin)
+    .sort((a, b) => (a.fin < b.fin ? -1 : a.fin > b.fin ? 1 : 0));
+  const meses = (iso) => {
+    const [y, m] = iso.split("-").map(Number);
+    const [yh, mh] = hoyIso.split("-").map(Number);
+    return (y - yh) * 12 + (m - mh);
+  };
+  const ultimo = planes.length ? planes[planes.length - 1].fin : "";
+  const maxMeses = ultimo ? Math.max(1, meses(ultimo) + 1) : 1;
+  return {
+    planes: planes.map((x) => ({ ...x, meses: meses(x.fin), parte: Math.min(1, (meses(x.fin) + 1) / maxMeses) })),
+    libreDesde: ultimo ? fechaMasMeses(`${ultimo.slice(0, 7)}-01`, 1, 1).slice(0, 7) : "",
+  };
+}
+
 // Las categorias de gasto que se miran en «Gastos del mes». Los movimientos
 // entre cuentas NO son gasto: es plata que se pasa de una cuenta a otra.
 const CATEGORIAS_GASTO = ["sueldos", "materiales", "contenedor", "publicidad", "cargos_venta", "impuestos", "deudas", "administracion", "operativos", "combustible_logistica", "extraempresariales", "otros"];
@@ -25020,13 +25113,21 @@ function altaDesdeCalendario(n, dia, quien, hoyIso) {
 // arriba de todo en la agenda y en el Resumen, abajo del anotador. Cada pago
 // de color se toca para editarlo y el «+» de cada día agrega uno; el detalle
 // se abre en una ventana encima, así no hay que bajar a buscarlo.
-function CalendarioPagos({ deudas, onChangeDeudas, purchases, onChangePurchases, session, onRegistrar }) {
+function CalendarioPagos({ deudas, onChangeDeudas, purchases, onChangePurchases, session, onRegistrar, mes: mesDeAfuera, onCambiarMes }) {
   const lista = deudas || [];
   const compras = purchases || [];
   const hoyIso = isoLocal(hoyLocal());
   const mesHoy = hoyIso.slice(0, 7);
   const quien = session?.nombre || "Admin";
-  const [mes, setMes] = useState(() => { const h = hoyLocal(); return { y: h.getFullYear(), m: h.getMonth() }; });
+  // En la agenda el mes lo maneja la pantalla de afuera, así la lista por
+  // fecha de abajo muestra el mismo mes que el calendario. En el Resumen no le
+  // pasan mes y lo maneja solo, como antes.
+  const [mesPropio, setMesPropio] = useState(() => { const h = hoyLocal(); return { y: h.getFullYear(), m: h.getMonth() }; });
+  const mes = mesDeAfuera || mesPropio;
+  const setMes = (x) => {
+    const nuevo = typeof x === "function" ? x(mes) : x;
+    if (onCambiarMes) onCambiarMes(nuevo); else setMesPropio(nuevo);
+  };
   const [diaElegido, setDiaElegido] = useState(null);
   const [calEdit, setCalEdit] = useState(null);   // { clave, fecha, monto }
   const [calPago, setCalPago] = useState(null);   // { clave, monto, egreso }
@@ -25323,11 +25424,12 @@ function CalendarioPagos({ deudas, onChangeDeudas, purchases, onChangePurchases,
   );
 }
 
-function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, session, onRegistrar }) {
+// modo "agenda": calendario + lo que hay que pagar, por fecha.
+// modo "tabla": todas las deudas en bruto, para cargarlas y corregirlas.
+function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, session, onRegistrar, modo = "agenda", onIrATabla }) {
   const lista = deudas || [];
   const hoyIso = isoLocal(hoyLocal());
   const mesHoy = hoyIso.slice(0, 7);
-  const en30 = isoLocal(sumarDias(hoyLocal(), 30));
   const quien = session?.nombre || "Admin";
   const [creando, setCreando] = useState(false);
   const [editando, setEditando] = useState(null);
@@ -25343,13 +25445,14 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
   const programados = conPagos.flatMap(pagosProgramados).sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
   const suma = (arr) => arr.reduce((t, p) => t + (Number(p.monto) || 0), 0);
 
-  const vencidos = programados.filter((p) => p.fecha < hoyIso);
-  const delMes = programados.filter((p) => p.fecha.slice(0, 7) === mesHoy);
-  const proximos30 = programados.filter((p) => p.fecha >= hoyIso && p.fecha <= en30);
   const restaCreditos = conPagos.filter((d) => tipoDeuda(d) !== "tarjeta").reduce((t, d) => t + restaPagarDeuda(d), 0);
   const saldoTarjetas = conPagos.filter((d) => tipoDeuda(d) === "tarjeta").reduce((t, d) => t + restaPagarDeuda(d), 0);
 
   function actualizar(id, cambio) { onChangeDeudas(lista.map((d) => (d.id === id ? { ...d, ...cambio } : d))); }
+
+  // El mes de la agenda por fecha es el mismo que el del calendario de arriba.
+  const [mesAgenda, setMesAgenda] = useState(() => { const h = hoyLocal(); return { y: h.getFullYear(), m: h.getMonth() }; });
+  const ymAgenda = `${mesAgenda.y}-${String(mesAgenda.m + 1).padStart(2, "0")}`;
 
   // ---- Agenda de pagos: la tabla ----
   // Es la misma información que las fichas, pero en forma de planilla, que es
@@ -25711,32 +25814,216 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
     );
   }
 
-  return (
-    <div className="dg-page dg-venc">
-      <CalendarioPagos deudas={lista} onChangeDeudas={onChangeDeudas} purchases={purchases} onChangePurchases={onChangePurchases} session={session} onRegistrar={onRegistrar} />
+  // ---- La agenda por fecha (propuesta 2 del lienzo) ----
+  // Una fila por pago, no por deuda: el préstamo que vence el 15 aparece en
+  // la semana del 15. «Pagar» sale solo en el próximo pago de cada deuda,
+  // porque confirmarPago paga siempre el primero que falta.
+  function casillerosCuota(nro, total) {
+    if (!(total > 1) || !(nro >= 1)) return null;
+    if (total > 36) {
+      return <span className="dg-pf-barra" aria-hidden="true"><i style={{ width: `${Math.round(((nro - 1) / total) * 100)}%` }} /></span>;
+    }
+    return (
+      <span className="dg-pf-casilleros" aria-hidden="true">
+        {Array.from({ length: total }, (_, k) => (
+          <i key={k} className={k + 1 < nro ? "dg-pf-c-paga" : k + 1 === nro ? "dg-pf-c-esta" : ""} />
+        ))}
+      </span>
+    );
+  }
+  function filaPorFecha(it) {
+    const d = it.deuda;
+    const tipo = tipoDeuda(d);
+    const prox = pagosProgramados(d)[0];
+    const esElProximo = prox && prox.clave === it.clave;
+    const vencido = it.estado === "vencido";
+    const f = new Date(`${it.fecha}T12:00:00`);
+    const titular = titularDeuda(d);
+    const total = Number(d.cuotasTotal) || 0;
+    const abierto = pagando && pagando.id === d.id && esElProximo;
+    return (
+      <Fragment key={it.clave}>
+        <div className={`dg-pf-fila ${vencido ? "dg-pf-vencida" : ""}`}>
+          <span className="dg-pf-dia">
+            <b>{f.getDate()}</b>
+            <small>{DIAS_SEMANA_CORTOS[(f.getDay() + 6) % 7]}{it.fecha.slice(0, 7) !== ymAgenda ? ` · ${mesCortoDe(it.fecha)}` : ""}</small>
+          </span>
+          <span className="dg-pf-nombre">
+            <strong>{nombreDeuda(d)}</strong>
+            <small>{TIPOS_DEUDA_CORTO[tipo]}{titular !== TITULAR_EMPRESA ? ` · ${titular}` : ""}</small>
+          </span>
+          <span className="dg-pf-cuota">
+            {tipo === "cuotas" && it.nro
+              ? <><small>Cuota {it.nro} de {total}</small>{casillerosCuota(it.nro, total)}</>
+              : <small>{tipo === "tarjeta" ? "Resumen del mes" : "Un solo pago"}</small>}
+          </span>
+          <span className="dg-pf-monto">
+            <b>{it.estimado ? "~ " : ""}{money(it.monto)}</b>
+            <small className={vencido ? "dg-pf-roja" : diasEntreFechas(hoyIso, it.fecha) <= 3 ? "dg-pf-ambar" : ""}>{cuandoVence(it.fecha, hoyIso)}</small>
+          </span>
+          <span className="dg-pf-accion">
+            {esElProximo && !abierto && <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => { setFilaEdit(null); empezarPago(d); }}><Check size={13} /> Pagar</button>}
+            {!esElProximo && <small className="dg-pf-espera" title="Primero hay que pagar el anterior de esta deuda">después</small>}
+          </span>
+        </div>
+        {abierto && (
+          <div className="dg-pf-pagando">
+            <span>Pagar <strong>{prox.etiqueta || "el vencimiento"}</strong> de <strong>{nombreDeuda(d)}</strong>, que vence el {fechaLargaAnotador(prox.fecha)}</span>
+            <label className="dg-agenda-pago-monto">{prox.estimado ? "Monto real" : "Monto"}
+              <input type="number" inputMode="decimal" value={pagando.monto} onChange={(e) => setPagando((p) => ({ ...p, monto: e.target.value }))} />
+            </label>
+            <label className="dg-check-inline"><input type="checkbox" checked={pagando.egreso} onChange={(e) => setPagando((p) => ({ ...p, egreso: e.target.checked }))} /> Cargar el egreso en Compras</label>
+            <span className="dg-agenda-acciones">
+              <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setPagando(null)}>Cancelar</button>
+              <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => confirmarPago(d)} disabled={!(Number(String(pagando.monto).replace(",", ".")) >= 0)}><Check size={13} /> Confirmar pago</button>
+            </span>
+          </div>
+        )}
+      </Fragment>
+    );
+  }
+  function vistaPorFecha() {
+    const ag = agendaPorFecha(lista, ymAgenda, hoyIso);
+    const fin = finDeLasCuotas(lista, hoyIso);
+    const nombreMes = nombreMesLargo(ymAgenda).split(" ")[0].toLowerCase();
+    const esteMes = ymAgenda === mesHoy;
+    const pasado = ymAgenda < mesHoy;
+    const pct = (x) => (ag.total > 0 ? Math.min(100, (x / ag.total) * 100) : 0);
+    const sinDatos = conPagos.filter((d) => tipoDeuda(d) === "tarjeta" && (!d.proximoVencimiento || !(Number(d.montoEstimado) > 0)));
+    const familiares = flexibles.reduce((t, d) => t + (Number(d.monto) || 0), 0);
+    return (
+      <div className="dg-pf">
+        <div className="dg-pf-principal">
+          <div className="dg-section-card dg-pf-resumen">
+            <div className="dg-pf-resumen-arriba">
+              <div className="dg-pf-resumen-grande">
+                <span>{pasado ? `Quedó sin pagar en ${nombreMes}` : `Falta pagar en ${nombreMes}`}</span>
+                <b>{ag.estimado ? "~ " : ""}{money(ag.pendiente)}</b>
+              </div>
+              <div className="dg-pf-resumen-datos">
+                <span><small>Ya pagado</small><b className="dg-pf-verde">{money(ag.pagado)}</b></span>
+                {ag.vencido > 0 && <span><small>Vencido</small><b className="dg-pf-roja">{money(ag.vencido)}</b></span>}
+                <span><small>Total del mes</small><b>{money(ag.total)}</b></span>
+              </div>
+            </div>
+            {ag.total > 0 && (
+              <div className="dg-pf-resumen-barra" title={`${money(ag.pagado)} pagado de ${money(ag.total)}`}>
+                <i className="dg-pf-b-pagado" style={{ width: `${pct(ag.pagado)}%` }} />
+                <i className="dg-pf-b-vencido" style={{ width: `${pct(ag.vencidoDelMes)}%` }} />
+              </div>
+            )}
+          </div>
 
-      <div className="dg-panel-grid dg-venc-totales">
-        <div className="dg-panel-card dg-tono dg-tono-violeta">
-          <div className="dg-panel-card-label">Resta pagar en créditos y planes</div>
-          <div className="dg-panel-card-valor">{money(restaCreditos)}</div>
-          <div className="dg-panel-card-variacion">{saldoTarjetas > 0 ? `+ ${money(saldoTarjetas)} de saldo en tarjetas` : "Sin contar tarjetas"}</div>
+          {ag.grupos.map((g) => (
+            <div className={`dg-pf-grupo dg-pf-grupo-${g.tono}`} key={g.clave}>
+              <div className="dg-pf-grupo-titulo">
+                <i aria-hidden="true" />
+                <strong>{g.titulo}</strong>
+                {g.sub && <span>{g.sub}</span>}
+                <em />
+                <b>{money(g.total)}</b>
+              </div>
+              {g.items.map(filaPorFecha)}
+            </div>
+          ))}
+          {ag.grupos.length === 0 && (
+            <div className="dg-empty">{pasado ? `En ${nombreMes} no quedó nada sin pagar.` : `No hay nada para pagar en ${nombreMes}.`}</div>
+          )}
+
+          {ag.pagados.length > 0 && (
+            <div className="dg-pf-grupo dg-pf-grupo-verde">
+              <div className="dg-pf-grupo-titulo">
+                <i aria-hidden="true" />
+                <strong>Ya pagado</strong>
+                <span>en {nombreMes}</span>
+                <em />
+                <b>{money(ag.pagado)}</b>
+              </div>
+              {ag.pagados.map((it) => {
+                const d = it.deuda;
+                const esUltimo = it.pagoIdx === (d.pagos || []).length - 1;
+                return (
+                  <div className="dg-pf-pagado" key={it.clave}>
+                    <Check size={14} />
+                    <span><strong>{nombreDeuda(d)}</strong>{it.etiqueta ? ` · ${it.etiqueta}` : ""} · vencía el {fechaLargaAnotador(it.fecha)}</span>
+                    <b>{money(it.monto)}</b>
+                    {esUltimo && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => deshacerUltimoPago(d)}><Undo2 size={13} /> Deshacer</button>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-        <div className="dg-panel-card dg-tono dg-tono-ambar">
-          <div className="dg-panel-card-label">A pagar en {nombreMesLargo(mesHoy).split(" ")[0].toLowerCase()}</div>
-          <div className="dg-panel-card-valor" style={{ color: "var(--dg-warning)" }}>{money(suma(delMes))}</div>
-          <div className="dg-panel-card-variacion">{delMes.length} {delMes.length === 1 ? "pago" : "pagos"}{delMes.some((p) => p.estimado) ? " · incluye estimados" : ""}</div>
-        </div>
-        <div className="dg-panel-card dg-tono dg-tono-azul">
-          <div className="dg-panel-card-label">Próximos 30 días</div>
-          <div className="dg-panel-card-valor">{money(suma(proximos30))}</div>
-          <div className="dg-panel-card-variacion">{proximos30.length} {proximos30.length === 1 ? "vencimiento" : "vencimientos"}</div>
-        </div>
-        <div className={`dg-panel-card dg-tono ${vencidos.length ? "dg-tono-rojo" : "dg-tono-verde"}`}>
-          <div className="dg-panel-card-label">Vencidos sin pagar</div>
-          <div className="dg-panel-card-valor" style={{ color: vencidos.length ? "var(--dg-danger)" : "var(--dg-text)" }}>{money(suma(vencidos))}</div>
-          <div className="dg-panel-card-variacion">{vencidos.length ? `${vencidos.length} atrasado${vencidos.length === 1 ? "" : "s"}` : "Todo al día"}</div>
+
+        <div className="dg-pf-lado">
+          {fin.planes.length > 0 && (
+            <div className="dg-section-card dg-pf-fin">
+              <strong>Cuándo terminás cada una</strong>
+              <small>Solo los préstamos y planes en cuotas. Las tarjetas no tienen fin.</small>
+              {fin.planes.map((x) => (
+                <div className="dg-pf-fin-fila" key={x.deuda.id}>
+                  <span><b>{nombreDeuda(x.deuda)}</b><small>{nombreMesCorto(x.fin.slice(0, 7))}</small></span>
+                  <span className="dg-pf-fin-barra"><i style={{ width: `${Math.max(4, Math.round(x.parte * 100))}%` }} /></span>
+                </div>
+              ))}
+              <div className="dg-pf-libre">
+                <small>Sin cuotas desde</small>
+                <b>{nombreMesLargo(fin.libreDesde)}</b>
+              </div>
+            </div>
+          )}
+          <div className="dg-section-card dg-pf-total">
+            <strong>Debemos en total</strong>
+            <b className="dg-pf-total-num">{money(faltaTotal)}</b>
+            {titulares.map((t) => (
+              <span className="dg-pf-total-fila" key={t}><small>{t}</small><b>{money(totalesDeDeudas(conPagos.filter((d) => titularDeuda(d) === t)).falta)}</b></span>
+            ))}
+            {familiares > 0 && <span className="dg-pf-total-fila dg-pf-total-aparte"><small>Familiares, aparte</small><b>{money(familiares)}</b></span>}
+          </div>
+          {sinDatos.map((d) => (
+            <div className="dg-pf-aviso" key={d.id}>
+              <strong>{nombreDeuda(d)} sin datos.</strong> No entra en las cuentas hasta que le cargues el resumen y el vencimiento.
+              {onIrATabla && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={onIrATabla}>Completar en la tabla</button>}
+            </div>
+          ))}
+          {!esteMes && (
+            <p className="dg-hint">Estás mirando {nombreMes}. El mes se cambia en el calendario de arriba.</p>
+          )}
         </div>
       </div>
+    );
+  }
+
+  if (modo === "agenda") {
+    return (
+      <div className="dg-page dg-venc">
+        <CalendarioPagos deudas={lista} onChangeDeudas={onChangeDeudas} purchases={purchases} onChangePurchases={onChangePurchases} session={session} onRegistrar={onRegistrar}
+          mes={mesAgenda} onCambiarMes={setMesAgenda} />
+
+        <div className="dg-venc-lista-head">
+          <strong>Lo que sale de la caja en {nombreMesLargo(ymAgenda).split(" ")[0].toLowerCase()}</strong>
+          <span className="dg-deuda-botones-top">
+            {onIrATabla && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={onIrATabla}><Landmark size={13} /> Ver la tabla de deudas</button>}
+            {!creando && <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => setCreando(true)}><Plus size={13} /> Nueva deuda</button>}
+          </span>
+        </div>
+        {creando && (
+          <div className="dg-section-card">
+            <div className="dg-section-header"><Plus size={14} /> Nueva deuda</div>
+            <DeudaForm onGuardar={guardarDeuda} onCancelar={() => setCreando(false)} />
+          </div>
+        )}
+        {vistaPorFecha()}
+        <p className="dg-hint dg-agenda-pie-nota">
+          Para ver y corregir todas las deudas juntas, en forma de planilla, está la pestaña «Tabla de deudas».
+          El detalle de todo lo que se pagó cada mes está en «Gastos del mes».
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="dg-page dg-venc">
 
       {flexibles.map((d) => (
         editando === d.id ? (
@@ -32065,6 +32352,116 @@ function Style() {
       /* En claro las ventanas van en el índigo del encabezado (opción A); en oscuro, grafito. */
       .dg-app[data-theme="light"] .dg-modal:not(.dg-op) { background:#2C2750 !important; border-color:rgba(244,238,230,.2) !important; }
       .dg-app[data-theme="light"] .dg-overlay { background:#17142B; }
+
+      /* ---- Agenda por fecha (propuesta 2 del lienzo, 09/12/2026) ---- */
+      .dg-pf { display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:18px; align-items:start; }
+      .dg-pf-principal { display:flex; flex-direction:column; gap:18px; min-width:0; }
+      .dg-pf-lado { display:flex; flex-direction:column; gap:14px; min-width:0; }
+      .dg-pf .dg-section-card { margin:0; }
+      .dg-pf-resumen { display:flex; flex-direction:column; gap:14px; }
+      .dg-pf-resumen-arriba { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; }
+      .dg-pf-resumen-grande { display:flex; flex-direction:column; gap:6px; }
+      .dg-pf-resumen-grande span { font-size:13px; color:var(--dg-text-dim); }
+      .dg-pf-resumen-grande b, .dg-pf-resumen-datos b, .dg-pf-monto b, .dg-pf-grupo-titulo b, .dg-pf-pagado b, .dg-pf-total b, .dg-pf-dia b
+        { font-family:'JetBrains Mono', monospace; font-variant-numeric:tabular-nums; }
+      .dg-pf-resumen-grande b { font-size:30px; font-weight:600; line-height:1; color:var(--dg-text); }
+      .dg-pf-resumen-datos { display:flex; gap:22px; flex-wrap:wrap; }
+      .dg-pf-resumen-datos span { display:flex; flex-direction:column; gap:3px; align-items:flex-end; }
+      .dg-pf-resumen-datos small { font-size:12px; color:var(--dg-text-dim); }
+      .dg-pf-resumen-datos b { font-size:15px; font-weight:600; color:var(--dg-text); }
+      .dg-pf .dg-pf-verde { color:var(--dg-success); }
+      .dg-pf .dg-pf-roja { color:var(--dg-danger); font-weight:600; }
+      .dg-pf .dg-pf-ambar { color:var(--dg-warning); font-weight:600; }
+      .dg-pf-resumen-barra { display:flex; height:10px; border-radius:100px; overflow:hidden; background:var(--dg-surface-3); }
+      .dg-pf-resumen-barra i { display:block; height:100%; }
+      .dg-pf-b-pagado { background:var(--dg-success); }
+      .dg-pf-b-vencido { background:var(--dg-danger); }
+
+      .dg-pf-grupo { display:flex; flex-direction:column; gap:8px; --gc:var(--dg-text-dim); }
+      .dg-pf-grupo-rojo { --gc:var(--dg-danger); }
+      .dg-pf-grupo-ambar { --gc:var(--dg-warning); }
+      .dg-pf-grupo-verde { --gc:var(--dg-success); }
+      .dg-pf-grupo-titulo { display:flex; align-items:center; gap:10px; padding:0 4px; }
+      .dg-pf-grupo-titulo i { width:8px; height:8px; border-radius:50%; background:var(--gc); flex:none; }
+      .dg-pf-grupo-titulo strong { font-size:13px; letter-spacing:.6px; text-transform:uppercase; color:var(--gc); }
+      .dg-pf-grupo-normal .dg-pf-grupo-titulo strong { color:var(--dg-text); }
+      .dg-pf-grupo-titulo span { font-size:13px; color:var(--dg-text-faint); }
+      .dg-pf-grupo-titulo em { flex:1; height:1px; background:rgba(var(--dg-line-rgb),.12); }
+      .dg-pf-grupo-titulo b { font-size:13px; font-weight:500; color:var(--dg-text-dim); }
+
+      .dg-pf-fila { display:grid; grid-template-columns:58px minmax(0,1fr) 170px 140px 104px; align-items:center; gap:16px;
+        padding:10px 14px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); border:1px solid rgba(var(--dg-line-rgb),.09); }
+      .dg-pf-fila.dg-pf-vencida { background:rgba(var(--dg-danger-rgb),.07); border-color:rgba(var(--dg-danger-rgb),.35); }
+      .dg-pf-dia { display:flex; flex-direction:column; align-items:center; justify-content:center; height:50px; border-radius:var(--dg-r-bloque); background:var(--dg-surface-2); }
+      .dg-pf-dia b { font-size:19px; font-weight:700; line-height:1.05; color:var(--dg-text); }
+      .dg-pf-vencida .dg-pf-dia b { color:var(--dg-danger); }
+      .dg-pf-dia small { font-size:11px; color:var(--dg-text-faint); text-transform:uppercase; letter-spacing:.4px; white-space:nowrap; }
+      .dg-pf-nombre { display:flex; flex-direction:column; gap:3px; min-width:0; }
+      .dg-pf-nombre strong { font-size:15px; font-weight:600; color:var(--dg-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .dg-pf-nombre small, .dg-pf-cuota small { font-size:12px; color:var(--dg-text-dim); }
+      .dg-pf-cuota { display:flex; flex-direction:column; gap:6px; min-width:0; }
+      .dg-pf-casilleros { display:flex; gap:2px; width:100%; }
+      .dg-pf-casilleros i { flex:1; height:6px; border-radius:2px; background:var(--dg-surface-3); }
+      .dg-pf-casilleros i.dg-pf-c-paga { background:var(--dg-success); }
+      .dg-pf-casilleros i.dg-pf-c-esta { background:var(--dg-accent); box-shadow:0 0 0 2px rgba(var(--dg-accent-rgb),.25); }
+      .dg-pf-barra { display:block; height:6px; border-radius:100px; background:var(--dg-surface-3); overflow:hidden; }
+      .dg-pf-barra i { display:block; height:100%; background:var(--dg-success); }
+      .dg-pf-monto { display:flex; flex-direction:column; align-items:flex-end; gap:3px; }
+      .dg-pf-monto b { font-size:16px; font-weight:600; color:var(--dg-text); white-space:nowrap; }
+      .dg-pf-monto small { font-size:12px; color:var(--dg-text-dim); white-space:nowrap; }
+      .dg-pf-accion { display:flex; justify-content:flex-end; }
+      .dg-pf-accion .dg-btn-primary { width:100%; justify-content:center; }
+      .dg-pf-espera { font-size:12px; color:var(--dg-text-faint); }
+      .dg-pf-pagando { display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:13px; color:var(--dg-text);
+        padding:12px 14px; margin-top:-4px; border-radius:var(--dg-r-tarjeta); background:rgba(var(--dg-accent-rgb),.08); border:1px solid rgba(var(--dg-accent-rgb),.35); }
+      .dg-pf-pagando .dg-agenda-acciones { margin-left:auto; }
+      .dg-pf-pagado { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 14px; border-radius:var(--dg-r-tarjeta);
+        border:1px dashed rgba(var(--dg-line-rgb),.18); font-size:13px; color:var(--dg-text-dim); }
+      .dg-pf-pagado > svg { color:var(--dg-success); flex:none; }
+      .dg-pf-pagado > span { flex:1; min-width:0; }
+      .dg-pf-pagado strong { color:var(--dg-text); font-weight:600; }
+      .dg-pf-pagado b { color:var(--dg-text); font-weight:500; }
+
+      .dg-pf-fin, .dg-pf-total { display:flex; flex-direction:column; gap:12px; }
+      .dg-pf-fin > strong, .dg-pf-total > strong { font-size:16px; color:var(--dg-text); }
+      .dg-pf-fin > small { font-size:13px; line-height:1.45; color:var(--dg-text-dim); margin-top:-6px; }
+      .dg-pf-fin-fila { display:flex; flex-direction:column; gap:5px; }
+      .dg-pf-fin-fila > span:first-child { display:flex; justify-content:space-between; gap:8px; font-size:13px; }
+      .dg-pf-fin-fila b { font-weight:600; color:var(--dg-text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .dg-pf-fin-fila small { color:var(--dg-text-dim); white-space:nowrap; }
+      .dg-pf-fin-barra { display:block; height:8px; border-radius:100px; background:var(--dg-surface-2); }
+      .dg-pf-fin-barra i { display:block; height:100%; border-radius:100px; background:linear-gradient(90deg, var(--dg-accent), rgba(var(--dg-accent-rgb),.45)); }
+      .dg-pf-libre { display:flex; flex-direction:column; gap:2px; padding:12px 14px; border-radius:var(--dg-r-bloque); background:rgba(var(--dg-success-rgb),.1); }
+      .dg-pf-libre small { font-size:12px; color:var(--dg-text-dim); }
+      .dg-pf-libre b { font-size:19px; font-weight:600; color:var(--dg-success); }
+      .dg-pf-total-num { font-size:26px; font-weight:600; line-height:1; color:var(--dg-text); }
+      .dg-pf-total-fila { display:flex; justify-content:space-between; gap:10px; font-size:13px; }
+      .dg-pf-total-fila small { font-size:13px; color:var(--dg-text-dim); }
+      .dg-pf-total-fila b { font-weight:500; color:var(--dg-text); }
+      .dg-pf-total-aparte { padding-top:10px; border-top:1px solid rgba(var(--dg-line-rgb),.1); }
+      .dg-pf-total-aparte b { color:var(--dg-interior); }
+      .dg-pf-aviso { display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding:12px 14px; border-radius:var(--dg-r-tarjeta);
+        border:1px dashed rgba(var(--dg-warning-rgb),.55); font-size:13px; line-height:1.45; color:var(--dg-text-dim); }
+      .dg-pf-aviso strong { color:var(--dg-warning); font-weight:600; }
+      .dg-app[data-theme="light"] .dg-pf-fila { box-shadow:0 1px 2px rgba(34,30,61,.06); }
+
+      @media (max-width: 1080px) {
+        .dg-pf { grid-template-columns:minmax(0,1fr); }
+      }
+      @media (max-width: 680px) {
+        .dg-pf-resumen-grande b { font-size:26px; }
+        .dg-pf-resumen-datos { gap:14px; width:100%; justify-content:space-between; }
+        .dg-pf-resumen-datos span { align-items:flex-start; }
+        .dg-pf-fila { grid-template-columns:48px minmax(0,1fr) auto; grid-template-areas:"dia nombre monto" "dia cuota accion"; gap:6px 12px; padding:10px 12px; }
+        .dg-pf-dia { grid-area:dia; height:auto; align-self:stretch; }
+        .dg-pf-nombre { grid-area:nombre; }
+        .dg-pf-nombre strong { white-space:normal; }
+        .dg-pf-cuota { grid-area:cuota; align-self:center; }
+        .dg-pf-monto { grid-area:monto; }
+        .dg-pf-accion { grid-area:accion; }
+        .dg-pf-accion .dg-btn-primary { width:auto; }
+        .dg-pf-pagando .dg-agenda-acciones { margin-left:0; width:100%; justify-content:flex-end; }
+      }
     `}</style>
   );
 }
