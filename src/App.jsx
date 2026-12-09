@@ -6601,6 +6601,7 @@ function FinanzasPanel({ incomes, purchases, sectors, onChangeIncomes, onChangeP
             notas={notasAnotador} onChangeNotas={onChangeNotasAnotador}
             onVerVencimientos={() => setTab("vencimientos")}
           />
+          <CalendarioPagos deudas={deudas} onChangeDeudas={onChangeDeudas} purchases={purchases} onChangePurchases={onChangePurchases} session={session} onRegistrar={onRegistrar} />
 
           {deudasPendientes.length > 0 && (
             <div className="dg-section-card dg-venc-resumen">
@@ -24768,14 +24769,338 @@ function DeudaForm({ inicial, onGuardar, onCancelar }) {
   );
 }
 
+// Pagar y deshacer un pago de deuda, sin pantalla: los usan la agenda y el
+// calendario (que también está en el Resumen, abajo del anotador).
+function deudaConPago(d, prox, monto, egresoId, quien, hoyIso) {
+  const pago = { id: uid(), fecha: hoyIso, vencimiento: prox.fecha, ...(prox.fechaBase ? { vencimientoBase: prox.fechaBase } : {}), nro: prox.nro || null, monto, egresoId, quien };
+  const pagos = [...(d.pagos || []), pago];
+  const tipo = tipoDeuda(d);
+  if (tipo === "unico") return { ...d, estado: "pagada", pagadaFecha: hoyIso, egresoId, pagos };
+  if (tipo === "cuotas") {
+    const siguiente = (Number(d.cuotaProxima) || 1) + 1;
+    return { ...d, pagos, cuotaProxima: siguiente,
+      proximoVencimiento: fechaMasMeses(d.proximoVencimiento, 1, Number(d.dia) || Number(d.proximoVencimiento.slice(8, 10))),
+      estado: siguiente > Number(d.cuotasTotal) ? "terminada" : "activa" };
+  }
+  if (tipo === "tarjeta") {
+    const siguienteVenc = fechaMasMeses(d.proximoVencimiento, 1, Number(d.dia) || Number(d.proximoVencimiento.slice(8, 10)));
+    return { ...d, pagos, proximoVencimiento: siguienteVenc,
+      saldo: Math.max(0, (Number(d.saldo) || 0) - monto),
+      estado: d.hasta && siguienteVenc.slice(0, 7) > d.hasta ? "terminada" : "activa" };
+  }
+  return d;
+}
+function egresoDePagoDeuda(d, prox, monto, egresoId, hoyIso, quien) {
+  return {
+    id: egresoId, concepto: `${nombreDeuda(d)}${prox.etiqueta ? ` — ${prox.etiqueta}` : ""}`, monto, fecha: hoyIso, estado: "pagado", cuentaBanco: "",
+    detalle: `Pago de deuda (vencía el ${fechaLargaAnotador(prox.fecha)})`, sectorId: "", origen: "deuda", tipo: d.categoria || "deudas",
+    proveedorId: "", conIva: false, gastoFijo: false, cargadoPor: quien, deudaId: d.id,
+  };
+}
+function deudaSinUltimoPago(d) {
+  const pagos = [...(d.pagos || [])];
+  const ultimo = pagos.pop();
+  if (!ultimo) return d;
+  const tipo = tipoDeuda(d);
+  if (tipo === "unico") return { ...d, pagos, estado: "pendiente", pagadaFecha: "", egresoId: "" };
+  if (tipo === "cuotas") return { ...d, pagos, cuotaProxima: Math.max(1, (Number(d.cuotaProxima) || 2) - 1), proximoVencimiento: ultimo.vencimientoBase || ultimo.vencimiento, estado: "activa" };
+  if (tipo === "tarjeta") return { ...d, pagos, proximoVencimiento: ultimo.vencimientoBase || ultimo.vencimiento, saldo: (Number(d.saldo) || 0) + (Number(ultimo.monto) || 0), estado: "activa" };
+  return { ...d, pagos };
+}
+
+// El calendario de pagos (09/12/2026), como la hoja de papel de Facundo. Está
+// arriba de todo en la agenda y en el Resumen, abajo del anotador. Cada pago
+// de color se toca para editarlo y el «+» de cada día agrega uno; el detalle
+// se abre en una ventana encima, así no hay que bajar a buscarlo.
+function CalendarioPagos({ deudas, onChangeDeudas, purchases, onChangePurchases, session, onRegistrar }) {
+  const lista = deudas || [];
+  const compras = purchases || [];
+  const hoyIso = isoLocal(hoyLocal());
+  const mesHoy = hoyIso.slice(0, 7);
+  const quien = session?.nombre || "Admin";
+  const [mes, setMes] = useState(() => { const h = hoyLocal(); return { y: h.getFullYear(), m: h.getMonth() }; });
+  const [diaElegido, setDiaElegido] = useState(null);
+  const [calEdit, setCalEdit] = useState(null);   // { clave, fecha, monto }
+  const [calPago, setCalPago] = useState(null);   // { clave, monto, egreso }
+  const [calNuevo, setCalNuevo] = useState(null); // { motivo, monto }
+
+  const primerDia = new Date(mes.y, mes.m, 1);
+  const huecos = (primerDia.getDay() + 6) % 7;
+  const diasDelMes = ultimoDiaMes(mes.y, mes.m);
+  const claveDia = (d) => `${mes.y}-${String(mes.m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const ymMirado = claveDia(1).slice(0, 7);
+  const cal = calendarioDePagos(lista, ymMirado, hoyIso);
+  const huecosFinal = (7 - ((huecos + diasDelMes) % 7)) % 7;
+  // Como en Sueldos: se elige el mes de una lista, o se pasa de a uno con las flechas.
+  const mesesParaElegir = [...new Set([...Array.from({ length: 25 }, (_, k) => fechaMasMeses(`${mesHoy}-01`, k - 12, 1).slice(0, 7)), ymMirado])].sort();
+  const suma = (arr) => arr.reduce((t, p) => t + (Number(p.monto) || 0), 0);
+  const numCal = (x) => Number(String(x ?? "").replace(",", "."));
+  const fechaOk = (f) => /^\d{4}-\d{2}-\d{2}$/.test(String(f || ""));
+
+  useEffect(() => {
+    if (!diaElegido) return undefined;
+    const alTeclado = (e) => { if (e.key === "Escape") cerrar(); };
+    window.addEventListener("keydown", alTeclado);
+    return () => window.removeEventListener("keydown", alTeclado);
+  }, [diaElegido]);
+
+  function actualizar(id, cambio) { onChangeDeudas(lista.map((d) => (d.id === id ? { ...d, ...cambio } : d))); }
+  function cerrar() { setDiaElegido(null); setCalEdit(null); setCalPago(null); setCalNuevo(null); }
+  function moverMes(delta) {
+    cerrar();
+    setMes((x) => { const d = new Date(x.y, x.m + delta, 1); return { y: d.getFullYear(), m: d.getMonth() }; });
+  }
+  function elegirMes(ym) {
+    const [y, m] = String(ym).split("-").map(Number);
+    if (!y || !m) return;
+    cerrar();
+    setMes({ y, m: m - 1 });
+  }
+  // Un día sin pagos abre directo para agregar uno (en el celular no hay «+» en cada casillero).
+  function abrirDia(k) { setCalEdit(null); setCalPago(null); setCalNuevo((cal.dias[k] || []).length ? null : { motivo: "", monto: "" }); setDiaElegido(k); }
+  function abrirItem(k, it) { setCalPago(null); setCalNuevo(null); setDiaElegido(k); setCalEdit({ clave: it.clave, fecha: it.fecha, monto: String(it.monto) }); }
+  function abrirNuevo(k) { setCalEdit(null); setCalPago(null); setDiaElegido(k); setCalNuevo({ motivo: "", monto: "" }); }
+
+  function guardarCalEdit(it) {
+    const e = calEdit;
+    const monto = numCal(e?.monto);
+    if (!e || !(monto >= 0) || !fechaOk(e.fecha)) return;
+    const d = it.deuda;
+    const tipo = tipoDeuda(d);
+    if (it.estado === "pagado") {
+      const viejo = (d.pagos || [])[it.pagoIdx];
+      if (!viejo) return;
+      const pagos = d.pagos.map((p, i) => (i === it.pagoIdx ? { ...p, monto, vencimiento: e.fecha, vencimientoBase: p.vencimientoBase || p.vencimiento } : p));
+      const cambio = { pagos };
+      if (tipo === "tarjeta") cambio.saldo = Math.max(0, (Number(d.saldo) || 0) - (monto - (Number(viejo.monto) || 0)));
+      actualizar(d.id, cambio);
+      if (viejo.egresoId && monto !== Number(viejo.monto)) onChangePurchases(compras.map((p) => (p.id === viejo.egresoId ? { ...p, monto } : p)));
+    } else if (tipo === "unico") {
+      actualizar(d.id, { fecha: e.fecha, monto });
+    } else {
+      const ajustes = { ...(d.ajustes || {}) };
+      const fechaBase = it.fechaBase || it.fecha;
+      const montoBase = it.ajustado ? it.montoBase : it.monto;
+      if (e.fecha === fechaBase && monto === montoBase) delete ajustes[it.clave];
+      else ajustes[it.clave] = { fecha: e.fecha, monto: monto === montoBase && !it.ajustado && it.estimado ? "" : monto };
+      actualizar(d.id, { ajustes });
+    }
+    if (onRegistrar) onRegistrar("Editó un pago de la agenda", `${nombreDeuda(d)}${it.etiqueta ? ` (${it.etiqueta})` : ""} — ${fechaLargaAnotador(e.fecha)}, ${money(monto)}`);
+    if (e.fecha !== diaElegido) { setMes({ y: Number(e.fecha.slice(0, 4)), m: Number(e.fecha.slice(5, 7)) - 1 }); setDiaElegido(e.fecha); }
+    setCalEdit(null);
+  }
+  function volverAlOriginal(it) {
+    const ajustes = { ...(it.deuda.ajustes || {}) };
+    delete ajustes[it.clave];
+    actualizar(it.deuda.id, { ajustes });
+    if (onRegistrar) onRegistrar("Editó un pago de la agenda", `${nombreDeuda(it.deuda)}${it.etiqueta ? ` (${it.etiqueta})` : ""} — volvió a la fecha y el monto de siempre`);
+    setCalEdit(null);
+  }
+  function guardarCalNuevo() {
+    const motivo = String(calNuevo?.motivo || "").trim();
+    const monto = numCal(calNuevo?.monto);
+    if (!motivo || !(monto > 0) || !fechaOk(diaElegido)) return;
+    const d = { id: uid(), tipo: "unico", motivo, categoria: "deudas", observaciones: "", titular: TITULAR_EMPRESA, pagos: [],
+      creado: new Date().toISOString(), monto, fecha: diaElegido, estado: "pendiente" };
+    onChangeDeudas([...lista, d]);
+    if (onRegistrar) onRegistrar("Cargó una deuda", `${motivo} — pago único del ${fechaLargaAnotador(diaElegido)}, desde el calendario`);
+    setCalNuevo(null);
+  }
+  function pagar(it) {
+    const d = it.deuda;
+    const prox = pagosProgramados(d)[0];
+    if (!prox || prox.clave !== it.clave || !calPago) return;
+    const monto = numCal(calPago.monto) || 0;
+    let egresoId = "";
+    if (calPago.egreso && monto > 0) {
+      egresoId = uid();
+      onChangePurchases([egresoDePagoDeuda(d, prox, monto, egresoId, hoyIso, quien), ...compras]);
+    }
+    onChangeDeudas(lista.map((x) => (x.id === d.id ? deudaConPago(d, prox, monto, egresoId, quien, hoyIso) : x)));
+    if (onRegistrar) onRegistrar("Pagó una deuda", `${nombreDeuda(d)}${prox.etiqueta ? ` (${prox.etiqueta})` : ""} — ${money(monto)}${egresoId ? " — cargó el egreso" : ""}`);
+    setCalPago(null);
+  }
+  function deshacer(it) {
+    const d = it.deuda;
+    const ultimo = (d.pagos || [])[(d.pagos || []).length - 1];
+    if (!ultimo) return;
+    const conEgreso = ultimo.egresoId && compras.some((p) => p.id === ultimo.egresoId);
+    if (!window.confirm(`¿Deshacer el último pago de «${nombreDeuda(d)}» (${money(ultimo.monto)} del ${fechaLargaAnotador(ultimo.fecha)})?${conEgreso ? "\n\nTambién se borra el egreso que se cargó." : ""}`)) return;
+    if (conEgreso) onChangePurchases(compras.filter((p) => p.id !== ultimo.egresoId));
+    onChangeDeudas(lista.map((x) => (x.id === d.id ? deudaSinUltimoPago(d) : x)));
+  }
+
+  const verPagosDia = diaElegido ? cal.dias[diaElegido] || [] : null;
+  const ESTADO_TXT = { pagado: "Pagado", vencido: "Vencido", pendiente: "A pagar" };
+
+  return (
+    <div className="dg-section-card dg-cal-grande">
+      <div className="dg-cal-grande-head">
+        <button type="button" className="dg-icon-btn" onClick={() => moverMes(-1)} aria-label="Mes anterior"><ArrowLeft size={16} /></button>
+        <div className="dg-cal-grande-titulo">
+          <select value={ymMirado} onChange={(e) => elegirMes(e.target.value)} aria-label="Elegir el mes">
+            {mesesParaElegir.map((ym) => (<option key={ym} value={ym}>{nombreMesLargo(ym)}</option>))}
+          </select>
+          <small>Calendario mensual de pagos</small>
+        </div>
+        <button type="button" className="dg-icon-btn" onClick={() => moverMes(1)} aria-label="Mes siguiente"><ChevronRight size={16} /></button>
+      </div>
+      {ymMirado !== mesHoy && (
+        <button type="button" className="dg-btn-ghost dg-mini-btn dg-cal-volver" onClick={() => elegirMes(mesHoy)}>Volver a {nombreMesLargo(mesHoy).split(" ")[0].toLowerCase()}</button>
+      )}
+      <div className="dg-cal-grande-grid">
+        {DIAS_SEMANA_LARGOS.map((d) => (<div className="dg-cal-dow" key={d}><span className="dg-cal-largo">{d}</span><span className="dg-cal-corto">{d.slice(0, 2)}</span></div>))}
+        {Array.from({ length: huecos }, (_, i) => (<div key={`h${i}`} className="dg-cal-dia dg-cal-vacio" />))}
+        {Array.from({ length: diasDelMes }, (_, i) => {
+          const dia = i + 1;
+          const k = claveDia(dia);
+          const items = cal.dias[k] || [];
+          const debe = items.filter((x) => x.estado !== "pagado");
+          const cls = ["dg-cal-dia", k === hoyIso ? "dg-cal-hoy" : "", items.length ? "dg-cal-con" : "", debe.some((x) => x.estado === "vencido") ? "dg-cal-con-vencido" : debe.length ? "dg-cal-con-pendiente" : items.length ? "dg-cal-todo-pagado" : "", diaElegido === k ? "dg-cal-elegido" : ""].join(" ");
+          return (
+            <div key={k} className={cls} role="button" tabIndex={0} onClick={() => abrirDia(k)}
+              onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); abrirDia(k); } }}
+              aria-label={items.length ? `${dia}: ${items.length} pago(s), ${money(suma(items))}. Tocá para ver el día` : `${dia}: sin pagos. Tocá para agregar uno`}>
+              <span className="dg-cal-dia-top">
+                <span className="dg-cal-num">{dia}</span>
+                <button type="button" className="dg-cal-sumar" onClick={(e) => { e.stopPropagation(); abrirNuevo(k); }} aria-label={`Agregar un pago el ${dia}`} title="Agregar un pago este día"><Plus size={13} /></button>
+              </span>
+              {items.length > 0 && (
+                <span className="dg-cal-items">
+                  {items.slice(0, 3).map((it) => (
+                    <button type="button" className={`dg-cal-item dg-cal-${it.estado}`} key={it.clave} title="Tocá para editarlo"
+                      onClick={(e) => { e.stopPropagation(); abrirItem(k, it); }}>
+                      <span>{it.estado === "pagado" ? "✓ " : ""}{nombreDeuda(it.deuda)}</span>
+                      <b>{it.estimado && it.estado !== "pagado" ? "~ " : ""}{money(it.monto)}</b>
+                    </button>
+                  ))}
+                  {items.length > 3 && <span className="dg-cal-mas">+{items.length - 3} más</span>}
+                </span>
+              )}
+              {items.length > 0 && <span className="dg-cal-chico">{montoCorto(suma(items))}</span>}
+            </div>
+          );
+        })}
+        {Array.from({ length: huecosFinal }, (_, i) => (<div key={`f${i}`} className="dg-cal-dia dg-cal-vacio" />))}
+      </div>
+      <div className="dg-cal-pie">
+        <div className="dg-cal-pie-total"><span>Total del mes</span><strong>{money(cal.total)}</strong></div>
+        <div className="dg-cal-pie-pagado"><span>Pagado</span><strong>{money(cal.pagado)}</strong></div>
+        <div className={`dg-cal-pie-pendiente ${cal.vencido > 0 ? "dg-cal-pie-con-vencido" : ""}`}><span>Pendiente</span><strong>{money(cal.pendiente)}</strong>{cal.vencido > 0 && <small>{money(cal.vencido)} ya vencido</small>}</div>
+      </div>
+      <p className="dg-cal-leyenda">
+        <span className="dg-cal-ley dg-cal-ley-pagado">Pagado</span>
+        <span className="dg-cal-ley dg-cal-ley-pendiente">A pagar</span>
+        <span className="dg-cal-ley dg-cal-ley-vencido">Vencido</span>
+        {cal.estimado ? <span>~ monto estimado</span> : null}
+        <span>Tocá un pago para editarlo, o el + para agregar uno. Los familiares no suman acá.</span>
+      </p>
+
+      {verPagosDia && (
+        <div className="dg-overlay dg-cal-overlay" onClick={cerrar}>
+          <div className="dg-modal dg-cal-modal" role="dialog" aria-modal="true" aria-label={`Pagos del ${fechaLargaAnotador(diaElegido)}`} onClick={(e) => e.stopPropagation()}>
+            <div className="dg-modal-head">
+              <div>
+                <div className="dg-modal-title">{fechaLargaAnotador(diaElegido)}</div>
+                <div className="dg-modal-sub">{verPagosDia.length ? `${verPagosDia.length} ${verPagosDia.length === 1 ? "pago" : "pagos"} · ${money(suma(verPagosDia))}` : "Sin pagos este día"}</div>
+              </div>
+              <button type="button" className="dg-icon-btn" onClick={cerrar} aria-label="Cerrar"><X size={18} /></button>
+            </div>
+            <div className="dg-form dg-cal-modal-cuerpo">
+              {verPagosDia.map((p) => {
+                const editandoEste = calEdit?.clave === p.clave;
+                const pagandoEste = calPago?.clave === p.clave;
+                const prox = p.estado !== "pagado" ? pagosProgramados(p.deuda)[0] : null;
+                const esProximo = !!prox && prox.clave === p.clave;
+                const esUltimoPago = p.estado === "pagado" && p.pagoIdx === (p.deuda.pagos || []).length - 1;
+                const tipo = tipoDeuda(p.deuda);
+                const aviso = p.estado === "pagado"
+                  ? `Corrige lo que quedó anotado como pagado.${p.deuda.pagos?.[p.pagoIdx]?.egresoId ? " Si cambiás el monto, el egreso de Compras se corrige igual." : ""}`
+                  : tipo === "unico" ? "Cambia la fecha y el monto de este pago."
+                  : `Cambia solo ${p.etiqueta && p.etiqueta !== "resumen" ? `la ${p.etiqueta}` : "el resumen de este mes"}. Los otros meses siguen igual; para cambiarlos todos, editá la deuda en la tabla de la agenda.`;
+                return (
+                  <div className={`dg-cal-det-item dg-cal-det-${p.estado}`} key={p.clave}>
+                    <div className="dg-cal-det-fila">
+                      <span className="dg-cal-det-estado">{ESTADO_TXT[p.estado]}{p.etiqueta ? ` · ${p.etiqueta}` : ""}{p.ajustado ? " · cambiado a mano" : ""}</span>
+                      <strong>{nombreDeuda(p.deuda)}</strong>
+                      <b>{p.estimado && p.estado !== "pagado" ? "~ " : ""}{money(p.monto)}</b>
+                    </div>
+                    {!editandoEste && !pagandoEste && (
+                      <div className="dg-cal-det-acciones">
+                        <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => { setCalPago(null); setCalNuevo(null); setCalEdit({ clave: p.clave, fecha: p.fecha, monto: String(p.monto) }); }}><Pencil size={13} /> Editar</button>
+                        {esProximo && <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => { setCalEdit(null); setCalNuevo(null); setCalPago({ clave: p.clave, monto: String(p.monto), egreso: true }); }}><Check size={13} /> Pagar</button>}
+                        {p.estado !== "pagado" && !esProximo && prox && <small className="dg-cal-det-nota">Antes hay que pagar la del {fechaLargaAnotador(prox.fecha)}</small>}
+                        {esUltimoPago && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => deshacer(p)}><Undo2 size={13} /> Deshacer el pago</button>}
+                      </div>
+                    )}
+                    {editandoEste && (
+                      <div className="dg-cal-det-form">
+                        <div className="dg-field-grid">
+                          <Field label={p.estado === "pagado" ? "Día en que vencía" : "Fecha"}>
+                            <input type="date" value={calEdit.fecha} onChange={(e) => setCalEdit({ ...calEdit, fecha: e.target.value })} />
+                          </Field>
+                          <Field label="Monto">
+                            <input type="number" inputMode="decimal" value={calEdit.monto} onChange={(e) => setCalEdit({ ...calEdit, monto: e.target.value })} autoFocus />
+                          </Field>
+                        </div>
+                        <p className="dg-hint" style={{ margin: 0 }}>{aviso}</p>
+                        <div className="dg-form-actions">
+                          {p.ajustado && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => volverAlOriginal(p)}><Undo2 size={13} /> Volver a lo de siempre</button>}
+                          <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setCalEdit(null)}>Cancelar</button>
+                          <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => guardarCalEdit(p)} disabled={!(numCal(calEdit.monto) >= 0 && String(calEdit.monto).trim() !== "") || !fechaOk(calEdit.fecha)}><Check size={13} /> Guardar</button>
+                        </div>
+                      </div>
+                    )}
+                    {pagandoEste && (
+                      <div className="dg-cal-det-form dg-cal-det-form-pago">
+                        <div className="dg-field-grid">
+                          <Field label={p.estimado ? "Monto real que se pagó" : "Monto pagado"}>
+                            <input type="number" inputMode="decimal" value={calPago.monto} onChange={(e) => setCalPago({ ...calPago, monto: e.target.value })} autoFocus />
+                          </Field>
+                        </div>
+                        <label className="dg-check-inline"><input type="checkbox" checked={calPago.egreso} onChange={(e) => setCalPago({ ...calPago, egreso: e.target.checked })} /> Cargar también el egreso en Compras (fecha de hoy)</label>
+                        <div className="dg-form-actions">
+                          <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setCalPago(null)}>Cancelar</button>
+                          <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => pagar(p)} disabled={!(numCal(calPago.monto) >= 0)}><Check size={13} /> Confirmar pago</button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {calNuevo ? (
+                <div className="dg-cal-det-form dg-cal-det-form-nuevo">
+                  <div className="dg-field-grid">
+                    <Field label="Qué se paga">
+                      <input type="text" value={calNuevo.motivo} onChange={(e) => setCalNuevo({ ...calNuevo, motivo: e.target.value })} placeholder="Ej.: Seguro del auto" autoFocus />
+                    </Field>
+                    <Field label="Monto">
+                      <input type="number" inputMode="decimal" value={calNuevo.monto} onChange={(e) => setCalNuevo({ ...calNuevo, monto: e.target.value })} />
+                    </Field>
+                  </div>
+                  <p className="dg-hint" style={{ margin: 0 }}>Queda como un pago único para este día. Si es algo en cuotas o una tarjeta, cargalo con «Nueva deuda» en la agenda.</p>
+                  <div className="dg-form-actions">
+                    <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setCalNuevo(null)}>Cancelar</button>
+                    <button type="button" className="dg-btn-primary dg-mini-btn" onClick={guardarCalNuevo} disabled={!String(calNuevo.motivo).trim() || !(numCal(calNuevo.monto) > 0)}><Check size={13} /> Agregar</button>
+                  </div>
+                </div>
+              ) : (
+                <button type="button" className="dg-btn-ghost dg-mini-btn dg-cal-agregar" onClick={() => { setCalEdit(null); setCalPago(null); setCalNuevo({ motivo: "", monto: "" }); }}><Plus size={13} /> Agregar un pago este día</button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, session, onRegistrar }) {
   const lista = deudas || [];
   const hoyIso = isoLocal(hoyLocal());
   const mesHoy = hoyIso.slice(0, 7);
   const en30 = isoLocal(sumarDias(hoyLocal(), 30));
   const quien = session?.nombre || "Admin";
-  const [mes, setMes] = useState(() => { const h = hoyLocal(); return { y: h.getFullYear(), m: h.getMonth() }; });
-  const [diaElegido, setDiaElegido] = useState(null);
   const [creando, setCreando] = useState(false);
   const [editando, setEditando] = useState(null);
   const [pagando, setPagando] = useState(null);   // { id, monto, egreso }
@@ -25046,7 +25371,7 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
           <td className="dg-num" onClick={abrir("cuota")}>{etiquetaCuota(d)}</td>
           <td onClick={abrir("fecha")}>
             {dia ? <strong>El {dia}</strong> : <span className="dg-recorrido-vacio">—</span>}
-            {prox && <small className={vencido ? "dg-agenda-roja" : ""}>{vencido ? "venció " : ""}{fechaLargaAnotador(prox.fecha)}</small>}
+            {prox && <small className={vencido ? "dg-agenda-roja" : prox.fecha.slice(0, 7) === mesHoy ? "dg-agenda-este-mes" : ""}>{vencido ? "venció " : ""}{fechaLargaAnotador(prox.fecha)}</small>}
           </td>
           <td onClick={abrir("fin")}>{fin ? fechaLargaAnotador(fin) : <span className="dg-recorrido-vacio">{tipo === "tarjeta" ? "Sin fin" : "—"}</span>}</td>
           <td className="dg-num dg-recorrido-pagado" onClick={abrir("motivo")}>{yaAbonadoDeuda(d) > 0 ? money(yaAbonadoDeuda(d)) : <span className="dg-recorrido-vacio">—</span>}</td>
@@ -25096,47 +25421,19 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
     let egresoId = "";
     if (datos.egreso && monto > 0) {
       egresoId = uid();
-      onChangePurchases([{
-        id: egresoId, concepto: `${nombreDeuda(d)}${prox.etiqueta ? ` — ${prox.etiqueta}` : ""}`, monto, fecha: hoyIso, estado: "pagado", cuentaBanco: "",
-        detalle: `Pago de deuda (vencía el ${fechaLargaAnotador(prox.fecha)})`, sectorId: "", origen: "deuda", tipo: d.categoria || "deudas",
-        proveedorId: "", conIva: false, gastoFijo: false, cargadoPor: quien, deudaId: d.id,
-      }, ...purchases]);
+      onChangePurchases([egresoDePagoDeuda(d, prox, monto, egresoId, hoyIso, quien), ...purchases]);
     }
-    const pago = { id: uid(), fecha: hoyIso, vencimiento: prox.fecha, ...(prox.fechaBase ? { vencimientoBase: prox.fechaBase } : {}), nro: prox.nro || null, monto, egresoId, quien };
-    const pagos = [...(d.pagos || []), pago];
-    const tipo = tipoDeuda(d);
-    if (tipo === "unico") {
-      actualizar(d.id, { estado: "pagada", pagadaFecha: hoyIso, egresoId, pagos });
-    } else if (tipo === "cuotas") {
-      const siguiente = (Number(d.cuotaProxima) || 1) + 1;
-      actualizar(d.id, {
-        pagos, cuotaProxima: siguiente,
-        proximoVencimiento: fechaMasMeses(d.proximoVencimiento, 1, Number(d.dia) || Number(d.proximoVencimiento.slice(8, 10))),
-        estado: siguiente > Number(d.cuotasTotal) ? "terminada" : "activa",
-      });
-    } else if (tipo === "tarjeta") {
-      const siguienteVenc = fechaMasMeses(d.proximoVencimiento, 1, Number(d.dia) || Number(d.proximoVencimiento.slice(8, 10)));
-      actualizar(d.id, {
-        pagos, proximoVencimiento: siguienteVenc,
-        saldo: Math.max(0, (Number(d.saldo) || 0) - monto),
-        estado: d.hasta && siguienteVenc.slice(0, 7) > d.hasta ? "terminada" : "activa",
-      });
-    }
+    onChangeDeudas(lista.map((x) => (x.id === d.id ? deudaConPago(d, prox, monto, egresoId, quien, hoyIso) : x)));
     if (onRegistrar) onRegistrar("Pagó una deuda", `${nombreDeuda(d)}${prox.etiqueta ? ` (${prox.etiqueta})` : ""} — ${money(monto)}${egresoId ? " — cargó el egreso" : ""}`);
     setPagando(null);
-    setCalPago(null);
   }
   function deshacerUltimoPago(d) {
-    const pagos = [...(d.pagos || [])];
-    const ultimo = pagos.pop();
+    const ultimo = (d.pagos || [])[(d.pagos || []).length - 1];
     if (!ultimo) return;
     const conEgreso = ultimo.egresoId && purchases.some((p) => p.id === ultimo.egresoId);
     if (!window.confirm(`¿Deshacer el último pago de «${nombreDeuda(d)}» (${money(ultimo.monto)} del ${fechaLargaAnotador(ultimo.fecha)})?${conEgreso ? "\n\nTambién se borra el egreso que se cargó." : ""}`)) return;
     if (conEgreso) onChangePurchases(purchases.filter((p) => p.id !== ultimo.egresoId));
-    const tipo = tipoDeuda(d);
-    if (tipo === "unico") actualizar(d.id, { pagos, estado: "pendiente", pagadaFecha: "", egresoId: "" });
-    if (tipo === "cuotas") actualizar(d.id, { pagos, cuotaProxima: Math.max(1, (Number(d.cuotaProxima) || 2) - 1), proximoVencimiento: ultimo.vencimientoBase || ultimo.vencimiento, estado: "activa" });
-    if (tipo === "tarjeta") actualizar(d.id, { pagos, proximoVencimiento: ultimo.vencimientoBase || ultimo.vencimiento, saldo: (Number(d.saldo) || 0) + (Number(ultimo.monto) || 0), estado: "activa" });
+    onChangeDeudas(lista.map((x) => (x.id === d.id ? deudaSinUltimoPago(d) : x)));
   }
   function borrar(d) {
     if (!window.confirm(`¿Borrar «${nombreDeuda(d)}» con todo su historial de pagos? Los egresos que ya se cargaron quedan en Compras.`)) return;
@@ -25170,27 +25467,6 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
     }
   }
 
-  // ---- Calendario ----
-  const primerDia = new Date(mes.y, mes.m, 1);
-  const huecos = (primerDia.getDay() + 6) % 7;
-  const diasDelMes = ultimoDiaMes(mes.y, mes.m);
-  const claveDia = (d) => `${mes.y}-${String(mes.m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-  const ymMirado = claveDia(1).slice(0, 7);
-  const cal = calendarioDePagos(lista, ymMirado, hoyIso);
-  const huecosFinal = (7 - ((huecos + diasDelMes) % 7)) % 7;
-  // Como en Sueldos: se elige el mes de una lista, o se pasa de a uno con las flechas.
-  const mesesParaElegir = [...new Set([...Array.from({ length: 25 }, (_, k) => fechaMasMeses(`${mesHoy}-01`, k - 12, 1).slice(0, 7)), ymMirado])].sort();
-  function moverMes(delta) {
-    setDiaElegido(null);
-    setMes((x) => { const d = new Date(x.y, x.m + delta, 1); return { y: d.getFullYear(), m: d.getMonth() }; });
-  }
-  function elegirMes(ym) {
-    const [y, m] = String(ym).split("-").map(Number);
-    if (!y || !m) return;
-    setDiaElegido(null);
-    setMes({ y, m: m - 1 });
-  }
-
   // ---- Recorrido de pagos: 12 meses desde el actual ----
   const meses12 = Array.from({ length: 12 }, (_, k) => fechaMasMeses(`${mesHoy}-01`, k, 1).slice(0, 7));
   // También las que ya terminaron, si tuvieron algún pago dentro de estos 12 meses.
@@ -25209,74 +25485,6 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
     const total = celdas.reduce((t, c) => t + c.pendiente + c.pagado, 0) + sueltosTotal;
     return { ym, celdas, sueltosTotal, total };
   });
-
-  const verPagosDia = diaElegido ? cal.dias[diaElegido] || [] : null;
-
-  // ---- Los días del calendario se editan (09/12/2026) ----
-  const [calEdit, setCalEdit] = useState(null);   // { clave, fecha, monto }
-  const [calPago, setCalPago] = useState(null);   // { clave, monto, egreso }
-  const [calNuevo, setCalNuevo] = useState(null); // { motivo, monto }
-  const detalleDiaRef = useRef(null);
-  useEffect(() => {
-    if (diaElegido && detalleDiaRef.current) detalleDiaRef.current.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [diaElegido]);
-  const numCal = (x) => Number(String(x ?? "").replace(",", "."));
-  const fechaOk = (f) => /^\d{4}-\d{2}-\d{2}$/.test(String(f || ""));
-  function tocarDia(k, vacio) {
-    setCalEdit(null); setCalPago(null);
-    if (diaElegido === k) { setDiaElegido(null); setCalNuevo(null); return; }
-    setDiaElegido(k);
-    setCalNuevo(vacio ? { motivo: "", monto: "" } : null);
-  }
-  function abrirCalEdit(it) {
-    setCalPago(null); setCalNuevo(null);
-    setCalEdit({ clave: it.clave, fecha: it.fecha, monto: String(it.monto) });
-  }
-  function guardarCalEdit(it) {
-    const e = calEdit;
-    const monto = numCal(e?.monto);
-    if (!e || !(monto >= 0) || !fechaOk(e.fecha)) return;
-    const d = it.deuda;
-    const tipo = tipoDeuda(d);
-    if (it.estado === "pagado") {
-      const viejo = (d.pagos || [])[it.pagoIdx];
-      if (!viejo) return;
-      const pagos = d.pagos.map((p, i) => (i === it.pagoIdx ? { ...p, monto, vencimiento: e.fecha, vencimientoBase: p.vencimientoBase || p.vencimiento } : p));
-      const cambio = { pagos };
-      if (tipo === "tarjeta") cambio.saldo = Math.max(0, (Number(d.saldo) || 0) - (monto - (Number(viejo.monto) || 0)));
-      actualizar(d.id, cambio);
-      if (viejo.egresoId && monto !== Number(viejo.monto)) onChangePurchases(purchases.map((p) => (p.id === viejo.egresoId ? { ...p, monto } : p)));
-    } else if (tipo === "unico") {
-      actualizar(d.id, { fecha: e.fecha, monto });
-    } else {
-      const ajustes = { ...(d.ajustes || {}) };
-      const fechaBase = it.fechaBase || it.fecha;
-      const montoBase = it.ajustado ? it.montoBase : it.monto;
-      if (e.fecha === fechaBase && monto === montoBase) delete ajustes[it.clave];
-      else ajustes[it.clave] = { fecha: e.fecha, monto: monto === montoBase && !it.ajustado && it.estimado ? "" : monto };
-      actualizar(d.id, { ajustes });
-    }
-    if (onRegistrar) onRegistrar("Editó un pago de la agenda", `${nombreDeuda(d)}${it.etiqueta ? ` (${it.etiqueta})` : ""} — ${fechaLargaAnotador(e.fecha)}, ${money(monto)}`);
-    if (e.fecha !== diaElegido) { setMes({ y: Number(e.fecha.slice(0, 4)), m: Number(e.fecha.slice(5, 7)) - 1 }); setDiaElegido(e.fecha); }
-    setCalEdit(null);
-  }
-  function volverAlOriginal(it) {
-    const ajustes = { ...(it.deuda.ajustes || {}) };
-    delete ajustes[it.clave];
-    actualizar(it.deuda.id, { ajustes });
-    if (onRegistrar) onRegistrar("Editó un pago de la agenda", `${nombreDeuda(it.deuda)}${it.etiqueta ? ` (${it.etiqueta})` : ""} — volvió a la fecha y el monto de siempre`);
-    setCalEdit(null);
-  }
-  function guardarCalNuevo() {
-    const motivo = String(calNuevo?.motivo || "").trim();
-    const monto = numCal(calNuevo?.monto);
-    if (!motivo || !(monto > 0) || !fechaOk(diaElegido)) return;
-    const d = { id: uid(), tipo: "unico", motivo, categoria: "deudas", observaciones: "", titular: TITULAR_EMPRESA, pagos: [],
-      creado: new Date().toISOString(), monto, fecha: diaElegido, estado: "pendiente" };
-    onChangeDeudas([...lista, d]);
-    if (onRegistrar) onRegistrar("Cargó una deuda", `${motivo} — pago único del ${fechaLargaAnotador(diaElegido)}, desde el calendario`);
-    setCalNuevo(null);
-  }
 
   function tarjetaDeuda(d) {
     const tipo = tipoDeuda(d);
@@ -25359,146 +25567,7 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
 
   return (
     <div className="dg-page dg-venc">
-      <div className="dg-section-card dg-cal-grande">
-        <div className="dg-cal-grande-head">
-          <button type="button" className="dg-icon-btn" onClick={() => moverMes(-1)} aria-label="Mes anterior"><ArrowLeft size={16} /></button>
-          <div className="dg-cal-grande-titulo">
-            <select value={ymMirado} onChange={(e) => elegirMes(e.target.value)} aria-label="Elegir el mes">
-              {mesesParaElegir.map((ym) => (<option key={ym} value={ym}>{nombreMesLargo(ym)}</option>))}
-            </select>
-            <small>Calendario mensual de pagos</small>
-          </div>
-          <button type="button" className="dg-icon-btn" onClick={() => moverMes(1)} aria-label="Mes siguiente"><ChevronRight size={16} /></button>
-        </div>
-        {ymMirado !== mesHoy && (
-          <button type="button" className="dg-btn-ghost dg-mini-btn dg-cal-volver" onClick={() => elegirMes(mesHoy)}>Volver a {nombreMesLargo(mesHoy).split(" ")[0].toLowerCase()}</button>
-        )}
-        <div className="dg-cal-grande-grid">
-          {DIAS_SEMANA_LARGOS.map((d) => (<div className="dg-cal-dow" key={d}><span className="dg-cal-largo">{d}</span><span className="dg-cal-corto">{d.slice(0, 2)}</span></div>))}
-          {Array.from({ length: huecos }, (_, i) => (<div key={`h${i}`} className="dg-cal-dia dg-cal-vacio" />))}
-          {Array.from({ length: diasDelMes }, (_, i) => {
-            const dia = i + 1;
-            const k = claveDia(dia);
-            const items = cal.dias[k] || [];
-            const debe = items.filter((x) => x.estado !== "pagado");
-            const cls = ["dg-cal-dia", k === hoyIso ? "dg-cal-hoy" : "", items.length ? "dg-cal-con" : "", debe.some((x) => x.estado === "vencido") ? "dg-cal-con-vencido" : debe.length ? "dg-cal-con-pendiente" : items.length ? "dg-cal-todo-pagado" : "", diaElegido === k ? "dg-cal-elegido" : ""].join(" ");
-            return (
-              <button type="button" key={k} className={cls} onClick={() => tocarDia(k, !items.length)}
-                aria-label={items.length ? `${dia}: ${items.length} pago(s), ${money(suma(items))}. Tocá para ver o editar` : `${dia}: sin pagos. Tocá para agregar uno`}>
-                <span className="dg-cal-num">{dia}</span>
-                {items.length > 0 && (
-                  <span className="dg-cal-items">
-                    {items.slice(0, 3).map((it) => (
-                      <span className={`dg-cal-item dg-cal-${it.estado}`} key={it.clave}>
-                        <span>{it.estado === "pagado" ? "✓ " : ""}{nombreDeuda(it.deuda)}</span>
-                        <b>{it.estimado && it.estado !== "pagado" ? "~ " : ""}{money(it.monto)}</b>
-                      </span>
-                    ))}
-                    {items.length > 3 && <span className="dg-cal-mas">+{items.length - 3} más</span>}
-                  </span>
-                )}
-                {items.length > 0 && <span className="dg-cal-chico">{montoCorto(suma(items))}</span>}
-              </button>
-            );
-          })}
-          {Array.from({ length: huecosFinal }, (_, i) => (<div key={`f${i}`} className="dg-cal-dia dg-cal-vacio" />))}
-        </div>
-        {verPagosDia && (
-          <div className="dg-venc-dia-detalle dg-cal-detalle" ref={detalleDiaRef}>
-            <div className="dg-venc-dia-detalle-head">
-              <strong>{fechaLargaAnotador(diaElegido)}</strong>
-              <button type="button" className="dg-icon-btn" onClick={() => tocarDia(diaElegido)} aria-label="Cerrar"><X size={14} /></button>
-            </div>
-            {verPagosDia.map((p) => {
-              const editandoEste = calEdit?.clave === p.clave;
-              const pagandoEste = calPago?.clave === p.clave;
-              const prox = p.estado !== "pagado" ? pagosProgramados(p.deuda)[0] : null;
-              const esProximo = !!prox && prox.clave === p.clave;
-              const esUltimoPago = p.estado === "pagado" && p.pagoIdx === (p.deuda.pagos || []).length - 1;
-              const tipo = tipoDeuda(p.deuda);
-              const aviso = p.estado === "pagado"
-                ? `Corrige lo que quedó anotado como pagado.${p.deuda.pagos?.[p.pagoIdx]?.egresoId ? " Si cambiás el monto, el egreso de Compras se corrige igual." : ""}`
-                : tipo === "unico" ? "Cambia la fecha y el monto de este pago."
-                : `Cambia solo ${p.etiqueta && p.etiqueta !== "resumen" ? `la ${p.etiqueta}` : "el resumen de este mes"}. Los otros meses siguen igual; para cambiarlos todos, editá la deuda en la tabla de abajo.`;
-              return (
-                <div className="dg-cal-det-item" key={p.clave}>
-                  <div className="dg-venc-resumen-fila">
-                    <span className={`dg-cal-estado-${p.estado}`}>{{ pagado: "Pagado", vencido: "Vencido", pendiente: "A pagar" }[p.estado]}{p.etiqueta ? ` · ${p.etiqueta}` : ""}{p.ajustado ? " · cambiado a mano" : ""}</span>
-                    <strong>{nombreDeuda(p.deuda)}</strong>
-                    <b>{p.estimado && p.estado !== "pagado" ? "~ " : ""}{money(p.monto)}</b>
-                  </div>
-                  {!editandoEste && !pagandoEste && (
-                    <div className="dg-cal-det-acciones">
-                      <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => abrirCalEdit(p)}><Pencil size={13} /> Editar</button>
-                      {esProximo && <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => { setCalEdit(null); setCalNuevo(null); setCalPago({ clave: p.clave, monto: String(p.monto), egreso: true }); }}><Check size={13} /> Pagar</button>}
-                      {p.estado !== "pagado" && !esProximo && prox && <small className="dg-cal-det-nota">Antes hay que pagar la del {fechaLargaAnotador(prox.fecha)}</small>}
-                      {esUltimoPago && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => deshacerUltimoPago(p.deuda)}><Undo2 size={13} /> Deshacer el pago</button>}
-                    </div>
-                  )}
-                  {editandoEste && (
-                    <div className="dg-cal-det-form">
-                      <div className="dg-field-grid">
-                        <Field label={p.estado === "pagado" ? "Día en que vencía" : "Fecha"}>
-                          <input type="date" value={calEdit.fecha} onChange={(e) => setCalEdit({ ...calEdit, fecha: e.target.value })} autoFocus />
-                        </Field>
-                        <Field label="Monto">
-                          <input type="number" inputMode="decimal" value={calEdit.monto} onChange={(e) => setCalEdit({ ...calEdit, monto: e.target.value })} />
-                        </Field>
-                      </div>
-                      <p className="dg-hint" style={{ margin: 0 }}>{aviso}</p>
-                      <div className="dg-form-actions">
-                        {p.ajustado && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => volverAlOriginal(p)}><Undo2 size={13} /> Volver a lo de siempre</button>}
-                        <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setCalEdit(null)}>Cancelar</button>
-                        <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => guardarCalEdit(p)} disabled={!(numCal(calEdit.monto) >= 0 && String(calEdit.monto).trim() !== "") || !fechaOk(calEdit.fecha)}><Check size={13} /> Guardar</button>
-                      </div>
-                    </div>
-                  )}
-                  {pagandoEste && (
-                    <div className="dg-deuda-pagando">
-                      <div className="dg-field-grid">
-                        <Field label={p.estimado ? "Monto real que se pagó" : "Monto pagado"}>
-                          <input type="number" inputMode="decimal" value={calPago.monto} onChange={(e) => setCalPago({ ...calPago, monto: e.target.value })} autoFocus />
-                        </Field>
-                      </div>
-                      <label className="dg-check-inline"><input type="checkbox" checked={calPago.egreso} onChange={(e) => setCalPago({ ...calPago, egreso: e.target.checked })} /> Cargar también el egreso en Compras (fecha de hoy)</label>
-                      <div className="dg-form-actions">
-                        <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setCalPago(null)}>Cancelar</button>
-                        <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => confirmarPago(p.deuda, calPago)} disabled={!(numCal(calPago.monto) >= 0)}><Check size={13} /> Confirmar pago</button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-            {verPagosDia.length === 0 && !calNuevo && <p className="dg-hint">No hay pagos este día.</p>}
-            {calNuevo ? (
-              <div className="dg-cal-det-form">
-                <div className="dg-field-grid">
-                  <Field label="Qué se paga">
-                    <input type="text" value={calNuevo.motivo} onChange={(e) => setCalNuevo({ ...calNuevo, motivo: e.target.value })} placeholder="Ej.: Seguro del auto" autoFocus />
-                  </Field>
-                  <Field label="Monto">
-                    <input type="number" inputMode="decimal" value={calNuevo.monto} onChange={(e) => setCalNuevo({ ...calNuevo, monto: e.target.value })} />
-                  </Field>
-                </div>
-                <p className="dg-hint" style={{ margin: 0 }}>Queda como un pago único para este día. Si es algo en cuotas o una tarjeta, cargalo con «Nueva deuda», abajo.</p>
-                <div className="dg-form-actions">
-                  <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setCalNuevo(null)}>Cancelar</button>
-                  <button type="button" className="dg-btn-primary dg-mini-btn" onClick={guardarCalNuevo} disabled={!String(calNuevo.motivo).trim() || !(numCal(calNuevo.monto) > 0)}><Check size={13} /> Agregar</button>
-                </div>
-              </div>
-            ) : (
-              <button type="button" className="dg-btn-ghost dg-mini-btn dg-cal-agregar" onClick={() => { setCalEdit(null); setCalPago(null); setCalNuevo({ motivo: "", monto: "" }); }}><Plus size={13} /> Agregar un pago este día</button>
-            )}
-          </div>
-        )}
-        <div className="dg-cal-pie">
-          <div><span>Total del mes</span><strong>{money(cal.total)}</strong></div>
-          <div><span>Pagado</span><strong className="dg-cal-pie-pagado">{money(cal.pagado)}</strong></div>
-          <div><span>Pendiente</span><strong className={cal.vencido > 0 ? "dg-cal-pie-vencido" : ""}>{money(cal.pendiente)}</strong>{cal.vencido > 0 && <small>{money(cal.vencido)} ya vencido</small>}</div>
-        </div>
-        <p className="dg-cal-leyenda">✓ pagado · en rojo, vencido sin pagar{cal.estimado ? " · ~ monto estimado" : ""} · tocá un día para ver el detalle. Los familiares no suman acá.</p>
-      </div>
+      <CalendarioPagos deudas={lista} onChangeDeudas={onChangeDeudas} purchases={purchases} onChangePurchases={onChangePurchases} session={session} onRegistrar={onRegistrar} />
 
       {vencidos.length > 0 && !alDiaCerrado && (
         <div className="dg-section-card dg-aldia">
@@ -25550,22 +25619,22 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
       )}
 
       <div className="dg-panel-grid dg-venc-totales">
-        <div className="dg-panel-card">
+        <div className="dg-panel-card dg-tono dg-tono-violeta">
           <div className="dg-panel-card-label">Resta pagar en créditos y planes</div>
           <div className="dg-panel-card-valor">{money(restaCreditos)}</div>
           <div className="dg-panel-card-variacion">{saldoTarjetas > 0 ? `+ ${money(saldoTarjetas)} de saldo en tarjetas` : "Sin contar tarjetas"}</div>
         </div>
-        <div className="dg-panel-card">
+        <div className="dg-panel-card dg-tono dg-tono-ambar">
           <div className="dg-panel-card-label">A pagar en {nombreMesLargo(mesHoy).split(" ")[0].toLowerCase()}</div>
           <div className="dg-panel-card-valor" style={{ color: "var(--dg-warning)" }}>{money(suma(delMes))}</div>
           <div className="dg-panel-card-variacion">{delMes.length} {delMes.length === 1 ? "pago" : "pagos"}{delMes.some((p) => p.estimado) ? " · incluye estimados" : ""}</div>
         </div>
-        <div className="dg-panel-card">
+        <div className="dg-panel-card dg-tono dg-tono-azul">
           <div className="dg-panel-card-label">Próximos 30 días</div>
           <div className="dg-panel-card-valor">{money(suma(proximos30))}</div>
           <div className="dg-panel-card-variacion">{proximos30.length} {proximos30.length === 1 ? "vencimiento" : "vencimientos"}</div>
         </div>
-        <div className="dg-panel-card">
+        <div className={`dg-panel-card dg-tono ${vencidos.length ? "dg-tono-rojo" : "dg-tono-verde"}`}>
           <div className="dg-panel-card-label">Vencidos sin pagar</div>
           <div className="dg-panel-card-valor" style={{ color: vencidos.length ? "var(--dg-danger)" : "var(--dg-text)" }}>{money(suma(vencidos))}</div>
           <div className="dg-panel-card-variacion">{vencidos.length ? `${vencidos.length} atrasado${vencidos.length === 1 ? "" : "s"}` : "Todo al día"}</div>
@@ -25732,25 +25801,25 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
             </p>
           </div>
 
-          <div className="dg-section-card dg-agenda-resumen">
+          <div className="dg-section-card dg-agenda-resumen dg-venc-bloque">
             <div className="dg-section-header"><PiggyBank size={14} /> Resumen de la agenda</div>
             <div className="dg-panel-grid">
-              <div className="dg-panel-card">
+              <div className="dg-panel-card dg-tono dg-tono-verde">
                 <div className="dg-panel-card-label">Ya abonado</div>
                 <div className="dg-panel-card-valor" style={{ color: "var(--dg-success)" }}>{money(abonadoTotal)}</div>
                 <div className="dg-panel-card-variacion">Cuotas que ya se pagaron de los planes cargados</div>
               </div>
-              <div className="dg-panel-card">
+              <div className="dg-panel-card dg-tono dg-tono-rojo">
                 <div className="dg-panel-card-label">Falta pagar</div>
                 <div className="dg-panel-card-valor" style={{ color: "var(--dg-danger)" }}>{money(faltaTotal)}</div>
                 <div className="dg-panel-card-variacion">{money(restaCreditos)} en planes{saldoTarjetas > 0 ? ` + ${money(saldoTarjetas)} en tarjetas` : ""}</div>
               </div>
-              <div className="dg-panel-card">
+              <div className="dg-panel-card dg-tono dg-tono-ambar">
                 <div className="dg-panel-card-label">Por mes</div>
                 <div className="dg-panel-card-valor" style={{ color: "var(--dg-warning)" }}>{money(porMes)}</div>
                 <div className="dg-panel-card-variacion">Suma de las cuotas fijas y los resúmenes de tarjeta</div>
               </div>
-              <div className="dg-panel-card">
+              <div className="dg-panel-card dg-tono dg-tono-violeta">
                 <div className="dg-panel-card-label">Deuda total original</div>
                 <div className="dg-panel-card-valor">{money(abonadoTotal + faltaTotal)}</div>
                 <div className="dg-panel-card-variacion">{abonadoTotal + faltaTotal > 0 ? `${Math.round((abonadoTotal / (abonadoTotal + faltaTotal)) * 100)}% pagado` : "Sin datos"}</div>
@@ -30605,20 +30674,98 @@ function Style() {
       .dg-cal-det-acciones { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
       .dg-cal-det-nota { font-size:12px; color:var(--dg-text-dim); }
       .dg-cal-det-form { margin-top:6px; padding:12px; border-radius:10px; border:1px solid rgba(var(--dg-line-rgb),.14); background:rgba(var(--dg-line-rgb),.03); display:flex; flex-direction:column; gap:8px; }
-      .dg-cal-agregar { margin-top:10px; }
+      .dg-cal-agregar { margin-top:10px; align-self:flex-start; }
+      /* Tocar cada pago y el + de cada día (09/12/2026) */
+      .dg-cal-dia-top { display:flex; align-items:center; justify-content:space-between; gap:4px; }
+      .dg-cal-sumar { width:22px; height:22px; flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; padding:0; border-radius:6px; border:1px dashed rgba(var(--dg-line-rgb),.35); background:transparent; color:var(--dg-text-dim); cursor:pointer; opacity:.55; transition:opacity .12s, background .12s, color .12s; }
+      .dg-cal-dia:hover .dg-cal-sumar, .dg-cal-sumar:focus-visible { opacity:1; }
+      .dg-cal-sumar:hover { background:rgba(var(--dg-accent-rgb),.2); border-style:solid; border-color:var(--dg-accent); color:var(--dg-text); }
+      button.dg-cal-item { font:inherit; color:inherit; text-align:left; width:100%; border:none; border-left:3px solid transparent; cursor:pointer; transition:filter .12s, transform .12s; }
+      button.dg-cal-item:hover { filter:brightness(1.18); transform:translateX(1px); }
+      button.dg-cal-item:focus-visible { outline:2px solid var(--dg-text); outline-offset:1px; }
+      .dg-cal-item.dg-cal-pendiente { background:rgba(var(--dg-warning-rgb),.22); border-left-color:var(--dg-warning); }
+      .dg-cal-item.dg-cal-vencido { background:rgba(var(--dg-danger-rgb),.24); border-left-color:var(--dg-danger); }
+      .dg-cal-item.dg-cal-pagado { background:rgba(var(--dg-success-rgb),.2); border-left-color:var(--dg-success); color:var(--dg-text); }
+      div.dg-cal-dia { cursor:pointer; }
+      div.dg-cal-dia.dg-cal-vacio { cursor:default; }
+      div.dg-cal-dia:not(.dg-cal-vacio):hover { background:rgba(var(--dg-line-rgb),.05); }
+      div.dg-cal-dia:focus-visible { outline:2px solid var(--dg-accent); outline-offset:-2px; }
+      .dg-cal-overlay { background:rgba(8,6,18,.72); backdrop-filter:blur(2px); z-index:60; }
+      .dg-cal-modal { max-width:520px; }
+      .dg-cal-modal-cuerpo { display:flex; flex-direction:column; gap:10px; }
+      .dg-cal-det-item { padding:10px 12px; border-radius:10px; border:1px solid rgba(var(--dg-line-rgb),.14); border-left:4px solid transparent; background:rgba(255,255,255,.04); }
+      .dg-cal-det-pendiente { border-left-color:#E7B15A; background:rgba(231,177,90,.10); }
+      .dg-cal-det-vencido { border-left-color:#E37B6C; background:rgba(227,123,108,.12); }
+      .dg-cal-det-pagado { border-left-color:#5FB79B; background:rgba(95,183,155,.10); }
+      .dg-cal-det-fila { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:2px 10px; margin-bottom:8px; }
+      .dg-cal-det-estado { grid-column:1 / -1; font-size:11px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; }
+      .dg-cal-det-pendiente .dg-cal-det-estado { color:#E7B15A; }
+      .dg-cal-det-vencido .dg-cal-det-estado { color:#E37B6C; }
+      .dg-cal-det-pagado .dg-cal-det-estado { color:#5FB79B; }
+      .dg-cal-det-fila strong { font-size:15px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .dg-cal-det-fila b { font-family:'JetBrains Mono', monospace; font-size:15px; font-variant-numeric:tabular-nums; }
+      .dg-cal-det-acciones { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+      .dg-cal-det-nota { font-size:12px; color:#C0B9CE; }
+      .dg-cal-det-form { margin-top:4px; padding:12px; border-radius:10px; border:1px solid rgba(255,255,255,.16); background:rgba(0,0,0,.18); display:flex; flex-direction:column; gap:8px; }
+      .dg-cal-det-form-pago { border-color:rgba(95,183,155,.5); }
+      .dg-cal-det-form-nuevo { border-color:rgba(96,173,217,.55); background:rgba(96,173,217,.08); }
+      .dg-cal-det-form .dg-check-inline { white-space:normal; }
+      /* El pie del calendario: cada número con su color, para leerlo de un vistazo */
+      .dg-cal-pie { border:none; padding:0; }
+      .dg-cal-pie > div { padding:10px 12px; border-radius:10px; border:1px solid rgba(var(--dg-line-rgb),.18); background:rgba(var(--dg-line-rgb),.04); }
+      .dg-cal-pie > .dg-cal-pie-pagado { border-color:rgba(var(--dg-success-rgb),.55); background:rgba(var(--dg-success-rgb),.12); }
+      .dg-cal-pie > .dg-cal-pie-pagado strong, .dg-cal-pie > .dg-cal-pie-pagado span { color:var(--dg-success); }
+      .dg-cal-pie > .dg-cal-pie-pendiente { border-color:rgba(var(--dg-warning-rgb),.55); background:rgba(var(--dg-warning-rgb),.12); }
+      .dg-cal-pie > .dg-cal-pie-pendiente span { color:var(--dg-warning); }
+      .dg-cal-pie > .dg-cal-pie-con-vencido { border-color:rgba(var(--dg-danger-rgb),.6); background:rgba(var(--dg-danger-rgb),.12); }
+      .dg-cal-pie > .dg-cal-pie-con-vencido span, .dg-cal-pie > .dg-cal-pie-con-vencido strong { color:var(--dg-danger); }
+      .dg-cal-leyenda { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
+      .dg-cal-ley { display:inline-flex; align-items:center; gap:5px; font-weight:600; color:var(--dg-text); }
+      .dg-cal-ley::before { content:""; width:12px; height:12px; border-radius:3px; }
+      .dg-cal-ley-pagado::before { background:var(--dg-success); }
+      .dg-cal-ley-pendiente::before { background:var(--dg-warning); }
+      .dg-cal-ley-vencido::before { background:var(--dg-danger); }
+      /* Más contraste en la agenda: cada número con su color y cada bloque marcado */
+      .dg-tono { --tono:var(--dg-line-rgb); border:1px solid rgba(var(--tono),.55) !important; background:rgba(var(--tono),.12) !important; box-shadow:inset 0 4px 0 rgb(var(--tono)); }
+      .dg-tono .dg-panel-card-label { color:rgb(var(--tono)); font-weight:700; text-transform:uppercase; letter-spacing:.4px; font-size:11px; }
+      .dg-tono .dg-panel-card-variacion { color:var(--dg-text); opacity:.8; }
+      .dg-tono-azul { --tono:var(--dg-accent-rgb); }
+      .dg-tono-ambar { --tono:var(--dg-warning-rgb); }
+      .dg-tono-rojo { --tono:var(--dg-danger-rgb); }
+      .dg-tono-verde { --tono:var(--dg-success-rgb); }
+      .dg-tono-violeta { --tono:var(--dg-interior-rgb); }
+      .dg-tono-violeta .dg-panel-card-valor, .dg-tono-azul .dg-panel-card-valor { color:var(--dg-text) !important; }
+      .dg-venc .dg-section-card { border-color:rgba(var(--dg-line-rgb),.24); }
+      .dg-venc .dg-section-header { color:var(--dg-text); font-size:13px; padding-bottom:8px; margin-bottom:12px; border-bottom:2px solid rgba(var(--dg-accent-rgb),.45); }
+      .dg-venc .dg-venc-bloque { background:color-mix(in srgb, var(--dg-accent) 5%, var(--dg-surface)); }
+      .dg-venc .dg-aldia { border:1.5px solid rgba(var(--dg-danger-rgb),.6); background:color-mix(in srgb, var(--dg-danger) 9%, var(--dg-surface)); }
+      .dg-venc .dg-aldia .dg-section-header { color:var(--dg-danger); border-bottom-color:rgba(var(--dg-danger-rgb),.45); }
+      .dg-venc .dg-venc-lista-head { padding:10px 12px; border-radius:10px; background:rgba(var(--dg-accent-rgb),.12); border:1px solid rgba(var(--dg-accent-rgb),.35); }
+      .dg-venc .dg-agenda-tabla th, .dg-venc .dg-agenda-tabla th:first-child { background:color-mix(in srgb, var(--dg-accent) 22%, var(--dg-surface)); color:var(--dg-text); }
+      .dg-venc .dg-agenda-tabla tbody tr.dg-agenda-fila:nth-of-type(even) td { background:color-mix(in srgb, var(--dg-text) 8%, var(--dg-surface)); }
+      .dg-venc .dg-agenda-tabla tbody tr.dg-agenda-fila:nth-of-type(odd) td:first-child { background:var(--dg-surface); }
+      .dg-venc .dg-agenda-tabla tbody tr.dg-agenda-fila:hover td { background:color-mix(in srgb, var(--dg-accent) 12%, var(--dg-surface)); }
+      .dg-venc .dg-agenda-tabla td.dg-recorrido-total { font-weight:700; }
+      .dg-venc .dg-agenda-tabla small.dg-agenda-este-mes { color:var(--dg-warning); font-weight:600; }
+      .dg-venc .dg-deuda-chip { border:1px solid transparent; }
+      .dg-venc .dg-deuda-chip-cuotas { background:rgba(var(--dg-accent-rgb),.25); border-color:rgba(var(--dg-accent-rgb),.6); color:var(--dg-text); }
+      .dg-venc .dg-deuda-chip-tarjeta { background:rgba(var(--dg-interior-rgb),.22); border-color:rgba(var(--dg-interior-rgb),.6); color:var(--dg-text); }
+      .dg-venc .dg-deuda-chip-unico { background:rgba(var(--dg-line-rgb),.14); border-color:rgba(var(--dg-line-rgb),.45); color:var(--dg-text); }
+      .dg-venc .dg-agenda-mes { background:var(--dg-surface); border-color:rgba(var(--dg-line-rgb),.25); }
+      .dg-venc .dg-agenda-mes-hoy { border:2px solid var(--dg-warning); background:color-mix(in srgb, var(--dg-warning) 14%, var(--dg-surface)); }
+      .dg-venc .dg-agenda-barra { background:rgba(var(--dg-danger-rgb),.28); }
+      .dg-venc .dg-agenda-barra span { background:var(--dg-success); }
       .dg-cal-vacio { background:rgba(var(--dg-line-rgb),.025); }
       .dg-cal-num { font-size:14px; font-weight:700; }
       .dg-cal-hoy { box-shadow:inset 0 0 0 2px var(--dg-accent); }
       .dg-cal-hoy .dg-cal-num { color:var(--dg-accent-2); }
       .dg-cal-elegido { box-shadow:inset 0 0 0 2px var(--dg-text); }
       .dg-cal-items { display:flex; flex-direction:column; gap:3px; min-width:0; }
-      .dg-cal-item { display:flex; flex-direction:column; min-width:0; padding:3px 5px; border-radius:6px; line-height:1.2; border-left:3px solid transparent; }
+      .dg-cal-item { display:flex; flex-direction:column; min-width:0; padding:3px 5px; border-radius:6px; line-height:1.2; border-left-width:3px; border-left-style:solid; }
       .dg-cal-item span { font-size:11.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       .dg-cal-item b { font-family:'JetBrains Mono', monospace; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; }
-      .dg-cal-pendiente { background:rgba(var(--dg-warning-rgb),.12); border-left-color:var(--dg-warning); }
-      .dg-cal-vencido { background:rgba(var(--dg-danger-rgb),.12); border-left-color:var(--dg-danger); }
+      /* Los colores de cada pago están más arriba, en «Tocar cada pago». */
       .dg-cal-vencido b { color:var(--dg-danger); }
-      .dg-cal-pagado { background:rgba(var(--dg-success-rgb),.1); border-left-color:var(--dg-success); color:var(--dg-text-dim); }
       .dg-cal-pagado b { color:var(--dg-success); }
       .dg-cal-mas { font-size:11px; font-weight:600; color:var(--dg-text-dim); padding-left:5px; }
       .dg-cal-chico { display:none; }
@@ -30637,7 +30784,8 @@ function Style() {
         .dg-cal-largo { display:none; }
         .dg-cal-corto { display:inline; }
         .dg-cal-dow { font-size:12px; padding:6px 0; }
-        .dg-cal-dia { min-height:58px; padding:4px 2px; align-items:center; gap:3px; }
+        .dg-cal-dia { min-height:62px; padding:4px 2px; align-items:center; gap:3px; }
+        .dg-cal-sumar { display:none; }
         .dg-cal-num { font-size:12px; }
         .dg-cal-items { display:none; }
         .dg-cal-chico { display:block; font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:700; padding:1px 3px; border-radius:5px; white-space:nowrap; }
