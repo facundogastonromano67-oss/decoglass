@@ -897,6 +897,31 @@ function totalPendientePedido(pedido) {
 // El flete: su viaje (pagoAlFletePedido) suele ser lo mismo que el envío o
 // un poco más. Si cobra el envío en la puerta se queda con eso (hasta lo que
 // vale su viaje) y la diferencia se la pagamos nosotros desde Administración.
+// Cómo paga el saldo (09/12/2026, pedido de Facundo): Batra y Gastón cobran en
+// efectivo al entregar. Si el cliente transfiere, el saldo tiene que estar
+// acreditado ANTES de que salga: solo el efectivo se paga en la entrega. Se
+// carga al pasar el pedido. Flex, Interior y Retira quedan afuera.
+const METODOS_COBRO_EN_PUERTA = ["Envío", "Colocación"];
+const MEDIOS_SALDO = { efectivo: "Efectivo al flete, en la entrega", transferencia: "Transferencia, antes de la entrega" };
+function pideMedioSaldo(p) { return !!p && METODOS_COBRO_EN_PUERTA.includes(p.metodo) && !reclamoSinCargo(p); }
+function medioSaldoDe(items) {
+  const x = (items || []).find((e) => e && MEDIOS_SALDO[e.saldoMedio]);
+  return x ? x.saldoMedio : "";
+}
+// Lo que hay que resolver antes de que salga. «transferencia»: no sale hasta
+// que se acredite. «falta»: no se sabe cómo paga (pedidos de antes del 09/12).
+function estadoCobroSaldo(items) {
+  const lista = (items || []).filter((e) => e && !["Cancelado", "Entregado", "Despachado"].includes(e.estado));
+  if (!lista.some(pideMedioSaldo)) return null;
+  const saldo = lista.reduce((t, e) => t + Math.max(0, pedidoSaldo(e)), 0);
+  if (saldo <= 0) return null;
+  const medio = medioSaldoDe(lista);
+  if (medio === "transferencia") return { tipo: "transferencia", saldo, texto: `Falta acreditar la transferencia de ${money(saldo)}, no sale` };
+  if (!medio) return { tipo: "falta", saldo, texto: "Falta saber cómo paga el saldo" };
+  return null;
+}
+const transferenciaSinAcreditar = (items) => estadoCobroSaldo(items)?.tipo === "transferencia";
+
 function cuentaCobroEntrega(items) {
   const lista = (items || []).filter((p) => p && p.estado !== "Cancelado");
   const conEnvio = lista.some(esPedidoConEnvio);
@@ -7462,7 +7487,7 @@ function emptyPedido(prefill) {
     facturaUrl: "", remitoUrl: "", remitoNumeroGuia: "",
     motivoCancelacion: "", motivoReproceso: "", cantidadReprocesos: 0, stockEspejoId: "", destinoLat: null, destinoLng: null, fechaEnvio: "",
     tipoPedido: prefill?.tipoPedido || "venta", urgente: prefill?.urgente || false, reclamoId: prefill?.reclamoId || null,
-    sinCargo: prefill?.sinCargo || false,
+    sinCargo: prefill?.sinCargo || false, saldoMedio: prefill?.saldoMedio || "",
   };
 }
 
@@ -9901,7 +9926,7 @@ const CAMPOS_DEL_PEDIDO = [
   "cliente", "celular", "celular2", "dniCuit", "vendedor", "canalVenta", "fecha", "listo",
   "metodo", "barrio", "detalleEntrega", "piso", "horarioEntrega", "fechaEnvio",
   "provincia", "localidad", "codigoPostal", "interiorTipo", "sucursalViaCargo", "otroTransporte", "transporteInterior", "costoEnvio", "envioSinCargo", "envioPagado", "envioCobro", "destinoLat", "destinoLng",
-  "aclaracionEntrega", "aclaracionInterna",
+  "aclaracionEntrega", "aclaracionInterna", "saldoMedio",
 ];
 // La factura y la comisión son de la venta entera, no de cada espejo: una
 // factura cubre el pedido completo (el link de seguimiento ya la muestra así).
@@ -11836,6 +11861,9 @@ function validarPedido(p) {
     if (Number(p.anticipo) > Number(p.monto)) errores.anticipo = "El anticipo no puede ser mayor al monto";
   }
   if (falta(p.metodo) || p.metodo === "A confirmar") errores.metodo = "Confirmá el método de entrega";
+  if (pideMedioSaldo(p) && (Number(p.monto) || 0) - (Number(p.anticipo) || 0) > 0 && !MEDIOS_SALDO[p.saldoMedio]) {
+    errores.saldoMedio = "Elegí cómo paga el saldo: en efectivo al flete o por transferencia antes de la entrega";
+  }
   if (["Envío", "Envío flex", "Colocación"].includes(p.metodo) && falta(p.detalleEntrega)) {
     errores.detalleEntrega = "Con envío hace falta la dirección";
   }
@@ -12083,7 +12111,7 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
       setNextDraft(emptyPedido({
         orden: toSave.orden, grupoId: toSave.grupoId, cliente: toSave.cliente, celular: toSave.celular, dniCuit: toSave.dniCuit,
         vendedor: toSave.vendedor, tipoFactura: toSave.tipoFactura, metodo: toSave.metodo, barrio: toSave.barrio, detalleEntrega: toSave.detalleEntrega, piso: toSave.piso,
-        tipoPedido: toSave.tipoPedido, urgente: toSave.urgente, reclamoId: toSave.reclamoId, sinCargo: toSave.sinCargo,
+        tipoPedido: toSave.tipoPedido, urgente: toSave.urgente, reclamoId: toSave.reclamoId, sinCargo: toSave.sinCargo, saldoMedio: toSave.saldoMedio,
       }));
       if (Object.keys(delPresupuesto).length) setNextDraft((d) => ({ ...d, ...delPresupuesto }));
     } else {
@@ -13639,6 +13667,18 @@ function PedidoModal({ pedido, vendedores, canEditFull, canEditEstadoOnly, onClo
               <Field label="Saldo" computed><input disabled value={money(saldo)} /></Field>
             </div>
           )}
+          {pideMedioSaldo(draft) && (porEspejo ? totalGrupo - anticipoGrupo : saldo) > 0 && (
+            <div className="dg-field-grid dg-saldo-medio">
+              <Field label="¿Cómo paga el saldo?" error={err("saldoMedio")}>
+                <select disabled={readOnly} value={draft.saldoMedio || ""} onChange={(e) => set("saldoMedio", e.target.value)}>
+                  <option value="">Elegí cómo paga</option>
+                  {Object.entries(MEDIOS_SALDO).map(([k, x]) => (<option key={k} value={k}>{x}</option>))}
+                </select>
+              </Field>
+              {draft.saldoMedio === "transferencia" && <p className="dg-hint">El saldo tiene que estar acreditado antes de que salga. Hasta que no se cargue el pago, no se puede mandar con el flete.</p>}
+              {draft.saldoMedio === "efectivo" && <p className="dg-hint">El flete lo cobra en efectivo cuando entrega.</p>}
+            </div>
+          )}
           {canEditFull && (() => {
             const cobrado = draft.estado === "Entregado" ? Number(draft.monto) || 0 : Number(draft.anticipo) || 0;
             const delta = cobrado - (Number(draft.montoRegistrado) || 0);
@@ -14327,6 +14367,10 @@ function prepararEntregaDelGrupo(espejos) {
   if (!pendientes.length) return { error: "Este pedido no tiene espejos listos para entregar.", silencioso: true };
   if (pendientes.some((e) => !e.clienteAvisado)) return { error: "Antes de entregar, avisá al cliente que el pedido está listo." };
   if (pendientes.some((e) => esPedidoConEnvio(e) && !e.envioConfirmado)) return { error: "Antes de entregar, confirmá el envío del pedido." };
+  const cobroSaldo = estadoCobroSaldo(pendientes);
+  if (cobroSaldo && cobroSaldo.tipo === "transferencia") {
+    return { error: `Falta acreditar la transferencia de ${money(cobroSaldo.saldo)}. Paga el saldo por transferencia, así que tiene que estar acreditado antes de entregar: cargá el pago y después marcalo entregado.` };
+  }
 
   // Lo que falta cobrar de cada espejo. Entregar es cobrar el saldo: si esto
   // no se registra, la plata entra y no queda en ningún lado.
@@ -14649,9 +14693,12 @@ function filaPlanillaFlete(items) {
   const p = (items || [])[0] || {};
   const c = cuentaCobroEntrega(items || []);
   const yaLePagamos = (items || []).some((x) => x && x.fleteLiquidado);
+  // Si paga por transferencia el flete no cobra el saldo (09/12/2026).
+  const sinAcreditar = medioSaldoDe(items) === "transferencia" ? c.saldo : 0;
   return {
-    debe: c.total,
-    saldo: c.saldo,
+    debe: c.total - sinAcreditar,
+    saldo: c.saldo - sinAcreditar,
+    faltaTransferencia: sinAcreditar,
     debeEnvio: c.envioPendiente,
     barrio: String(p.barrio || "").trim(),
     nombre: p.cliente || "(sin nombre)",
@@ -14702,11 +14749,17 @@ function debeDeFila(f) {
   if (envio <= 0) return montoFlete(f.debe);
   return saldo > 0 ? `${montoFlete(saldo)} + ${montoFlete(envio)} (Envío)` : `${montoFlete(envio)} (Envío)`;
 }
+// Qué hace el flete con la plata (09/12/2026, frases de Facundo).
+function cobroDeFila(f) {
+  if (Number(f.faltaTransferencia) > 0) return `No entregar: falta acreditar la transferencia de ${montoFlete(f.faltaTransferencia)}`;
+  if (!(Number(f.debe) > 0)) return "No cobra nada, ya pagó";
+  return `Cobrar ${debeDeFila(f)} en efectivo`;
+}
 // El texto de una entrega, en el formato de Facundo (03/12/2026): quién,
 // dónde, qué lleva y lo del envío, en bloques separados por un renglón.
 function textoFilaFlete(f) {
   const bloques = [
-    [`💵 Debe: ${debeDeFila(f)}`, f.nombre, `Cel: ${f.celular || "-"}`],
+    [`💵 ${cobroDeFila(f)}`, f.nombre, `Cel: ${f.celular || "-"}`],
     [`📍 ${f.barrio || f.direccion || "(falta la dirección)"}`, f.barrio ? f.direccion || "(falta la dirección)" : ""],
     [f.producto ? `📦 ${f.producto}` : "", f.horario ? `Horario: ${f.horario}` : ""],
     [f.nota ? `📝 Nota: ${f.nota}` : "", `🚚 Envío: ${envioDeFila(f)}`],
@@ -14803,7 +14856,7 @@ function hojaPlanillaFlete(filas) {
   const totalEnvio = lista.reduce((t, f) => t + (Number(f.envio) || 0), 0);
   const filasHtml = lista.map((f) => `
       <tr>
-        <td class="num">${esc(debeDeFila(f))}</td>
+        <td class="num">${esc(cobroDeFila(f))}</td>
         <td>${esc(f.barrio || "—")}</td>
         <td>${esc(f.nombre)}</td>
         <td>${esc(f.producto || "—")}</td>
@@ -14827,7 +14880,7 @@ function hojaPlanillaFlete(filas) {
 <table>
   <thead>
     <tr class="fecha"><th colspan="7">${esc(fecha)}</th></tr>
-    <tr class="cols"><th>DEBE</th><th>BARRIO</th><th>NOMBRE</th><th>PRODUCTO</th><th>CELULAR</th><th>DIRECCIÓN</th><th>ENVÍO</th></tr>
+    <tr class="cols"><th>COBRO</th><th>BARRIO</th><th>NOMBRE</th><th>PRODUCTO</th><th>CELULAR</th><th>DIRECCIÓN</th><th>ENVÍO</th></tr>
   </thead>
   <tbody>${filasHtml}
   </tbody>
@@ -14868,7 +14921,9 @@ function partirEnRenglones(ctx, texto, ancho) {
 function datosImagenFlete(f) {
   return {
     titulo: f.barrio || f.direccion || "Falta la dirección",
-    debe: debeDeFila(f),
+    // Arriba a la derecha de cada tarjeta: qué hace con la plata.
+    etiqueta: Number(f.faltaTransferencia) > 0 ? "NO ENTREGAR" : Number(f.debe) > 0 ? "COBRAR EN EFECTIVO" : "NO COBRA NADA",
+    debe: Number(f.faltaTransferencia) > 0 ? "Falta la transferencia" : Number(f.debe) > 0 ? debeDeFila(f) : "Ya pagó",
     campos: [
       ["Nombre", f.nombre || "—"],
       ["Celular", f.celular || "-"],
@@ -14926,7 +14981,7 @@ function dibujarImagenFlete(ctx, filas, dibujar) {
     fuente("bold", 24);
     tit.forEach((r, k) => texto(r, x0 + P, y + 14 + k * 30, "#111111"));
     fuente("bold", 13);
-    texto("COBRAR", x0 + ancho - P, y + 12, "#4A5570", "right");
+    texto(d.etiqueta, x0 + ancho - P, y + 12, "#4A5570", "right");
     fuente("bold", 24);
     texto(d.debe, x0 + ancho - P, y + 30, "#111111", "right");
     let yc = y + altoTit + 10;
@@ -15810,7 +15865,8 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
         const atrasadas = filas.filter((f) => f.fecha && f.fecha < semana.hoy).length;
         // Las visitas y los arreglos a domicilio los hacemos nosotros, no el
         // flete: no entran en la tanda.
-        const elegidos = filas.filter((f) => f.grupo !== 2 && seleccion.has(f.clave)).flatMap((f) => (f.multi ? f.sub : [f]));
+        const elegidos = filas.filter((f) => f.grupo !== 2 && seleccion.has(f.clave)).flatMap((f) => (f.multi ? f.sub : [f]))
+          .filter((f) => f.manual || !transferenciaSinAcreditar(f.items));
         const totalSaldo = filas.reduce((t, f) => t + f.saldo, 0);
         const totalFlete = filas.reduce((t, f) => t + (f.fletePagado ? 0 : f.flete), 0);
         return (
@@ -15886,8 +15942,9 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                             )}
                             {/* Las visitas por reclamo las hacemos nosotros, no el
                                 flete: no entran en la tanda. */}
-                            <input type="checkbox" className="dg-sel-check" disabled={f.grupo === 2}
-                              checked={seleccion.has(f.clave)}
+                            <input type="checkbox" className="dg-sel-check" disabled={f.grupo === 2 || (!f.manual && transferenciaSinAcreditar(f.items))}
+                              title={!f.manual && transferenciaSinAcreditar(f.items) ? "No sale hasta que se acredite la transferencia" : undefined}
+                              checked={seleccion.has(f.clave) && (f.manual || !transferenciaSinAcreditar(f.items))}
                               aria-label={`Elegir el envío de ${f.cliente}`}
                               onClick={(ev) => ev.stopPropagation()}
                               onChange={() => alternarElegido(f.clave)} />
@@ -15902,6 +15959,11 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                                 ? <span className="dg-envios-visita-nombre"><button type="button" className="dg-envios-nombre-btn" title={abierta ? "Cerrar" : "Ver todo el envío"}>{f.cliente}</button><span className="dg-envios-chip-flex"><Zap size={11} /> Flex</span></span>
                                 : <button type="button" className="dg-envios-nombre-btn" title={abierta ? "Cerrar" : "Ver todo el envío"}>{f.cliente}</button>}
                             {!f.manual && !f.visita && aclaracionEntregaDe(f.items) && <span className="dg-envios-chip-tipo dg-chip-nota" title={aclaracionEntregaDe(f.items)}>Nota</span>}
+                            {!f.manual && !f.visita && (() => {
+                              const cs = estadoCobroSaldo(f.items);
+                              if (!cs) return null;
+                              return <span className={`dg-envios-chip-tipo ${cs.tipo === "transferencia" ? "dg-chip-transf" : "dg-chip-medio"}`} title={cs.texto}>{cs.tipo === "transferencia" ? "Falta acreditar la transferencia" : "Falta cómo paga el saldo"}</span>;
+                            })()}
                             {!f.manual && !f.visita && f.ventas > 1 && <span className="dg-envios-chip-tipo dg-chip-varios" title={`Pedidos ${ordenesDe(f.items)}`}>{f.ventas} pedidos{f.multi ? "" : " · juntos"}</span>}
                             {!f.manual && !f.visita && (() => {
                               const n = f.items.filter(pedidoEstaListo).length;
@@ -15920,7 +15982,12 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                           <td className="dg-num" data-label="Saldo">
                             {f.visita || (f.manual && !f.saldo)
                               ? <span className="dg-envios-falta">—</span>
-                              : (f.saldo > 0 ? money(f.saldo) : <span className="dg-envios-pagado">pagado</span>)}
+                              : (f.saldo > 0 ? <>{money(f.saldo)}{!f.manual && (() => {
+                                  const cs = estadoCobroSaldo(f.items);
+                                  if (cs) return <small className={`dg-envios-medio ${cs.tipo === "transferencia" ? "dg-envios-medio-no" : "dg-envios-medio-falta"}`} title={cs.texto}>{cs.tipo === "transferencia" ? "sin acreditar" : "¿cómo paga?"}</small>;
+                                  const m = medioSaldoDe(f.items);
+                                  return m ? <small className="dg-envios-medio">{m === "efectivo" ? "en efectivo" : "transferencia"}</small> : null;
+                                })()}</> : <span className="dg-envios-pagado">pagado</span>)}
                           </td>
                           <td className="dg-num" data-label="Flete">
                             {f.visita || (f.manual && !f.flete)
@@ -16219,7 +16286,7 @@ const RENDICION_DESDE = "2026-10-27";
 function cuentaDeRendicion(items) {
   const lista = (items || []).filter((e) => e.estado === "Entregado");
   const saldo = lista.reduce((t, e) => t + Math.max(0, pedidoSaldo(e)), 0);
-  const porTransferencia = lista.some((e) => e.saldoPorTransferencia);
+  const porTransferencia = lista.some((e) => e.saldoPorTransferencia) || medioSaldoDe(lista) === "transferencia";
   // El envío es uno solo aunque haya varios espejos: va el mayor.
   const costo = lista.reduce((m, e) => Math.max(m, costoEnvioPedido(e)), 0);
   const cobro = lista.map((e) => e.envioCobro).find(Boolean) || "";
@@ -16610,7 +16677,7 @@ function RendicionFletePanel({ pedidos, onChange, canEdit, onRegistrar }) {
                         <td data-label="El saldo lo pagó">
                           {c.saldo > 0 ? (
                             canEdit ? (
-                              <select value={c.porTransferencia ? "transferencia" : "efectivo"} onChange={(e) => marcarVenta(v.items, { saldoPorTransferencia: e.target.value === "transferencia" })}>
+                              <select value={c.porTransferencia ? "transferencia" : "efectivo"} onChange={(e) => marcarVenta(v.items, { saldoPorTransferencia: e.target.value === "transferencia", saldoMedio: e.target.value })}>
                                 <option value="efectivo">En efectivo al flete</option>
                                 <option value="transferencia">Por transferencia</option>
                               </select>
@@ -18559,6 +18626,12 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
                   <span className={`dg-logistics-plata-item dg-logistics-plata-total ${totalACobrar > 0 ? "dg-plata-debe" : "dg-plata-ok"}`}>
                     A cobrar <strong>{totalACobrar > 0 ? money(totalACobrar) : "Saldado"}</strong>
                   </span>
+                  {(() => {
+                    const cs = estadoCobroSaldo(items);
+                    if (cs) return <span className={`dg-logistics-cobro ${cs.tipo === "transferencia" ? "dg-logistics-cobro-no" : "dg-logistics-cobro-falta"}`}>{cs.texto}</span>;
+                    if (saldo > 0 && medioSaldoDe(items) === "efectivo") return <span className="dg-logistics-cobro dg-logistics-cobro-ok">Cobra el saldo en efectivo</span>;
+                    return null;
+                  })()}
                   {canEdit && costoEnvio > 0 && (
                     <button className={`dg-fabrica-btn dg-logistics-plata-btn ${envioPagado ? "dg-logistics-plata-btn-ok" : ""}`} onClick={() => setEnvioPagadoGrupo(items, !envioPagado)}>
                       <CircleDollarSign size={14} /> {envioPagado ? "Envío pagado" : `Cobrar envío · ${money(costoEnvio)}`}
@@ -30564,6 +30637,17 @@ function Style() {
       .dg-envio-junto { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
       .dg-envio-junto > span { display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600; color:var(--dg-text); }
       .dg-envio-junto .dg-salida-nota { width:100%; margin:0; }
+      .dg-chip-transf { margin-left:6px; background:rgba(var(--dg-danger-rgb),.18); color:color-mix(in srgb, var(--dg-danger) 75%, var(--dg-text)); font-weight:600; }
+      .dg-chip-medio { margin-left:6px; background:rgba(var(--dg-warning-rgb, 214,160,60),.2); color:color-mix(in srgb, var(--dg-warning) 70%, var(--dg-text)); }
+      .dg-envios-medio { display:block; font-size:11px; font-weight:500; color:var(--dg-text-dim); }
+      .dg-envios-medio.dg-envios-medio-no { color:var(--dg-danger); font-weight:600; white-space:normal; }
+      .dg-envios-medio.dg-envios-medio-falta { color:var(--dg-warning); font-weight:600; }
+      .dg-saldo-medio { margin-top:10px; align-items:start; }
+      .dg-saldo-medio .dg-hint { margin:22px 0 0; }
+      .dg-logistics-cobro { flex-basis:100%; font-size:13px; font-weight:600; padding:7px 10px; border-radius:var(--dg-r-bloque); }
+      .dg-logistics-cobro-no { background:rgba(var(--dg-danger-rgb),.14); color:var(--dg-danger); }
+      .dg-logistics-cobro-falta { background:rgba(var(--dg-line-rgb),.1); color:var(--dg-warning); }
+      .dg-logistics-cobro-ok { background:rgba(var(--dg-line-rgb),.08); color:var(--dg-text); font-weight:500; }
       .dg-chip-nota { margin-left:6px; background:rgba(var(--dg-retiro-rgb),.22); color:color-mix(in srgb, var(--dg-retiro) 55%, var(--dg-text)); }
 
       .dg-fab-audit { margin-bottom:10px; font-size:11px; }
