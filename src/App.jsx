@@ -2078,7 +2078,11 @@ function App() {
   useEffect(() => {
     document.documentElement.dataset.dgTheme = theme;
     document.documentElement.style.colorScheme = theme;
-    document.body.style.backgroundColor = theme === "dark" ? "#191826" : "#F6ECE0";
+    document.body.style.backgroundColor = theme === "dark" ? "#111316" : "#F3EEE7";
+    // La franja del sistema en el celular sigue al encabezado: grafito en
+    // oscuro e índigo en claro.
+    const metaTema = document.querySelector('meta[name="theme-color"]');
+    if (metaTema) metaTema.setAttribute("content", theme === "dark" ? "#111316" : "#221E3D");
   }, [theme]);
   const [loginOpen, setLoginOpen] = useState(false);
   const [ajustesOpen, setAjustesOpen] = useState(false);
@@ -27256,7 +27260,7 @@ function SectorTasksPanel({ sector, session, isAdmin, onUpdate, onRequestLogin }
 
 function SinAccesoSector({ nombre, motivo, onBack, onLogin }) {
   return (
-    <div style={{ minHeight: "70vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 18, textAlign: "center", padding: "40px 20px", background: "#191826", color: "#F6ECE0" }}>
+    <div style={{ minHeight: "70vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 18, textAlign: "center", padding: "40px 20px", background: "#111316", color: "#F1F3F5" }}>
       <div style={{ width: 56, height: 56, borderRadius: 18, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(242,98,47,0.12)", border: "1px solid rgba(242,98,47,0.3)", color: "#F2622F" }}>
         <Lock size={26} />
       </div>
@@ -27632,16 +27636,16 @@ function Style() {
       .dg-app ::-webkit-scrollbar-thumb { background: rgba(var(--dg-line-rgb),0.13); border-radius:100px; }
       .dg-app ::-webkit-scrollbar-thumb:hover { background: rgba(var(--dg-line-rgb),0.22); }
       .dg-app {
-        --dg-bg:#191826; --dg-surface:#221F31; --dg-surface-2:#2B2740; --dg-surface-3:#38334F;
-        --dg-order-info:#211E30; --dg-order-flow:#131220;
-        --dg-line-rgb:246,236,224;
-        --dg-text:#F6ECE0; --dg-text-dim:#B4ACC2; --dg-text-faint:#8B84A0;
-        --dg-accent:#60ADD9; --dg-accent-rgb:96,173,217; --dg-accent-2:#83C2E6; --dg-on-accent:#10242F;
+        --dg-bg:#111316; --dg-surface:#1A1D22; --dg-surface-2:#22262C; --dg-surface-3:#30353D;
+        --dg-order-info:#1A1D22; --dg-order-flow:#0D0F11;
+        --dg-line-rgb:241,243,245;
+        --dg-text:#F1F3F5; --dg-text-dim:#A9B0BA; --dg-text-faint:#878F9A;
+        --dg-accent:#4FC3F7; --dg-accent-rgb:79,195,247; --dg-accent-2:#7FD3FA; --dg-on-accent:#04212E;
         /* El azul cuando va de fondo con texto encima. Ver el comentario de
            la versión clara: acá es el mismo acento porque ya contrasta. */
         --dg-accent-solido:var(--dg-accent);
-        --dg-success:#5FB79B; --dg-success-rgb:95,183,155;
-        --dg-warning:#E7B15A; --dg-warning-rgb:231,177,90; --dg-warning-2:#E7B15A;
+        --dg-success:#3DD6B0; --dg-success-rgb:61,214,176;
+        --dg-warning:#FFB547; --dg-warning-rgb:255,181,71; --dg-warning-2:#FFB547;
         /* Envío flex: amarillo, para que se vea de una en la tabla de envíos.
            Las visitas a domicilio pasaron a lavanda: con el ámbar de antes se
            confundían con los flex. */
@@ -27652,32 +27656,32 @@ function Style() {
         --dg-retiro:#7DA7F5; --dg-retiro-rgb:125,167,245;
         --dg-devolucion:#F0955A; --dg-devolucion-rgb:240,149,90;
         --dg-material:#B9A58C; --dg-material-rgb:185,165,140;
-        --dg-danger:#E37B6C; --dg-danger-rgb:227,123,108;
+        --dg-danger:#FF6B7A; --dg-danger-rgb:255,107,122;
         --dg-estado-grabado:#7FB3D4; --dg-estado-bisel:#A99AD6; --dg-estado-biseladora:#E0A96B;
-        --dg-interior:#B98CFF; --dg-interior-rgb:185,140,255; --dg-on-interior:#1E1033;
+        --dg-interior:#C48BFF; --dg-interior-rgb:196,139,255; --dg-on-interior:#1E1033;
         /* Identidad de cada sector. Los "-foto" van sobre la imagen de la sala,
            que es oscura en los dos temas, así que no se redefinen en el claro. */
         --dg-sec-marketing:#C97BB0; --dg-sec-ventas:#D2A75A; --dg-sec-administracion:#9189CE;
         --dg-sec-fabrica:#A89782; --dg-sec-postventa:#CE8A6E; --dg-sec-logistica:#7FA8B8;
         --dg-sec-marketing-foto:#C97BB0; --dg-sec-ventas-foto:#D2A75A; --dg-sec-administracion-foto:#9189CE;
         --dg-sec-fabrica-foto:#A89782; --dg-sec-postventa-foto:#CE8A6E; --dg-sec-logistica-foto:#7FA8B8;
-        --dg-shadow:rgba(9,7,20,.6);
+        --dg-shadow:rgba(0,0,0,.6);
         --bg:var(--dg-bg); --panel:rgba(var(--dg-line-rgb),.05); --panel-border:rgba(var(--dg-line-rgb),.22); --text:var(--dg-text); --text-dim:var(--dg-text-dim);
         font-family:'Jost', sans-serif;
         color-scheme:dark;
         box-sizing:border-box; transition: background .2s ease, color .2s ease; }
       .dg-app[data-theme="light"] {
-        --dg-bg:#F6ECE0; --dg-surface:#FCF7EF; --dg-surface-2:#FFFFFF; --dg-surface-3:#EDE1D1;
-        --dg-order-info:#FFFFFF; --dg-order-flow:#EDE2D2;
-        --dg-line-rgb:49,43,72;
-        --dg-text:#2E2D2D; --dg-text-dim:#4D4859; --dg-text-faint:#625C70;
-        --dg-accent:#2F82B3; --dg-accent-rgb:47,130,179; --dg-accent-2:#1D5A80; --dg-on-accent:#FFFFFF;
+        --dg-bg:#F3EEE7; --dg-surface:#FFFFFF; --dg-surface-2:#FBF8F3; --dg-surface-3:#E9E1D6;
+        --dg-order-info:#FFFFFF; --dg-order-flow:#EAE3D8;
+        --dg-line-rgb:34,30,61;
+        --dg-text:#221E3D; --dg-text-dim:#4F4968; --dg-text-faint:#615B7A;
+        --dg-accent:#1F6FA8; --dg-accent-rgb:31,111,168; --dg-accent-2:#175A8A; --dg-on-accent:#FFFFFF;
         /* Un 8% más oscuro SOLO donde el azul es fondo: blanco sobre el
            acento tal cual daba 4,23 y no se leía bien. Así pasa a 4,86 sin
            cambiarle el tono a nada más. */
         --dg-accent-solido:color-mix(in srgb, var(--dg-accent) 92%, #000);
-        --dg-success:#2E6B53; --dg-success-rgb:60,122,98;
-        --dg-warning:#86560F; --dg-warning-rgb:150,97,26; --dg-warning-2:#7A4E12;
+        --dg-success:#1A6B53; --dg-success-rgb:31,122,95;
+        --dg-warning:#8E4816; --dg-warning-rgb:168,86,26; --dg-warning-2:#7E3F12;
         /* En claro el amarillo de los fondos es vivo (-rgb) y el del texto,
            oscuro (--dg-flex), para que se lea sobre crema. */
         --dg-flex:#7A5C00; --dg-flex-rgb:230,184,0;
@@ -27686,12 +27690,12 @@ function Style() {
         --dg-retiro:#244F9E; --dg-retiro-rgb:60,110,210;
         --dg-devolucion:#8F4512; --dg-devolucion-rgb:215,110,40;
         --dg-material:#5C4D3A; --dg-material-rgb:140,120,92;
-        --dg-danger:#9F3D31; --dg-danger-rgb:176,74,61;
+        --dg-danger:#B23A48; --dg-danger-rgb:178,58,72;
         --dg-estado-grabado:#2F6E93; --dg-estado-bisel:#5B4C86; --dg-estado-biseladora:#8A5A2A;
-        --dg-interior:#6A2BD0; --dg-interior-rgb:106,43,208; --dg-on-interior:#FFFFFF;
+        --dg-interior:#5B4BB5; --dg-interior-rgb:91,75,181; --dg-on-interior:#FFFFFF;
         --dg-sec-marketing:#8E3C77; --dg-sec-ventas:#8A6420; --dg-sec-administracion:#4E4694;
         --dg-sec-fabrica:#6B5E4F; --dg-sec-postventa:#9A4B2E; --dg-sec-logistica:#35637E;
-        --dg-shadow:rgba(49,43,72,.16);
+        --dg-shadow:rgba(34,30,61,.16);
         --panel:rgba(var(--dg-line-rgb),.05); --panel-border:rgba(var(--dg-line-rgb),.22);
         color-scheme:light;
         background:radial-gradient(ellipse 75% 42% at 50% -10%,rgba(var(--dg-accent-rgb),.07),transparent),var(--dg-bg);
@@ -28146,7 +28150,7 @@ function Style() {
       .dg-chart-card { flex:1; min-width:220px; background:var(--dg-surface); border:1px solid rgba(var(--dg-line-rgb),0.08); border-radius:var(--dg-r-tarjeta); padding:12px; }
       .dg-chart-title { font-size:13px; color:var(--dg-text-dim); margin-bottom:6px; font-family:'JetBrains Mono', monospace; }
 
-      .dg-overlay { position:fixed; inset:0; background:#131120; display:flex; flex-direction:column; align-items:center; overflow-y:auto; padding:calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px)); z-index:50; }
+      .dg-overlay { position:fixed; inset:0; background:#0B0D10; display:flex; flex-direction:column; align-items:center; overflow-y:auto; padding:calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px)); z-index:50; }
       .dg-overlay::before, .dg-overlay::after { content:""; display:block; flex:0 0 auto; margin:auto 0; }
       .dg-modal { font-family:'Jost', sans-serif; color:var(--dg-text); width:100%; padding:20px; max-height:88vh; overflow-y:auto; overflow-x:hidden; animation: dg-modal-in .18s ease-out; }
       @keyframes dg-modal-in { from { opacity:0; transform: translateY(8px) scale(0.99); } to { opacity:1; transform:none; } }
@@ -28225,7 +28229,7 @@ function Style() {
       .dg-marketing-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
       .dg-marketing-thumb-del { position:absolute; top:6px; right:6px; background:rgba(0,0,0,0.6); border:none; border-radius:var(--dg-r-control); color:#fff; padding:5px; cursor:pointer; }
       .dg-marketing-mini-thumb { width:44px; height:44px; border-radius:var(--dg-r-control); object-fit:cover; flex-shrink:0; }
-      .dg-modal-texto { font-size:13px; line-height:1.5; color:#C9C3D6; margin:0 0 4px; }
+      .dg-modal-texto { font-size:13px; line-height:1.5; color:#C3C8CF; margin:0 0 4px; }
       .dg-modal-texto strong { color:#FFFFFF; }
       .dg-modal-texto-aviso { color:#E8B05C; }
       .dg-presu-lista-precio { margin:10px 0 0; }
@@ -28956,8 +28960,8 @@ function Style() {
       .dg-aumento-fila input { width:110px; }
       .dg-aumento-signo { font-family:'JetBrains Mono', monospace; font-weight:700; color:var(--dg-text-dim); }
       .dg-aumento-ejemplo { margin:12px 0; padding:12px 14px; border-radius:var(--dg-r-bloque); background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.08); }
-      .dg-aumento-ejemplo-tit { font-family:'JetBrains Mono', monospace; font-size:11px; font-weight:700; letter-spacing:0.3px; color:#C9C3D6; margin-bottom:8px; }
-      .dg-aumento-ejemplo-fila { display:flex; justify-content:space-between; gap:12px; font-size:13px; color:#C9C3D6; padding:3px 0; }
+      .dg-aumento-ejemplo-tit { font-family:'JetBrains Mono', monospace; font-size:11px; font-weight:700; letter-spacing:0.3px; color:#C3C8CF; margin-bottom:8px; }
+      .dg-aumento-ejemplo-fila { display:flex; justify-content:space-between; gap:12px; font-size:13px; color:#C3C8CF; padding:3px 0; }
       .dg-aumento-ejemplo-fila strong { color:#7FD1B4; }
       .dg-stock-ficha-titulo { font-family:'JetBrains Mono', monospace; font-size:11px; font-weight:700; letter-spacing:0.3px; text-transform:uppercase; color:var(--dg-text-faint); margin:16px 0 8px; }
       .dg-seccion-nota { margin-left:8px; font-family:'JetBrains Mono', monospace; font-size:11px; font-weight:700; letter-spacing:0.3px; text-transform:uppercase; color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),0.12); border-radius:var(--dg-r-control); padding:2px 6px; vertical-align:middle; }
@@ -29031,7 +29035,7 @@ function Style() {
       .dg-section-header { display:flex; align-items:center; gap:7px; margin-bottom:12px; color:var(--sc, var(--dg-accent)); font-family:'Jost', sans-serif; font-weight:600; font-size:13px; text-transform:uppercase; letter-spacing:0.3px; }
       /* Adentro de un modal el fondo es violeta oscuro en los dos temas: el
          color claro del sector no se leería, así que ahí vuelve el celeste. */
-      .dg-modal { --sc:#60ADD9; --scf:#60ADD9; }
+      .dg-modal { --sc:#4FC3F7; --scf:#4FC3F7; }
       /* align-items:end = los controles se apoyan abajo. Si un título ocupa
          dos renglones, crece hacia arriba y los inputs siguen alineados. */
       .dg-field-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px,1fr)); gap:12px; align-items:end; }
@@ -29099,13 +29103,13 @@ function Style() {
       /* Contraste alto y explícito dentro de modales (login, ajustes): colores
          fijos, no dependen de variables de tema que otra regla pueda pisar. */
       .dg-modal {
-        background: #2A2740 !important;
+        background: #1E2228 !important;
         border: 1.5px solid rgba(246,236,224,0.18) !important;
       }
       .dg-modal, .dg-modal button, .dg-modal input, .dg-modal select, .dg-modal textarea { font-family: 'Jost', sans-serif; }
       .dg-modal .dg-modal-title { color: #F6ECE0 !important; font-weight: 700; }
-      .dg-modal .dg-modal-sub { color: #C0B9CE !important; }
-      .dg-modal .dg-hint { color: #C9C3D6 !important; }
+      .dg-modal .dg-modal-sub { color: #B7BDC6 !important; }
+      .dg-modal .dg-hint { color: #C3C8CF !important; }
       .dg-modal .dg-form label {
         color: #FFFFFF !important; font-weight: 700; font-size: 13px !important;
       }
@@ -29124,15 +29128,15 @@ function Style() {
       .dg-modal .dg-form input::placeholder, .dg-modal .dg-form textarea::placeholder { color: #6B6B74 !important; }
       .dg-modal .dg-form input:focus,
       .dg-modal .dg-form select:focus {
-        border-color: #60ADD9 !important;
-        box-shadow: 0 0 0 3px rgba(96,173,217, 0.35) !important;
+        border-color: #4FC3F7 !important;
+        box-shadow: 0 0 0 3px rgba(79,195,247, 0.35) !important;
       }
       .dg-modal .dg-btn-primary {
-        background: #60ADD9 !important;
-        color: #10242F !important;
+        background: #4FC3F7 !important;
+        color: #04212E !important;
         font-weight: 700 !important;
         border: none !important;
-        box-shadow: 0 4px 16px -4px rgba(96,173,217, 0.55) !important;
+        box-shadow: 0 4px 16px -4px rgba(79,195,247, 0.55) !important;
       }
       .dg-modal .dg-btn-ghost {
         background: rgba(255,255,255,0.09) !important;
@@ -29151,26 +29155,26 @@ function Style() {
          violeta oscuro siempre. Los globos ya estaban así de antes (en tema
          claro quedaban negro sobre oscuro, ilegibles) y los canales y los
          avisos son nuevos. Todos con color fijo, no con variables de tema. */
-      .dg-modal .dg-chat-autor { color:#C0B9CE !important; }
+      .dg-modal .dg-chat-autor { color:#B7BDC6 !important; }
       .dg-modal .dg-chat-texto { color:#F1EAE1; }
       /* El globo ajeno con fondo fijo: si sigue al tema, la hora encima cambia
          de contraste entre uno y otro (daba 4,41 en oscuro). */
       .dg-modal .dg-chat-burbuja:not(.dg-chat-mia) { background:rgba(255,255,255,.07); }
-      .dg-modal .dg-chat-hora { color:#B4ACC2 !important; }
-      .dg-modal .dg-chat-vacio { color:#C0B9CE !important; }
+      .dg-modal .dg-chat-hora { color:#A9B0BA !important; }
+      .dg-modal .dg-chat-vacio { color:#B7BDC6 !important; }
       /* El globo propio va con el azul CLARO fijo, igual que el botón primario
          del modal: con el azul oscurecido del tema claro, el texto oscuro
          encima daba 3,29. */
-      .dg-modal .dg-chat-mia { background:#60ADD9 !important; }
-      .dg-modal .dg-chat-mia .dg-chat-texto, .dg-modal .dg-chat-mia .dg-chat-hora { color:#10242F !important; }
-      .dg-modal .dg-chat-canal { color:#C0B9CE; }
+      .dg-modal .dg-chat-mia { background:#4FC3F7 !important; }
+      .dg-modal .dg-chat-mia .dg-chat-texto, .dg-modal .dg-chat-mia .dg-chat-hora { color:#04212E !important; }
+      .dg-modal .dg-chat-canal { color:#B7BDC6; }
       .dg-modal .dg-chat-canal:hover { background:rgba(255,255,255,.08); }
-      .dg-modal .dg-chat-canal-on { background:rgba(96,173,217,.22); color:#DCEBF6; }
-      .dg-modal .dg-chat-avisos { background:rgba(231,177,90,.10); border-bottom-color:rgba(246,236,224,.12); }
-      .dg-modal .dg-chat-avisos-tit { color:#E7B15A; }
-      .dg-modal .dg-chat-avisos-vacio { color:#C0B9CE; }
+      .dg-modal .dg-chat-canal-on { background:rgba(79,195,247,.22); color:#DCEBF6; }
+      .dg-modal .dg-chat-avisos { background:rgba(255,181,71,.10); border-bottom-color:rgba(246,236,224,.12); }
+      .dg-modal .dg-chat-avisos-tit { color:#FFB547; }
+      .dg-modal .dg-chat-avisos-vacio { color:#B7BDC6; }
       .dg-modal .dg-chat-avisos-lista li { color:#F1EAE1; }
-      .dg-modal .dg-chat-avisos-lista li::before { color:#E7B15A; }
+      .dg-modal .dg-chat-avisos-lista li::before { color:#FFB547; }
       .dg-modal .dg-chat-avisos-nuevo input { background:#FFFFFF !important; border:1.5px solid #8A8A94 !important; color:#16161A !important; }
       .dg-modal .dg-chat-avisos-nuevo input::placeholder { color:#6B6B74 !important; }
       .dg-modal .dg-urgente-toggle { color:#F1EAE1; }
@@ -30121,13 +30125,13 @@ function Style() {
       .dg-espejo-guardado { display:flex; align-items:flex-start; gap:11px; margin-bottom:14px; padding:12px 14px; border:1px solid rgba(127,209,180,.45); border-radius:var(--dg-r-tarjeta); background:rgba(127,209,180,.13); animation:dg-espejo-guardado-in .4s cubic-bezier(.2,.85,.3,1.05); }
       .dg-espejo-guardado > svg { flex:none; margin-top:1px; color:#7FD1B4; animation:dg-espejo-tilde .45s .08s both cubic-bezier(.2,.9,.3,1.5); }
       .dg-espejo-guardado strong { display:block; color:#7FD1B4; font-family:'Jost',sans-serif; font-size:15px; font-weight:600; }
-      .dg-espejo-guardado span { display:block; margin-top:3px; color:#C9C3D6; font-size:13px; line-height:1.4; }
+      .dg-espejo-guardado span { display:block; margin-top:3px; color:#C3C8CF; font-size:13px; line-height:1.4; }
       @keyframes dg-espejo-guardado-in { from { opacity:0; transform:translateY(-12px); } to { opacity:1; transform:none; } }
       @keyframes dg-espejo-tilde { from { opacity:0; transform:scale(.3); } to { opacity:1; transform:scale(1); } }
       /* Que se note que este botón no es uno más de la fila. Lleva !important
          porque .dg-modal .dg-btn-ghost pisa color y borde de todos. */
-      .dg-modal .dg-btn-otro-espejo { border-color:rgba(96,173,217,.75) !important; background:rgba(96,173,217,.16) !important; color:#9ACFEC !important; }
-      .dg-modal .dg-btn-otro-espejo:hover { border-color:#60ADD9 !important; background:rgba(96,173,217,.28) !important; color:#FFFFFF !important; }
+      .dg-modal .dg-btn-otro-espejo { border-color:rgba(79,195,247,.75) !important; background:rgba(79,195,247,.16) !important; color:#8FD8FA !important; }
+      .dg-modal .dg-btn-otro-espejo:hover { border-color:#4FC3F7 !important; background:rgba(79,195,247,.28) !important; color:#FFFFFF !important; }
       @media (prefers-reduced-motion: reduce) {
         .dg-espejo-guardado, .dg-espejo-guardado > svg { animation:none; }
       }
@@ -30737,25 +30741,25 @@ function Style() {
       div.dg-cal-dia.dg-cal-vacio { cursor:default; }
       div.dg-cal-dia:not(.dg-cal-vacio):hover { background:rgba(var(--dg-line-rgb),.05); }
       div.dg-cal-dia:focus-visible { outline:2px solid var(--dg-accent); outline-offset:-2px; }
-      .dg-cal-overlay { background:rgba(8,6,18,.72); backdrop-filter:blur(2px); z-index:60; }
+      .dg-cal-overlay { background:rgba(6,8,10,.72); backdrop-filter:blur(2px); z-index:60; }
       .dg-cal-modal { max-width:520px; }
       .dg-cal-modal-cuerpo { display:flex; flex-direction:column; gap:10px; }
       .dg-cal-det-item { padding:10px 12px; border-radius:var(--dg-r-bloque); border:1px solid rgba(var(--dg-line-rgb),.14); border-left:4px solid transparent; background:rgba(255,255,255,.04); }
-      .dg-cal-det-pendiente { border-left-color:#E7B15A; background:rgba(231,177,90,.10); }
-      .dg-cal-det-vencido { border-left-color:#E37B6C; background:rgba(227,123,108,.12); }
-      .dg-cal-det-pagado { border-left-color:#5FB79B; background:rgba(95,183,155,.10); }
+      .dg-cal-det-pendiente { border-left-color:#FFB547; background:rgba(255,181,71,.10); }
+      .dg-cal-det-vencido { border-left-color:#FF6B7A; background:rgba(255,107,122,.12); }
+      .dg-cal-det-pagado { border-left-color:#3DD6B0; background:rgba(61,214,176,.10); }
       .dg-cal-det-fila { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:2px 10px; margin-bottom:8px; }
       .dg-cal-det-estado { grid-column:1 / -1; font-size:11px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; }
-      .dg-cal-det-pendiente .dg-cal-det-estado { color:#E7B15A; }
-      .dg-cal-det-vencido .dg-cal-det-estado { color:#E37B6C; }
-      .dg-cal-det-pagado .dg-cal-det-estado { color:#5FB79B; }
+      .dg-cal-det-pendiente .dg-cal-det-estado { color:#FFB547; }
+      .dg-cal-det-vencido .dg-cal-det-estado { color:#FF6B7A; }
+      .dg-cal-det-pagado .dg-cal-det-estado { color:#3DD6B0; }
       .dg-cal-det-fila strong { font-size:15px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       .dg-cal-det-fila b { font-family:'JetBrains Mono', monospace; font-size:15px; font-variant-numeric:tabular-nums; }
       .dg-cal-det-acciones { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
-      .dg-cal-det-nota { font-size:12px; color:#C0B9CE; }
+      .dg-cal-det-nota { font-size:12px; color:#B7BDC6; }
       .dg-cal-det-form { margin-top:4px; padding:12px; border-radius:var(--dg-r-bloque); border:1px solid rgba(255,255,255,.16); background:rgba(0,0,0,.18); display:flex; flex-direction:column; gap:8px; }
-      .dg-cal-det-form-pago { border-color:rgba(95,183,155,.5); }
-      .dg-cal-det-form-nuevo { border-color:rgba(96,173,217,.55); background:rgba(96,173,217,.08); }
+      .dg-cal-det-form-pago { border-color:rgba(61,214,176,.5); }
+      .dg-cal-det-form-nuevo { border-color:rgba(79,195,247,.55); background:rgba(79,195,247,.08); }
       .dg-cal-det-form .dg-check-inline { white-space:normal; }
       /* El pie del calendario: cada número con su color, para leerlo de un vistazo */
       .dg-cal-pie { border:none; padding:0; }
@@ -31981,6 +31985,68 @@ function Style() {
       @media (max-width:520px) {
         .dg-cal-clases { grid-template-columns:1fr; }
       }
+
+      /* ===== Paleta de diciembre 2026 =====
+         Oscuro = opción B «grafito y colores vivos»: gris carbón neutro para
+         que cada color se distinga. Claro = opción A «índigo y cobre»: no es
+         el oscuro dado vuelta. El encabezado y los títulos de las tablas
+         quedan índigo, como un sello sobre papel, y las tarjetas son blancas
+         con sombra. Facundo eligió las dos el 9/12/2026. */
+      .dg-app[data-theme="light"] .dg-header {
+        --dg-bg:#221E3D; --dg-surface:#2C2750; --dg-surface-2:#352F5E; --dg-surface-3:#433C70;
+        --dg-line-rgb:244,238,230;
+        --dg-text:#F4EEE6; --dg-text-dim:#D3CDE8; --dg-text-faint:#BDB6DA;
+        --dg-accent:#6CB8E6; --dg-accent-rgb:108,184,230; --dg-accent-2:#9AD0F0; --dg-on-accent:#0C2233; --dg-accent-solido:#6CB8E6;
+        --dg-success:#5CC9A7; --dg-success-rgb:92,201,167; --dg-danger:#EF7F86; --dg-danger-rgb:239,127,134;
+        --dg-warning:#E59A5C; --dg-warning-rgb:229,154,92;
+        --panel:rgba(244,238,230,.06); --panel-border:rgba(244,238,230,.24); --text:#F4EEE6; --text-dim:#D3CDE8;
+        color:var(--dg-text);
+        background:#221E3D; box-shadow:0 0 0 100vmax #221E3D; clip-path:inset(0 -100vmax); border-bottom-color:transparent;
+        color-scheme:dark;
+      }
+      .dg-app[data-theme="light"] .dg-brand-mark { background:#3A3468; }
+      .dg-app[data-theme="light"] :is(.dg-tabla, .dg-recorrido-tabla, .dg-flete-tabla, .dg-prod-tabla, .dg-envios-tabla, .dg-tdia-tabla, .dg-num-tabla, .dg-corte-tabla) th {
+        background:#221E3D; color:#F4EEE6;
+      }
+      .dg-app[data-theme="light"] :is(.dg-section-card, .dg-panel-card, .dg-chart-card, .dg-total-card, .dg-sector-workbar) {
+        border-color:rgba(34,30,61,.07); box-shadow:0 1px 2px rgba(34,30,61,.06), 0 6px 18px -8px rgba(34,30,61,.12);
+      }
+      /* Contraste con la paleta nueva (medido en la app de prueba). En oscuro
+         el rojo vivo lleva letra oscura encima; en claro, los botones
+         elegidos y los montos pagados usan el tono más oscuro. */
+      .dg-app:not([data-theme="light"]) :is(.dg-venc-tab-badge, .dg-fab-chat-badge) { color:#2A0A0F; }
+      .dg-app:not([data-theme="light"]) .dg-cal-vencido b { color:#FFA3AD; }
+      .dg-app[data-theme="light"] .dg-cal-item.dg-cal-pagado { background:rgba(var(--dg-success-rgb),.12); }
+      .dg-app[data-theme="light"] .dg-cal-pagado b { color:#17604A; }
+      .dg-app[data-theme="light"] .dg-filtro-on { color:var(--dg-accent-2); }
+      .dg-app[data-theme="light"] .dg-periodo-on { color:var(--dg-accent-2) !important; }
+      .dg-app[data-theme="light"] .dg-comision-banner { color:var(--dg-text); }
+      .dg-app:not([data-theme="light"]) .dg-sector-tab-on { color:color-mix(in srgb, var(--sc, var(--dg-accent-2)) 70%, var(--dg-text)); }
+      .dg-app:not([data-theme="light"]) .dg-sueldo-resumen-card-total small { color:var(--dg-text); }
+      .dg-app[data-theme="light"] .dg-badge { color:color-mix(in srgb, var(--bc) 78%, var(--dg-text)); }
+      .dg-app[data-theme="light"] .dg-cal-pie > .dg-cal-pie-pagado span { color:#17604A; }
+      .dg-app:not([data-theme="light"]) .dg-flag-nuevo { color:var(--dg-on-accent) !important; }
+      .dg-app:not([data-theme="light"]) :is(.dg-fab-objetivo-critico, .dg-fab-objetivo-alerta) { color:#1A0A0C; }
+      .dg-app[data-theme="light"] :is(.dg-chip-cambio, .dg-chip-retiro, .dg-chip-devolucion, .dg-chip-material) { color:var(--dg-text); }
+      .dg-app[data-theme="light"] .dg-chip-cambio { background:rgba(var(--dg-cambio-rgb),.16); }
+      .dg-app[data-theme="light"] .dg-chip-retiro { background:rgba(var(--dg-retiro-rgb),.16); }
+      .dg-app[data-theme="light"] .dg-chip-devolucion { background:rgba(var(--dg-devolucion-rgb),.16); }
+      .dg-app[data-theme="light"] .dg-chip-material { background:rgba(var(--dg-material-rgb),.18); }
+      .dg-app[data-theme="light"] .dg-order-group-flow .dg-order-group-flow-entregar { background:rgba(var(--dg-success-rgb),.10); color:#145A45; }
+      .dg-app[data-theme="light"] .dg-presu-espejo-n { color:var(--dg-accent-2); }
+      .dg-app[data-theme="light"] .dg-hist-dia-plata { background:rgba(var(--dg-success-rgb),.10); }
+      .dg-app[data-theme="light"] .dg-hist-dia-plata { color:#145A45; }
+      .dg-app[data-theme="light"] .dg-hist-tipo { color:color-mix(in srgb, var(--hc) 72%, var(--dg-text)); }
+      .dg-app[data-theme="light"] .dg-hist-pill-info { color:var(--dg-accent-2); }
+      .dg-app[data-theme="light"] .dg-order-borrar .dg-btn-ghost { color:#962F3C; }
+      .dg-app:not([data-theme="light"]) .dg-chip-fabrica { color:var(--dg-text); }
+      .dg-app:not([data-theme="light"]) .dg-envios-fila-atrasada .dg-envios-fecha { color:#FFA3AD; }
+      .dg-app[data-theme="light"] .dg-reclamo-paso-tit em { color:var(--dg-accent-2); }
+      /* Opción B: en oscuro cada tarjeta de números lleva un toque de su color. */
+      .dg-app:not([data-theme="light"]) :is(.dg-total-card, .dg-hist-stat) { background:color-mix(in srgb, var(--c, var(--dg-accent)) 9%, var(--dg-surface)); }
+      /* En claro las ventanas van en el índigo del encabezado (opción A); en oscuro, grafito. */
+      .dg-app[data-theme="light"] .dg-modal { background:#2C2750 !important; border-color:rgba(244,238,230,.2) !important; }
+      .dg-app[data-theme="light"] .dg-overlay { background:#17142B; }
     `}</style>
   );
 }
@@ -33918,13 +33984,13 @@ class ErrorApp extends Component {
     let navegador = "";
     try { navegador = navigator.userAgent; } catch (e) {}
     return (
-      <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, padding: 24, background: "#191826", color: "#F6ECE0", textAlign: "center", fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" }}>
-        <div style={{ fontWeight: 700, letterSpacing: 3, color: "#60ADD9" }}>DECOGLASS</div>
+      <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 14, padding: 24, background: "#111316", color: "#F1F3F5", textAlign: "center", fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" }}>
+        <div style={{ fontWeight: 700, letterSpacing: 3, color: "#4FC3F7" }}>DECOGLASS</div>
         <div style={{ fontSize: 15, maxWidth: 340 }}>Algo falló al abrir la app en este teléfono.</div>
-        <div style={{ fontSize: 12, color: "#B4ACC2", maxWidth: 340, wordBreak: "break-word" }}>
+        <div style={{ fontSize: 12, color: "#A9B0BA", maxWidth: 340, wordBreak: "break-word" }}>
           Error: {String((this.state.error && this.state.error.message) || this.state.error).slice(0, 200)}<br />{navegador}
         </div>
-        <button type="button" onClick={() => window.location.reload()} style={{ marginTop: 6, padding: "12px 20px", borderRadius: 12, border: 0, background: "#60ADD9", color: "#10242F", fontWeight: 700, fontSize: 15 }}>Recargar</button>
+        <button type="button" onClick={() => window.location.reload()} style={{ marginTop: 6, padding: "12px 20px", borderRadius: 12, border: 0, background: "#4FC3F7", color: "#04212E", fontWeight: 700, fontSize: 15 }}>Recargar</button>
       </div>
     );
   }
