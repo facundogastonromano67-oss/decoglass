@@ -5744,6 +5744,7 @@ function ventasDeFlete(items) {
       ids: ord.map((e) => e.id), espejos: ord.length,
       monto: Math.max(0, ...ord.map(fleteMonto)),
       fleteLiquidado: liq.length > 0,
+      fleteDescartado: ord.some((e) => e.fleteDescartado),
       montoLiquidado: Math.max(0, ...liq.map((e) => Number(e.fleteLiquidadoMonto) || 0)),
     };
   });
@@ -5751,6 +5752,10 @@ function ventasDeFlete(items) {
 
 function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
   const [verPagados, setVerPagados] = useState(false);
+  // «Sacados de la lista» (09/12/2026, pedido de Facundo): envíos viejos que
+  // no se van a liquidar (no se sabe quién los llevó). No se borra el pedido:
+  // queda marcado fleteDescartado y se puede volver a poner.
+  const [verSacados, setVerSacados] = useState(false);
   const [aviso, setAviso] = useState(null);
   const [soloDe, setSoloDe] = useState("");
   const [busca, setBusca] = useState("");
@@ -5762,10 +5767,12 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
 
   // Una fila por venta, no por espejo (09/12/2026): antes un pedido de 2 espejos
   // salía 2 veces y su flete se sumaba (y se liquidaba) dos veces.
-  const entregados = ventasDeFlete((pedidos || []).filter((p) => p.estado === "Entregado" && esPedidoConEnvio(p) && fleteConViaje(p)));
+  const todasLasVentas = ventasDeFlete((pedidos || []).filter((p) => p.estado === "Entregado" && esPedidoConEnvio(p) && fleteConViaje(p)));
+  const entregados = todasLasVentas.filter((v) => !v.fleteDescartado);
+  const sacados = todasLasVentas.filter((v) => v.fleteDescartado);
   const pendientes = entregados.filter((p) => !p.fleteLiquidado);
   const pagados = entregados.filter((p) => p.fleteLiquidado);
-  const lista = verPagados ? pagados : pendientes;
+  const lista = verSacados ? [] : verPagados ? pagados : pendientes;
   const nombreDe = (p) => String(p.fletero || "").trim() || SIN_FLETERO;
 
   const porFletero = {};
@@ -5839,6 +5846,18 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
     else cambiar(v, { fletePago: monto, ...(editFila.fecha ? { entregadoFecha: editFila.fecha } : {}) });
     setEditFila(null);
   }
+  function sacarDeLaLista(ventas) {
+    if (!ventas.length) return;
+    const n = ventas.length;
+    if (!window.confirm(`¿Sacar ${n === 1 ? "este envío" : `estos ${n} envíos`} de la lista de Fletes?\n\nNo se borra ningún pedido: ${n === 1 ? "queda" : "quedan"} en «Sacados de la lista» y se ${n === 1 ? "puede" : "pueden"} volver a poner.`)) return;
+    const ids = new Set(ventas.flatMap((v) => v.ids));
+    onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, fleteDescartado: true, fleteDescartadoFecha: hoy() } : p)));
+    avisar(`Listo: ${n === 1 ? "se sacó 1 envío" : `se sacaron ${n} envíos`} de la lista.`);
+  }
+  function volverALaLista(v) {
+    const ids = new Set(v.ids);
+    onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, fleteDescartado: false, fleteDescartadoFecha: "" } : p)));
+  }
   function cambiar(v, campos) {
     const ids = new Set(v.ids);
     onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, ...campos } : p)));
@@ -5850,8 +5869,9 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
       <div className="dg-crm-filters">
         <Filter size={14} />
         <div className="dg-periodo-toggle">
-          <button type="button" className={verPagados ? "" : "dg-periodo-on"} onClick={() => { setVerPagados(false); setSoloDe(""); }}>Por liquidar ({pendientes.length})</button>
-          <button type="button" className={verPagados ? "dg-periodo-on" : ""} onClick={() => { setVerPagados(true); setSoloDe(""); }}>Ya liquidados ({pagados.length})</button>
+          <button type="button" className={verPagados || verSacados ? "" : "dg-periodo-on"} onClick={() => { setVerPagados(false); setVerSacados(false); setSoloDe(""); }}>Por liquidar ({pendientes.length})</button>
+          <button type="button" className={verPagados && !verSacados ? "dg-periodo-on" : ""} onClick={() => { setVerPagados(true); setVerSacados(false); setSoloDe(""); }}>Ya liquidados ({pagados.length})</button>
+          {(sacados.length > 0 || verSacados) && <button type="button" className={verSacados ? "dg-periodo-on" : ""} onClick={() => { setVerSacados(true); setVerPagados(false); setSoloDe(""); }}>Sacados de la lista ({sacados.length})</button>}
         </div>
         <label className="dg-tdeu-buscar dg-fletes-buscar">
           <Search size={14} />
@@ -5886,13 +5906,47 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
       )}
 
       {grupos.length > 0 && visibles.length === 0 && buscado && <div className="dg-empty">Ningún envío coincide con «{busca.trim()}».</div>}
-      {grupos.length === 0 && <div className="dg-empty">{verPagados ? "Todavía no liquidaste ningún flete." : "No hay entregas con flete para liquidar."}</div>}
+      {verSacados && (() => {
+        const filas = sacados.filter(coincide);
+        if (!sacados.length) return <div className="dg-empty">No hay envíos sacados de la lista.</div>;
+        return (
+          <div className="dg-section-card dg-flete-grupo">
+            <p className="dg-hint" style={{ marginTop: 0 }}>Envíos que no se van a liquidar. Los pedidos siguen igual en todos lados; solo no aparecen en Fletes.</p>
+            {!filas.length && <div className="dg-empty">Ningún envío coincide con «{busca.trim()}».</div>}
+            {filas.length > 0 && (
+              <div className="dg-flete-scroll">
+                <table className="dg-tabla dg-flete-liq-tabla">
+                  <thead><tr><th>Pedido</th><th>Entregado</th><th>Cliente</th><th>Quién lo llevó</th><th className="dg-num">Flete</th><th /></tr></thead>
+                  <tbody>
+                    {filas.map((v) => (
+                      <tr key={v.id}>
+                        <td data-label="Pedido">#{v.orden}{v.espejos > 1 ? <small className="dg-flete-barrio">{v.espejos} espejos</small> : null}</td>
+                        <td data-label="Entregado">{v.entregadoFecha ? fechaEntregaCorta(String(v.entregadoFecha).slice(0, 10)) : "—"}</td>
+                        <td data-label="Cliente">{v.cliente || "—"}{v.barrio ? <small className="dg-flete-barrio">{v.barrio}</small> : null}</td>
+                        <td data-label="Quién lo llevó">{nombreDe(v)}</td>
+                        <td className="dg-num" data-label="Flete">{money(v.monto)}</td>
+                        <td className="dg-flete-accion"><button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => volverALaLista(v)}><RotateCcw size={12} /> Volver a la lista</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+      {grupos.length === 0 && !verSacados && <div className="dg-empty">{verPagados ? "Todavía no liquidaste ningún flete." : "No hay entregas con flete para liquidar."}</div>}
 
       <datalist id="dg-fleteros-liquidar">{sugeridos.map((n) => (<option key={n} value={n} />))}</datalist>
       {visibles.map((g) => (
         <div className={`dg-section-card dg-flete-grupo ${g.fletero === SIN_FLETERO ? "dg-flete-grupo-falta" : ""}`} key={g.fletero}>
           <div className="dg-flete-grupo-head">
             <div className="dg-section-header" style={{ margin: 0 }}><Truck size={14} /> {g.fletero}</div>
+            {!verPagados && g.fletero === SIN_FLETERO && (
+              <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => sacarDeLaLista(g.items)}>
+                <X size={13} /> Sacar todos de la lista
+              </button>
+            )}
             {!verPagados && g.aPagar > 0 && g.fletero !== SIN_FLETERO && (
               <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => liquidar(g)}>
                 <CircleDollarSign size={14} /> Liquidar todo · {money(g.aPagar)}
@@ -5900,7 +5954,7 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
             )}
           </div>
           {g.fletero === SIN_FLETERO && !verPagados && (
-            <p className="dg-hint" style={{ marginTop: 6 }}>A estos envíos les falta quién los llevó. Escribilo en cada fila y pasan solos a la lista de ese fletero.</p>
+            <p className="dg-hint" style={{ marginTop: 6 }}>A estos envíos les falta quién los llevó. Escribilo en cada fila y pasan solos a la lista de ese fletero. Si no se van a liquidar, sacalos de la lista.</p>
           )}
           <div className="dg-flete-resumen">
             <span><small>{verPagados ? "Se le pagó" : "Se le debe"}</small><strong style={{ color: g.aPagar > 0 && !verPagados ? "var(--dg-warning)" : "var(--dg-text)" }}>{money(g.aPagar)}</strong></span>
@@ -5956,6 +6010,9 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
                         : fleteSeLePaga(p) && String(p.fletero || "").trim()
                           ? <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => liquidarUno(p)}><Check size={12} /> Liquidar</button>
                           : <span className="dg-flete-nota">{p.envioCobro === "entrega" ? "Ya lo cobró él" : !String(p.fletero || "").trim() ? "Falta quién" : "Falta quién cobró"}</span>}
+                      {!verPagados && !String(p.fletero || "").trim() && (
+                        <button type="button" className="dg-icon-btn" onClick={() => sacarDeLaLista([p])} title="Sacar de la lista" aria-label={`Sacar el pedido ${p.orden} de la lista de Fletes`}><X size={13} /></button>
+                      )}
                       </span>
                       )}
                     </td>
