@@ -25635,9 +25635,19 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
   function elegirOrden(v) { setOrdenAgenda(v); try { window.localStorage.setItem("dg-agenda-orden", v); } catch (e) {} }
 
   const titulares = titularesDe(conPagos);
+  // Filtros de la tabla (09/12/2026): por tipo, por titular y por nombre.
+  // Son de cómo mirar, no se guardan.
+  const [filtroTipo, setFiltroTipo] = useState("todas");
+  const [filtroTitular, setFiltroTitular] = useState("");
+  const [busqueda, setBusqueda] = useState("");
+  const conFiltro = filtroTipo !== "todas" || !!filtroTitular || !!busqueda.trim();
+  const visibles = conPagos.filter((d) =>
+    (filtroTipo === "todas" || tipoDeuda(d) === filtroTipo)
+    && (!filtroTitular || titularDeuda(d) === filtroTitular)
+    && (!busqueda.trim() || textoComparable(`${nombreDeuda(d)} ${d.observaciones || ""}`).includes(textoComparable(busqueda.trim()))));
   const gruposAgenda = agrupar && titulares.length > 1
-    ? titulares.map((t) => ({ titular: t, filas: ordenarDeudas(conPagos.filter((d) => titularDeuda(d) === t), ordenAgenda) })).filter((g) => g.filas.length)
-    : [{ titular: "", filas: ordenarDeudas(conPagos, ordenAgenda) }];
+    ? titulares.map((t) => ({ titular: t, filas: ordenarDeudas(visibles.filter((d) => titularDeuda(d) === t), ordenAgenda) })).filter((g) => g.filas.length)
+    : [{ titular: "", filas: ordenarDeudas(visibles, ordenAgenda) }];
   const filasOrdenadas = gruposAgenda.flatMap((g) => g.filas);
 
   // Mover una fila a mano. Se mueve dentro de su propio grupo —cruzar de
@@ -25794,16 +25804,46 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
             {d.observaciones && <small className="dg-agenda-obs" title={d.observaciones}>{d.observaciones}</small>}
           </td>
           <td className="dg-num" onClick={abrir("monto")}>{faltanDatos ? <span className="dg-recorrido-vacio">Faltan datos</span> : <>{estimado ? "~ " : ""}{money(montoMensualDeuda(d) || Number(d.monto) || 0)}</>}</td>
-          <td className="dg-num" onClick={abrir("cuota")}>{etiquetaCuota(d)}</td>
-          <td onClick={abrir("fecha")}>
-            {dia ? <strong>El {dia}</strong> : <span className="dg-recorrido-vacio">—</span>}
-            {prox && <small className={vencido ? "dg-agenda-roja" : prox.fecha.slice(0, 7) === mesHoy ? "dg-agenda-este-mes" : ""}>{vencido ? "venció " : ""}{fechaLargaAnotador(prox.fecha)}</small>}
+          <td className="dg-tdeu-avance" onClick={abrir("cuota")}>
+            {tipo === "cuotas" && Number(d.cuotasTotal) > 0 ? (() => {
+              const total = Number(d.cuotasTotal);
+              const n = Math.min(Number(d.cuotaProxima) || 1, total);
+              const pct = Math.round((Math.min(total, (Number(d.cuotaProxima) || 1) - 1) / total) * 100);
+              return (
+                <span className="dg-tdeu-av">
+                  <span className="dg-tdeu-av-txt"><b>{n} de {total}</b><small>{pct}%</small></span>
+                  <span className="dg-tdeu-av-barra" aria-hidden="true"><i style={{ width: `${pct}%` }} /></span>
+                </span>
+              );
+            })() : (
+              <small className={faltanDatos ? "dg-tdeu-falta" : ""}>
+                {faltanDatos ? "Cargá el resumen y el día" : tipo === "tarjeta" ? `Mensual${Number(d.saldo) > 0 ? ` · saldo ${money(d.saldo)}` : ""}` : "Un solo pago"}
+              </small>
+            )}
           </td>
-          <td onClick={abrir("fin")}>{fin ? fechaLargaAnotador(fin) : <span className="dg-recorrido-vacio">{tipo === "tarjeta" ? "Sin fin" : "—"}</span>}</td>
+          <td onClick={abrir("fecha")}>
+            {prox ? (
+              <>
+                <strong className="dg-tdeu-fecha">{Number(prox.fecha.slice(8, 10))} {mesCortoDe(prox.fecha)}{prox.fecha.slice(0, 4) !== hoyIso.slice(0, 4) ? ` ${prox.fecha.slice(2, 4)}` : ""}</strong>
+                <small className={vencido ? "dg-agenda-roja" : diasEntreFechas(hoyIso, prox.fecha) <= 3 ? "dg-tdeu-pronto" : ""}>{cuandoVence(prox.fecha, hoyIso)}</small>
+              </>
+            ) : <span className="dg-recorrido-vacio">{dia ? `El ${dia}` : "—"}</span>}
+          </td>
+          <td onClick={abrir("fin")}>
+            {fin ? (() => {
+              const meses = (Number(fin.slice(0, 4)) - Number(hoyIso.slice(0, 4))) * 12 + Number(fin.slice(5, 7)) - Number(hoyIso.slice(5, 7));
+              return (
+                <>
+                  <strong className="dg-tdeu-fecha">{nombreMesCorto(fin.slice(0, 7))}</strong>
+                  <small>{meses <= 0 ? "este mes" : meses === 1 ? "en 1 mes" : `en ${meses} meses`}</small>
+                </>
+              );
+            })() : <span className="dg-recorrido-vacio">{tipo === "tarjeta" ? "Sin fin" : "—"}</span>}
+          </td>
           <td className="dg-num dg-recorrido-pagado" onClick={abrir("motivo")}>{yaAbonadoDeuda(d) > 0 ? money(yaAbonadoDeuda(d)) : <span className="dg-recorrido-vacio">—</span>}</td>
           <td className="dg-num dg-recorrido-total" onClick={abrir("resta")}>{money(restaPagarDeuda(d))}</td>
           <td className="dg-agenda-acciones">
-            {ordenAgenda === "mano" && (
+            {ordenAgenda === "mano" && !conFiltro && (
               <span className="dg-agenda-mover">
                 <button type="button" className="dg-icon-btn" onClick={() => moverFila(d, -1)} disabled={pos <= 0} title="Subir" aria-label="Subir"><ChevronUp size={14} /></button>
                 <button type="button" className="dg-icon-btn" onClick={() => moverFila(d, 1)} disabled={pos < 0 || pos >= enGrupo.length - 1} title="Bajar" aria-label="Bajar"><ChevronDown size={14} /></button>
@@ -26183,29 +26223,8 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
   return (
     <div className="dg-page dg-venc">
 
-      {flexibles.map((d) => (
-        editando === d.id ? (
-          <div className="dg-section-card" key={d.id}>
-            <div className="dg-section-header"><Pencil size={14} /> Editar {nombreDeuda(d)}</div>
-            <DeudaForm inicial={d} onGuardar={guardarDeuda} onCancelar={() => setEditando(null)} />
-          </div>
-        ) : (
-          <div className="dg-section-card dg-deuda-aparte" key={d.id}>
-            <div className="dg-deuda-aparte-txt">
-              <span>{nombreDeuda(d)} · fuera del total</span>
-              <strong>{money(d.monto)}</strong>
-              {d.observaciones && <small>{d.observaciones}</small>}
-            </div>
-            <div className="dg-deuda-acciones">
-              <button type="button" className="dg-icon-btn" onClick={() => setEditando(d.id)} title="Editar"><Pencil size={14} /></button>
-              <button type="button" className="dg-icon-btn dg-task-del" onClick={() => borrar(d)} title="Borrar"><Trash2 size={14} /></button>
-            </div>
-          </div>
-        )
-      ))}
-
       <div className="dg-venc-lista-head">
-        <strong>Deudas activas ({conPagos.length})</strong>
+        <strong>Todas las deudas</strong>
         <span className="dg-agenda-vistas">
           <button type="button" className={vista === "tabla" ? "dg-btn-primary dg-mini-btn" : "dg-btn-ghost dg-mini-btn"} onClick={() => { setVista("tabla"); setEditando(null); }}><Landmark size={13} /> Tabla</button>
           <button type="button" className={vista === "fichas" ? "dg-btn-primary dg-mini-btn" : "dg-btn-ghost dg-mini-btn"} onClick={() => { setVista("fichas"); setFilaEdit(null); }}><LayoutList size={13} /> Fichas</button>
@@ -26217,6 +26236,61 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
         <input ref={archivoRef} type="file" accept=".json,application/json" onChange={importar} hidden />
       </div>
 
+      {/* Los números de todas las deudas en una sola franja (09/12/2026): reemplaza
+          al «Resumen de la agenda» de abajo, que repetía lo mismo. */}
+      {conPagos.length > 0 && (() => {
+        const original = abonadoTotal + faltaTotal;
+        const pct = original > 0 ? Math.min(100, Math.round((abonadoTotal / original) * 100)) : 0;
+        return (
+          <div className="dg-section-card dg-tdeu-numeros">
+            <div className="dg-tdeu-n dg-tdeu-n-grande">
+              <span>Falta pagar</span>
+              <b>{money(faltaTotal)}</b>
+              {original > 0 && <span className="dg-tdeu-n-barra" title={`${money(abonadoTotal)} pagado de ${money(original)}`}><i style={{ width: `${pct}%` }} /></span>}
+              {original > 0 && <small>{pct}% pagado de {money(original)} en total</small>}
+            </div>
+            <div className="dg-tdeu-n"><span>Ya abonado</span><b className="dg-tdeu-verde">{money(abonadoTotal)}</b><small>cuotas y resúmenes pagados</small></div>
+            <div className="dg-tdeu-n"><span>Sale por mes</span><b>{money(porMes)}</b><small>cuotas + tarjetas</small></div>
+            <div className="dg-tdeu-n"><span>Deudas activas</span><b>{conPagos.length}</b><small>{titulares.map((t) => `${conPagos.filter((d) => titularDeuda(d) === t).length} ${t}`).join(" · ")}</small></div>
+          </div>
+        );
+      })()}
+
+      {conPagos.length > 0 && (
+        <div className="dg-tdeu-filtros">
+          <div className="dg-tdeu-seg" role="group" aria-label="Tipo de deuda">
+            {[["todas", "Todas"], ["cuotas", "Cuotas"], ["tarjeta", "Tarjetas"], ["unico", "Pagos únicos"]].map(([k, x]) => (
+              <button type="button" key={k} className={filtroTipo === k ? "dg-tdeu-seg-on" : ""} aria-pressed={filtroTipo === k} onClick={() => setFiltroTipo(k)}>{x}</button>
+            ))}
+          </div>
+          {titulares.length > 1 && (
+            <div className="dg-tdeu-seg" role="group" aria-label="De quién es">
+              {[["", "Todos"], ...titulares.map((t) => [t, t])].map(([k, x]) => (
+                <button type="button" key={k || "todos"} className={filtroTitular === k ? "dg-tdeu-seg-on" : ""} aria-pressed={filtroTitular === k} onClick={() => setFiltroTitular(k)}>{x}</button>
+              ))}
+            </div>
+          )}
+          <label className="dg-tdeu-buscar">
+            <Search size={14} />
+            <input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Buscar banco o deuda" aria-label="Buscar banco o deuda" />
+            {busqueda && <button type="button" className="dg-icon-btn" onClick={() => setBusqueda("")} aria-label="Borrar la búsqueda"><X size={13} /></button>}
+          </label>
+          <span className="dg-tdeu-espacio" />
+          <label className="dg-agenda-orden">
+            Ordenar
+            <select value={ordenAgenda} onChange={(e) => elegirOrden(e.target.value)}>
+              {Object.entries(ORDENES_AGENDA).map(([k, x]) => (<option key={k} value={k}>{x}</option>))}
+            </select>
+          </label>
+          {titulares.length > 1 && (
+            <label className="dg-check-inline">
+              <input type="checkbox" checked={agrupar} onChange={(e) => elegirAgrupar(e.target.checked)} />
+              Separar por titular
+            </label>
+          )}
+        </div>
+      )}
+
       {creando && (
         <div className="dg-section-card">
           <div className="dg-section-header"><Plus size={14} /> Nueva deuda</div>
@@ -26227,32 +26301,29 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
       {vista === "tabla" && (
         <>
           <div className="dg-section-card dg-agenda">
-            <div className="dg-agenda-controles">
-              <label className="dg-agenda-orden">
-                Ordenar
-                <select value={ordenAgenda} onChange={(e) => elegirOrden(e.target.value)}>
-                  {Object.entries(ORDENES_AGENDA).map(([k, x]) => (<option key={k} value={k}>{x}</option>))}
-                </select>
-              </label>
-              {titulares.length > 1 && (
-                <label className="dg-check-inline">
-                  <input type="checkbox" checked={agrupar} onChange={(e) => elegirAgrupar(e.target.checked)} />
-                  Separar por titular
-                </label>
-              )}
-              {ordenAgenda === "mano" && <span className="dg-agenda-mano-aviso">Acomodalas con las flechas de cada fila. El orden queda guardado para todos.</span>}
-            </div>
+            {(ordenAgenda === "mano" || conFiltro) && (
+              <div className="dg-agenda-controles">
+                {ordenAgenda === "mano" && !conFiltro && <span className="dg-agenda-mano-aviso">Acomodalas con las flechas de cada fila. El orden queda guardado para todos.</span>}
+                {ordenAgenda === "mano" && conFiltro && <span className="dg-agenda-mano-aviso">Para acomodarlas a mano, sacá los filtros.</span>}
+                {conFiltro && (
+                  <span className="dg-tdeu-filtrando">
+                    Se ven {visibles.length} de {conPagos.length}
+                    <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => { setFiltroTipo("todas"); setFiltroTitular(""); setBusqueda(""); }}>Ver todas</button>
+                  </span>
+                )}
+              </div>
+            )}
             <div className="dg-agenda-scroll" ref={tablaRef}>
               <table className={`dg-recorrido-tabla dg-agenda-tabla ${filaEdit ? "dg-agenda-tabla-editando" : ""}`}>
                 <thead>
                   <tr>
-                    <th>Entidad o banco</th>
-                    <th className="dg-num">Monto / cuota</th>
-                    <th className="dg-num">Cuota nro</th>
-                    <th>Fecha de pago</th>
-                    <th>Fin</th>
+                    <th>Deuda</th>
+                    <th className="dg-num">Cuota</th>
+                    <th>Avance</th>
+                    <th>Próximo pago</th>
+                    <th>Termina</th>
                     <th className="dg-num">Ya abonado</th>
-                    <th className="dg-num">Total restante</th>
+                    <th className="dg-num">Falta pagar</th>
                     <th />
                   </tr>
                 </thead>
@@ -26263,30 +26334,38 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
                       <Fragment key={g.titular || "todas"}>
                         {g.titular && (
                           <tr className="dg-agenda-grupo">
-                            <td colSpan={8}>
+                            <td>
                               <strong>{g.titular}</strong>
-                              <span>
-                                {g.filas.length} {g.filas.length === 1 ? "deuda" : "deudas"} · {money(tot.porMes)} por mes · falta {money(tot.falta)}
-                              </span>
+                              <span>{g.filas.length} {g.filas.length === 1 ? "deuda" : "deudas"}</span>
                             </td>
+                            <td className="dg-num">{money(tot.porMes)}</td>
+                            <td><span>por mes</span></td>
+                            <td />
+                            <td />
+                            <td className="dg-num dg-recorrido-pagado">{money(tot.abonado)}</td>
+                            <td className="dg-num">{money(tot.falta)}</td>
+                            <td />
                           </tr>
                         )}
                         {g.filas.map((d) => filaAgenda(d, g.filas))}
                       </Fragment>
                     );
                   })}
-                  {filasOrdenadas.length > 0 && (
-                    <tr className="dg-agenda-pie">
-                      <td>Total de {filasOrdenadas.length} {filasOrdenadas.length === 1 ? "deuda" : "deudas"}</td>
-                      <td className="dg-num">{money(porMes)}</td>
-                      <td className="dg-num" />
-                      <td />
-                      <td />
-                      <td className="dg-num">{money(abonadoTotal)}</td>
-                      <td className="dg-num">{money(faltaTotal)}</td>
-                      <td />
-                    </tr>
-                  )}
+                  {filasOrdenadas.length > 0 && (() => {
+                    const tv = totalesDeDeudas(filasOrdenadas);
+                    return (
+                      <tr className="dg-agenda-pie">
+                        <td>Total · {filasOrdenadas.length} {filasOrdenadas.length === 1 ? "deuda" : "deudas"}</td>
+                        <td className="dg-num">{money(tv.porMes)}</td>
+                        <td><small>por mes</small></td>
+                        <td />
+                        <td />
+                        <td className="dg-num dg-recorrido-pagado">{money(tv.abonado)}</td>
+                        <td className="dg-num">{money(tv.falta)}</td>
+                        <td />
+                      </tr>
+                    );
+                  })()}
                 </tbody>
               </table>
             </div>
@@ -26335,7 +26414,7 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
               );
             })()}
             <datalist id="dg-titulares-lista">{titulares.map((t) => (<option key={t} value={t} />))}</datalist>
-            {filasOrdenadas.length === 0 && !creando && <div className="dg-empty">No hay deudas cargadas. Usá «Nueva deuda», «Importar» o el anotador de voz.</div>}
+            {filasOrdenadas.length === 0 && !creando && <div className="dg-empty">{conPagos.length ? "Ninguna deuda coincide con los filtros." : "No hay deudas cargadas. Usá «Nueva deuda», «Importar» o el anotador de voz."}</div>}
             <p className="dg-hint dg-agenda-hint">
               Tocá cualquier dato de la tabla y se edita ahí mismo, incluido lo que no entra en las columnas
               (categoría, observaciones, última cuota distinta, cuota UVA). Los montos con ~ son estimados:
@@ -26343,70 +26422,7 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
             </p>
           </div>
 
-          <div className="dg-section-card dg-agenda-resumen dg-venc-bloque">
-            <div className="dg-section-header"><PiggyBank size={14} /> Resumen de la agenda</div>
-            <div className="dg-panel-grid">
-              <div className="dg-panel-card dg-tono dg-tono-verde">
-                <div className="dg-panel-card-label">Ya abonado</div>
-                <div className="dg-panel-card-valor" style={{ color: "var(--dg-success)" }}>{money(abonadoTotal)}</div>
-                <div className="dg-panel-card-variacion">Cuotas que ya se pagaron de los planes cargados</div>
-              </div>
-              <div className="dg-panel-card dg-tono dg-tono-rojo">
-                <div className="dg-panel-card-label">Falta pagar</div>
-                <div className="dg-panel-card-valor" style={{ color: "var(--dg-danger)" }}>{money(faltaTotal)}</div>
-                <div className="dg-panel-card-variacion">{money(restaCreditos)} en planes{saldoTarjetas > 0 ? ` + ${money(saldoTarjetas)} en tarjetas` : ""}</div>
-              </div>
-              <div className="dg-panel-card dg-tono dg-tono-ambar">
-                <div className="dg-panel-card-label">Por mes</div>
-                <div className="dg-panel-card-valor" style={{ color: "var(--dg-warning)" }}>{money(porMes)}</div>
-                <div className="dg-panel-card-variacion">Suma de las cuotas fijas y los resúmenes de tarjeta</div>
-              </div>
-              <div className="dg-panel-card dg-tono dg-tono-violeta">
-                <div className="dg-panel-card-label">Deuda total original</div>
-                <div className="dg-panel-card-valor">{money(abonadoTotal + faltaTotal)}</div>
-                <div className="dg-panel-card-variacion">{abonadoTotal + faltaTotal > 0 ? `${Math.round((abonadoTotal / (abonadoTotal + faltaTotal)) * 100)}% pagado` : "Sin datos"}</div>
-              </div>
-            </div>
-            {abonadoTotal + faltaTotal > 0 && (
-              <div className="dg-agenda-barra" title={`${money(abonadoTotal)} pagado de ${money(abonadoTotal + faltaTotal)}`}>
-                <span style={{ width: `${Math.min(100, Math.round((abonadoTotal / (abonadoTotal + faltaTotal)) * 100))}%` }} />
-              </div>
-            )}
-            {titulares.length > 1 && (
-              <div className="dg-agenda-portitular">
-                <strong>Quién debe qué</strong>
-                {titulares.map((t) => {
-                  const tot = totalesDeDeudas(conPagos.filter((d) => titularDeuda(d) === t));
-                  return (
-                    <div className="dg-agenda-portitular-fila" key={t}>
-                      <span className="dg-agenda-portitular-nombre">{t}</span>
-                      <span><small>por mes</small><b>{money(tot.porMes)}</b></span>
-                      <span><small>ya abonado</small><b className="dg-recorrido-pagado">{money(tot.abonado)}</b></span>
-                      <span><small>falta pagar</small><b>{money(tot.falta)}</b></span>
-                    </div>
-                  );
-                })}
-                <p className="dg-hint" style={{ marginTop: 6 }}>
-                  Las deudas que tienen «Sergio» en el nombre se separan solas. Para cambiarle el titular a una,
-                  editala con el lápiz y escribí de quién es.
-                </p>
-              </div>
-            )}
-            <div className="dg-agenda-meses">
-              <strong>Lo que hay que pagar mes por mes</strong>
-              <div className="dg-agenda-meses-fila">
-                {prox6.map((m) => (
-                  <div className={`dg-agenda-mes ${m.ym === mesHoy ? "dg-agenda-mes-hoy" : ""}`} key={m.ym}>
-                    <small>{nombreMesCorto(m.ym)}</small>
-                    <b>{money(m.monto)}</b>
-                  </div>
-                ))}
-              </div>
-              <p className="dg-hint" style={{ marginTop: 4 }}>
-                Baja a medida que se van terminando los planes. Los familiares no suman acá.
-              </p>
-            </div>
-          </div>
+
         </>
       )}
 
@@ -26417,22 +26433,69 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
         </>
       )}
 
-      {terminadas.length > 0 && (
-        <div className="dg-venc-pagadas">
-          <button type="button" className="dg-anotador-historial-btn" onClick={() => setVerTerminadas((v) => !v)} aria-expanded={verTerminadas}>
-            <ChevronRight size={14} className={verTerminadas ? "dg-presu-chevron-on" : ""} /> Terminadas y pagadas ({terminadas.length})
-          </button>
-          {verTerminadas && terminadas.map((d) => (
-            <div className="dg-deuda-terminada" key={d.id}>
-              <span><strong>{nombreDeuda(d)}</strong> · {TIPOS_DEUDA_CORTO[tipoDeuda(d)]}{(d.pagos || []).length ? ` · último pago ${fechaLargaAnotador(d.pagos[d.pagos.length - 1].fecha)}` : ""}</span>
-              <span className="dg-deuda-acciones">
-                {(d.pagos || []).length > 0 && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => deshacerUltimoPago(d)}><Undo2 size={13} /> Deshacer último pago</button>}
-                <button type="button" className="dg-icon-btn dg-task-del" onClick={() => borrar(d)} title="Borrar"><Trash2 size={14} /></button>
-              </span>
+      {/* Abajo (09/12/2026): lo que sale cada mes, los familiares aparte y las
+          terminadas, que antes estaban arriba y al final de todo. */}
+      <div className="dg-tdeu-abajo">
+        {conPagos.length > 0 && (() => {
+          const maxMes = Math.max(1, ...prox6.map((m) => m.monto));
+          const corto = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2).replace(".", ",")} M` : n >= 1e3 ? `${Math.round(n / 1e3)} mil` : money(n));
+          return (
+            <div className="dg-section-card dg-tdeu-meses">
+              <div className="dg-tdeu-meses-tit">
+                <strong>Lo que sale cada mes</strong>
+                <small>Baja a medida que terminan los planes. Los familiares no suman acá.</small>
+              </div>
+              <div className="dg-tdeu-meses-barras">
+                {prox6.map((m) => (
+                  <div className={`dg-tdeu-mes ${m.ym === mesHoy ? "dg-tdeu-mes-hoy" : ""}`} key={m.ym} title={`${nombreMesLargo(m.ym)}: ${money(m.monto)}`}>
+                    <small>{corto(m.monto)}</small>
+                    <span className="dg-tdeu-mes-col"><i style={{ height: `${Math.max(3, Math.round((m.monto / maxMes) * 100))}%` }} /></span>
+                    <b>{nombreMesCorto(m.ym)}</b>
+                  </div>
+                ))}
+              </div>
             </div>
+          );
+        })()}
+        <div className="dg-tdeu-lado">
+          {flexibles.map((d) => (
+            editando === d.id ? (
+              <div className="dg-section-card" key={d.id}>
+                <div className="dg-section-header"><Pencil size={14} /> Editar {nombreDeuda(d)}</div>
+                <DeudaForm inicial={d} onGuardar={guardarDeuda} onCancelar={() => setEditando(null)} />
+              </div>
+            ) : (
+              <div className="dg-section-card dg-deuda-aparte" key={d.id}>
+                <div className="dg-deuda-aparte-txt">
+                  <span>{nombreDeuda(d)} · fuera del total</span>
+                  <strong>{money(d.monto)}</strong>
+                  {d.observaciones && <small>{d.observaciones}</small>}
+                </div>
+                <div className="dg-deuda-acciones">
+                  <button type="button" className="dg-icon-btn" onClick={() => setEditando(d.id)} title="Editar"><Pencil size={14} /></button>
+                  <button type="button" className="dg-icon-btn dg-task-del" onClick={() => borrar(d)} title="Borrar"><Trash2 size={14} /></button>
+                </div>
+              </div>
+            )
           ))}
+          {terminadas.length > 0 && (
+            <div className="dg-venc-pagadas">
+              <button type="button" className="dg-anotador-historial-btn" onClick={() => setVerTerminadas((v) => !v)} aria-expanded={verTerminadas}>
+                <ChevronRight size={14} className={verTerminadas ? "dg-presu-chevron-on" : ""} /> Terminadas y pagadas ({terminadas.length})
+              </button>
+              {verTerminadas && terminadas.map((d) => (
+                <div className="dg-deuda-terminada" key={d.id}>
+                  <span><strong>{nombreDeuda(d)}</strong> · {TIPOS_DEUDA_CORTO[tipoDeuda(d)]}{(d.pagos || []).length ? ` · último pago ${fechaLargaAnotador(d.pagos[d.pagos.length - 1].fecha)}` : ""}</span>
+                  <span className="dg-deuda-acciones">
+                    {(d.pagos || []).length > 0 && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => deshacerUltimoPago(d)}><Undo2 size={13} /> Deshacer último pago</button>}
+                    <button type="button" className="dg-icon-btn dg-task-del" onClick={() => borrar(d)} title="Borrar"><Trash2 size={14} /></button>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
-      )}
+      </div>
 
       <p className="dg-hint dg-agenda-pie-nota">
         El detalle de todo lo que se pagó cada mes está en la pestaña «Gastos del mes».
@@ -32605,6 +32668,79 @@ function Style() {
 
       @media (max-width: 1080px) {
         .dg-pf { grid-template-columns:minmax(0,1fr); }
+      }
+
+      /* ---- Tabla de deudas (propuesta del lienzo, 09/12/2026) ---- */
+      .dg-tdeu-numeros { display:grid; grid-template-columns:minmax(0,1.5fr) repeat(3, minmax(0,1fr)); gap:0; padding:18px 0; }
+      .dg-tdeu-n { display:flex; flex-direction:column; gap:5px; padding:0 22px; border-left:1px solid rgba(var(--dg-line-rgb),.14); min-width:0; }
+      .dg-tdeu-n-grande { border-left:0; gap:8px; }
+      .dg-tdeu-n > span:first-child { font-size:12.5px; color:var(--dg-text-dim); }
+      .dg-tdeu-n b { font-family:'JetBrains Mono', monospace; font-variant-numeric:tabular-nums; font-size:22px; font-weight:600; line-height:1.1; color:var(--dg-text); white-space:nowrap; }
+      .dg-tdeu-n-grande b { font-size:30px; }
+      .dg-tdeu-n small { font-size:12px; color:var(--dg-text-faint); }
+      .dg-tdeu-n b.dg-tdeu-verde { color:var(--dg-success); }
+      .dg-tdeu-n-barra { display:block; height:8px; border-radius:100px; background:var(--dg-surface-3); overflow:hidden; }
+      .dg-tdeu-n-barra i { display:block; height:100%; background:var(--dg-success); border-radius:100px; }
+
+      .dg-tdeu-filtros { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:0 0 12px; }
+      .dg-tdeu-seg { display:inline-flex; gap:3px; padding:4px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); border:1px solid rgba(var(--dg-line-rgb),.1); }
+      .dg-tdeu-seg button { border:0; background:transparent; color:var(--dg-text-dim); font:500 13px 'Jost', sans-serif; padding:7px 12px; border-radius:var(--dg-r-bloque); cursor:pointer; min-height:34px; }
+      .dg-tdeu-seg button:hover { color:var(--dg-text); background:rgba(var(--dg-line-rgb),.06); }
+      .dg-tdeu-seg button.dg-tdeu-seg-on { background:rgba(var(--dg-accent-rgb),.16); color:color-mix(in srgb, var(--dg-accent) 70%, var(--dg-text)); font-weight:600; }
+      .dg-tdeu-seg button:focus-visible { outline:2px solid var(--dg-accent); outline-offset:1px; }
+      .dg-tdeu-buscar { display:inline-flex; align-items:center; gap:8px; min-height:42px; padding:0 8px 0 12px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); border:1px solid rgba(var(--dg-line-rgb),.1); color:var(--dg-text-faint); min-width:220px; }
+      .dg-tdeu-buscar input { border:0 !important; background:transparent !important; box-shadow:none !important; padding:0 !important; min-height:0 !important; font-size:14px; color:var(--dg-text); flex:1; min-width:0; outline:none; }
+      .dg-tdeu-buscar:focus-within { border-color:rgba(var(--dg-accent-rgb),.6); }
+      .dg-tdeu-espacio { flex:1; }
+      .dg-tdeu-filtrando { display:inline-flex; align-items:center; gap:10px; font-size:12.5px; color:var(--dg-text-dim); font-weight:600; }
+      .dg-tdeu-filtros .dg-agenda-orden select { min-height:38px; }
+
+      .dg-agenda-tabla td.dg-tdeu-avance { min-width:140px; }
+      .dg-tdeu-av { display:flex; flex-direction:column; gap:5px; width:130px; }
+      .dg-tdeu-av-txt { display:flex; justify-content:space-between; align-items:baseline; }
+      .dg-tdeu-av-txt b { font-family:'JetBrains Mono', monospace; font-variant-numeric:tabular-nums; font-size:12.5px; font-weight:600; color:var(--dg-text); }
+      .dg-agenda-tabla .dg-tdeu-av-txt small { display:inline; font-size:11.5px; color:var(--dg-text-faint); }
+      .dg-tdeu-av-barra { display:block; height:6px; border-radius:100px; background:var(--dg-surface-3); overflow:hidden; }
+      .dg-tdeu-av-barra i { display:block; height:100%; background:var(--dg-success); border-radius:100px; }
+      .dg-agenda-tabla td small.dg-tdeu-falta { color:var(--dg-warning); font-weight:600; }
+      .dg-agenda-tabla strong.dg-tdeu-fecha { display:block; font-size:13.5px; font-weight:600; color:var(--dg-text); }
+      .dg-venc .dg-agenda-tabla td small.dg-tdeu-pronto { color:var(--dg-warning); font-weight:600; }
+      .dg-agenda-grupo td.dg-num { font-family:'JetBrains Mono', monospace; font-weight:600; }
+      .dg-agenda-grupo td.dg-recorrido-pagado { color:var(--dg-success) !important; }
+
+      .dg-tdeu-abajo { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:16px; align-items:start; margin-top:16px; }
+      .dg-tdeu-abajo .dg-section-card { margin:0; }
+      .dg-tdeu-lado { display:flex; flex-direction:column; gap:12px; min-width:0; }
+      .dg-tdeu-lado .dg-venc-pagadas { margin:0; }
+      .dg-tdeu-meses { display:flex; flex-direction:column; gap:14px; }
+      .dg-tdeu-meses-tit { display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap; }
+      .dg-tdeu-meses-tit strong { font-size:15px; color:var(--dg-text); }
+      .dg-tdeu-meses-tit small { font-size:12px; color:var(--dg-text-faint); }
+      .dg-tdeu-meses-barras { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:10px; height:150px; }
+      .dg-tdeu-mes { display:flex; flex-direction:column; align-items:center; gap:6px; min-width:0; }
+      .dg-tdeu-mes small { font-family:'JetBrains Mono', monospace; font-size:11.5px; color:var(--dg-text-dim); white-space:nowrap; }
+      .dg-tdeu-mes-col { flex:1; width:100%; max-width:56px; display:flex; align-items:flex-end; }
+      .dg-tdeu-mes-col i { display:block; width:100%; border-radius:6px 6px 2px 2px; background:rgba(var(--dg-accent-rgb),.38); }
+      .dg-tdeu-mes-hoy .dg-tdeu-mes-col i { background:var(--dg-accent); }
+      .dg-tdeu-mes b { font-size:12px; font-weight:500; color:var(--dg-text-faint); white-space:nowrap; }
+      .dg-tdeu-mes-hoy b { color:var(--dg-text); font-weight:600; }
+
+      @media (max-width: 1080px) {
+        .dg-tdeu-abajo { grid-template-columns:minmax(0,1fr); }
+      }
+      @media (max-width: 760px) {
+        .dg-tdeu-numeros { grid-template-columns:repeat(2, minmax(0,1fr)); row-gap:16px; padding:16px 0; }
+        .dg-tdeu-n-grande { grid-column:1 / -1; }
+        .dg-tdeu-n { padding:0 16px; }
+        .dg-tdeu-n:nth-child(2) { border-left:0; }
+        .dg-tdeu-n:nth-child(4) { grid-column:1 / -1; border-left:0; }
+        .dg-tdeu-n b { font-size:19px; }
+        .dg-tdeu-n-grande b { font-size:26px; }
+        .dg-tdeu-seg { flex-wrap:wrap; }
+        .dg-tdeu-buscar { flex:1 1 100%; min-width:0; }
+        .dg-tdeu-espacio { display:none; }
+        .dg-tdeu-meses-barras { gap:6px; }
+        .dg-tdeu-mes small { font-size:10px; }
       }
       @media (max-width: 680px) {
         .dg-pf-resumen-grande b { font-size:26px; }
