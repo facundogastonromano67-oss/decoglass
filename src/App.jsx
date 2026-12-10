@@ -957,7 +957,7 @@ function textoCobroCliente(items) {
   const espejo = varios ? "de los espejos" : "del espejo";
   if (!c.conEnvio) {
     return c.saldo > 0
-      ? `💰 Saldo a abonar ${cuando}: *${money(c.saldo)}*`
+      ? `💰 Saldo a abonar ${cuando}: ${money(c.saldo)}`
       : "✅ Ya está todo pagado: no tenés que abonar nada.";
   }
   if (c.total === 0) {
@@ -970,18 +970,18 @@ function textoCobroCliente(items) {
   // solo en efectivo. Muchos dicen «ya te transfiero» y, si no se acredita en
   // el momento, no se puede entregar. Si eligió transferencia, va antes.
   const medio = lista.some(pideMedioSaldo) ? (medioSaldoDe(lista) || "efectivo") : "";
-  const lineas = [medio === "transferencia" ? "💰 *Para abonar por transferencia, antes de la entrega:*" : `💰 *Para abonar ${cuando}${medio ? ", en efectivo" : ""}:*`];
-  lineas.push(c.saldo > 0 ? `• Saldo ${espejo}: ${money(c.saldo)}` : `• ${varios ? "Espejos" : "Espejo"}: ya pagado ✓`);
-  if (c.sinCargo) lineas.push("• Envío: sin cargo 🎁");
-  else if (c.costoEnvio <= 0) lineas.push("• Envío: el costo te lo confirmamos");
-  else lineas.push(c.envioPendiente > 0 ? `• Envío: ${money(c.envioPendiente)}` : "• Envío: ya pagado ✓");
-  lineas.push(c.costoEnvio > 0 || c.sinCargo ? `*Total: ${money(c.total)}*` : `*Total sin el envío: ${money(c.total)}*`);
+  const lineas = [medio === "transferencia" ? "💰 Para abonar por transferencia, antes de la entrega:" : `💰 Para abonar ${cuando}${medio ? ", en efectivo" : ""}:`];
+  lineas.push(c.saldo > 0 ? `* Saldo ${espejo}: ${money(c.saldo)}` : `* ${varios ? "Espejos" : "Espejo"}: ya pagado ✓`);
+  if (c.sinCargo) lineas.push("* Envío: sin cargo 🎁");
+  else if (c.costoEnvio <= 0) lineas.push("* Envío: el costo te lo confirmamos");
+  else lineas.push(c.envioPendiente > 0 ? `* Envío: ${money(c.envioPendiente)}` : "* Envío: ya pagado ✓");
+  lineas.push(c.costoEnvio > 0 || c.sinCargo ? `Total: ${money(c.total)}` : `Total sin el envío: ${money(c.total)}`);
   if (medio) lineas.push("", AVISO_PAGO_ENTREGA[medio]);
   return lineas.join("\n");
 }
 const AVISO_PAGO_ENTREGA = {
-  efectivo: "⚠️ En la entrega se abona *solo en efectivo*. Si preferís transferir, tiene que estar acreditado *antes* de la entrega: si no se acredita en el momento, no te lo podemos entregar.",
-  transferencia: "⚠️ La transferencia tiene que estar *acreditada antes de la entrega*: si no se acredita a tiempo, no te lo podemos entregar.",
+  efectivo: "⭕️ En la entrega se abona solo en efectivo. Si preferís transferir, tiene que estar acreditado antes de la entrega: si no se acredita en el momento, no te lo podemos entregar.",
+  transferencia: "⭕️ La transferencia tiene que estar acreditada antes de la entrega: si no se acredita a tiempo, no te lo podemos entregar.",
 };
 function detalleCobroEntrega(pedido) { return textoCobroCliente([pedido]); }
 // Lo mismo sumando todos los espejos del pedido.
@@ -1248,6 +1248,14 @@ function fechaLargaCorta(iso) {
   return `${dia ? dia.toLowerCase() + " " : ""}${fechaEntregaCorta(iso) || ""}`.trim();
 }
 
+// «sábado 12/12», como lo escribe Facundo en el aviso de listo (10/12/2026).
+function fechaDiaYNumero(iso) {
+  if (!iso) return "";
+  const [y, m, d] = String(iso).split("-").map(Number);
+  if (!y || !m || !d) return iso;
+  const dia = DIAS_PARA_MOSTRAR[new Date(y, m - 1, d).getDay()] || "";
+  return `${dia ? dia.toLowerCase() + " " : ""}${d}/${m}`;
+}
 // El aviso de «tu espejo está listo». Va con TODOS los espejos que salen
 // juntos (07/12/2026: a Muriel Zappino, #748 con dos espejos, el saldo le
 // llegó con uno solo y pagó de menos). Sin la lista, solo ese espejo.
@@ -1271,13 +1279,13 @@ function entregaWaLink(p, items) {
     // listo. Si la fecha ya está coordinada se la damos; si no, se le propone
     // una y se le pide que confirme.
     const { fecha, propuesta } = fechaDeEnvioParaElCliente(p);
-    const cuando = fechaLargaCorta(fecha);
+    const cuando = fechaDiaYNumero(fecha);
     const linea = propuesta
       ? `te ${varios ? "los" : "lo"} podemos enviar el ${cuando}. Si te queda bien, confirmanos y lo dejamos agendado.`
-      : `tu envío quedó agendado para el ${cuando}.`;
+      : `tu envío quedó agendado para el ${cuando}`;
     cuerpo = `${queEs} ${esta} y ${linea}\n\nConfirmanos que estos datos son correctos:\n\n📞 Teléfono: ${p.celular || "(sin dato)"}\n🏘️ Barrio: ${p.barrio || "(sin dato)"}\n📍 Dirección: ${p.detalleEntrega || "(sin dato)"}\n🏢 Piso / Depto (o casa): ${p.piso || "(sin dato)"}\n🕐 Horario de entrega: ${p.horarioEntrega || "a coordinar"}\n\n${saldoTexto}`;
   }
-  const mensaje = `Hola${nombre}! 👋 ${cuerpo.charAt(0).toUpperCase()}${cuerpo.slice(1)}`;
+  const mensaje = `Hola${nombre}! ✅ ${cuerpo.charAt(0).toUpperCase()}${cuerpo.slice(1)}`;
   return `${base}?text=${encodeURIComponent(mensaje)}`;
 }
 
