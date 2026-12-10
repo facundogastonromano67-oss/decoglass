@@ -966,14 +966,23 @@ function textoCobroCliente(items) {
       ? "✅ Ya está todo pagado (espejo y envío): no tenés que abonar nada."
       : `✅ ${varios ? "Los espejos ya están pagados" : "El espejo ya está pagado"}. El costo del envío te lo confirmamos.`;
   }
-  const lineas = [`💰 *Para abonar ${cuando}:*`];
+  // Con flete propio (10/12/2026, pedido de Facundo): en la entrega se paga
+  // solo en efectivo. Muchos dicen «ya te transfiero» y, si no se acredita en
+  // el momento, no se puede entregar. Si eligió transferencia, va antes.
+  const medio = lista.some(pideMedioSaldo) ? (medioSaldoDe(lista) || "efectivo") : "";
+  const lineas = [medio === "transferencia" ? "💰 *Para abonar por transferencia, antes de la entrega:*" : `💰 *Para abonar ${cuando}${medio ? ", en efectivo" : ""}:*`];
   lineas.push(c.saldo > 0 ? `• Saldo ${espejo}: ${money(c.saldo)}` : `• ${varios ? "Espejos" : "Espejo"}: ya pagado ✓`);
   if (c.sinCargo) lineas.push("• Envío: sin cargo 🎁");
   else if (c.costoEnvio <= 0) lineas.push("• Envío: el costo te lo confirmamos");
   else lineas.push(c.envioPendiente > 0 ? `• Envío: ${money(c.envioPendiente)}` : "• Envío: ya pagado ✓");
   lineas.push(c.costoEnvio > 0 || c.sinCargo ? `*Total: ${money(c.total)}*` : `*Total sin el envío: ${money(c.total)}*`);
+  if (medio) lineas.push("", AVISO_PAGO_ENTREGA[medio]);
   return lineas.join("\n");
 }
+const AVISO_PAGO_ENTREGA = {
+  efectivo: "⚠️ En la entrega se abona *solo en efectivo*. Si preferís transferir, tiene que estar acreditado *antes* de la entrega: si no se acredita en el momento, no te lo podemos entregar.",
+  transferencia: "⚠️ La transferencia tiene que estar *acreditada antes de la entrega*: si no se acredita a tiempo, no te lo podemos entregar.",
+};
 function detalleCobroEntrega(pedido) { return textoCobroCliente([pedido]); }
 // Lo mismo sumando todos los espejos del pedido.
 function detalleCobroEntregaGrupo(items) { return textoCobroCliente(items); }
