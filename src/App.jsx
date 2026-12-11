@@ -2110,7 +2110,7 @@ const SHARED_SYNC_KEYS = [
   "empleados-sueldo", "liquidaciones-sueldo",
   "auditoria", "admins", "integraciones", "proveedores", "gastos-fijos-plantillas",
   "marketing-biblioteca", "marketing-contenido", "deudas-v2", "anotador-notas", "misiones",
-  "tareas-sector", "trabas-taller", "orden-salidas", "orden-fabrica",
+  "tareas-sector", "trabas-taller", "orden-salidas", "orden-fabrica", "accesos-sectores",
 ];
 
 function App() {
@@ -2155,6 +2155,7 @@ function App() {
   // El orden que eligió PostVenta para las salidas de cada día (05/11/2026).
   const [ordenSalidas, setOrdenSalidas] = useState(null);
   const [ordenFabrica, setOrdenFabrica] = useState(null);
+  const [accesosSectores, setAccesosSectores] = useState({});
   fijarTrabasTaller(trabasTaller);
   const [reclamos, setReclamos] = useState(null);
   const [stockEspejos, setStockEspejos] = useState(null);
@@ -2463,6 +2464,7 @@ function App() {
       "envios-logistica": setEnviosLogistica,
       "trabas-taller": (v) => setTrabasTaller(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
       "orden-salidas": (v) => setOrdenSalidas(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
+      "accesos-sectores": (v) => setAccesosSectores(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
       "orden-fabrica": (v) => { marcarOrdenFabricaLeido(); setOrdenFabrica(v && typeof v === "object" && !Array.isArray(v) ? v : {}); },
       "empleados-sueldo": setEmpleadosSueldo,
       "liquidaciones-sueldo": setLiquidaciones,
@@ -2899,6 +2901,11 @@ function App() {
       setOrdenSalidas(leido && typeof leido === "object" && !Array.isArray(leido) ? leido : {});
     } catch (e) { setOrdenSalidas({}); }
     try {
+      const ac = await storage.get("accesos-sectores", true);
+      const accLeidos = ac ? JSON.parse(ac.value) : {};
+      setAccesosSectores(accLeidos && typeof accLeidos === "object" && !Array.isArray(accLeidos) ? accLeidos : {});
+    } catch (e) { setAccesosSectores({}); }
+    try {
       const of = await storage.get("orden-fabrica", true);
       const leido = of ? JSON.parse(of.value) : {};
       setOrdenFabrica(leido && typeof leido === "object" && !Array.isArray(leido) ? leido : {});
@@ -3108,6 +3115,7 @@ function App() {
   async function persistTrabasTaller(next) { guardar("trabas-taller", next, () => setTrabasTaller(next)); }
   async function persistOrdenSalidas(next) { guardar("orden-salidas", next, () => setOrdenSalidas(next)); }
   async function persistOrdenFabrica(next) { guardar("orden-fabrica", next, () => setOrdenFabrica(next)); }
+  async function persistAccesosSectores(next) { guardar("accesos-sectores", next, () => setAccesosSectores(next)); }
   async function persistAdmins(next) { guardar("admins", next, () => setAdmins(next)); }
   async function persistIntegraciones(next) { guardar("integraciones", next, () => setIntegraciones(next)); }
   async function persistProveedores(next) { guardar("proveedores", next, () => setProveedores(next)); }
@@ -3281,10 +3289,12 @@ function App() {
     const { key, pct } = getStatus(sector.tasks);
     const glow = STATUS[key].glow;
     const Icon = ICONS[sector.icon];
+    const sinPermiso = session?.role === "sector" && !puedeEntrarSector(session, accesosSectores, sector.id);
     return (
       <button
         key={sector.id}
-        className={`dg-room-tile dg-room-tile-${sector.tipo}`}
+        className={`dg-room-tile dg-room-tile-${sector.tipo}${sinPermiso ? " dg-room-sin-permiso" : ""}`}
+        title={sinPermiso ? "No tenés permiso para entrar a este sector" : undefined}
         style={{ "--glow": glow, "--sc": colorSector(sector.id), "--scf": colorSectorFoto(sector.id) }}
         onClick={() => { setActiveSectorId(sector.id); setVistaPanel(false); setVistaPendientes(false); setVistaConsultas(false); }}
         aria-label={`Abrir sector ${sector.name}`}
@@ -3470,6 +3480,7 @@ function App() {
             onChangeOrdenSalidas={persistOrdenSalidas}
             ordenFabrica={ordenFabrica || {}}
             onChangeOrdenFabrica={persistOrdenFabrica}
+            accesosSectores={accesosSectores || {}}
             driveFacturasUrl={integraciones?.driveFacturasUrl || ""}
             sectors={sectors}
             recursos={recursos} onChangeRecursos={persistRecursos}
@@ -3570,6 +3581,7 @@ function App() {
           vendedores={vendedores} onChangeVendedores={persistVendedores}
           auditoria={auditoria}
           integraciones={integraciones} onChangeIntegraciones={persistIntegraciones}
+          accesosSectores={accesosSectores || {}} onChangeAccesosSectores={persistAccesosSectores}
           datos={{ pedidos, incomes, purchases, leads, reclamos, facturas, stockEspejos, stockMateriales, liquidaciones, empleados: empleadosSueldo, sectors, recursos, quotes, admins, auditoria }}
         />
       )}
@@ -5356,7 +5368,7 @@ function PanelControlAdmin({ pedidos, incomes, purchases = [], reclamos, stockMa
   );
 }
 
-function AjustesModal({ onClose, admins, onChangeAdmins, session, sectors, vendedores, onChangeVendedores, datos, auditoria, integraciones, onChangeIntegraciones }) {
+function AjustesModal({ onClose, admins, onChangeAdmins, session, sectors, vendedores, onChangeVendedores, datos, auditoria, integraciones, onChangeIntegraciones, accesosSectores = {}, onChangeAccesosSectores }) {
   const [tab, setTab] = useState("usuarios");
 
   const tabs = [
@@ -5393,7 +5405,7 @@ function AjustesModal({ onClose, admins, onChangeAdmins, session, sectors, vende
 
         {tab === "usuarios" && (
           <>
-            <UsuariosPanel usuarios={admins} onChange={onChangeAdmins} session={session} sectors={sectors} />
+            <UsuariosPanel usuarios={admins} onChange={onChangeAdmins} session={session} sectors={sectors} accesos={accesosSectores} onChangeAccesos={onChangeAccesosSectores} />
             <div className="dg-section-card">
               <div className="dg-section-header"><Users size={14} /> Vendedores del CRM</div>
               <div className="dg-vendedores-chips">
@@ -5609,7 +5621,7 @@ const ROLES_USUARIO = [
   { id: "operario", label: "Operario" },
 ];
 
-function UsuariosPanel({ usuarios, onChange, session, sectors }) {
+function UsuariosPanel({ usuarios, onChange, session, sectors, accesos = {}, onChangeAccesos }) {
   const [nombre, setNombre] = useState("");
   const [clave, setClave] = useState("");
   const [clave2, setClave2] = useState("");
@@ -5760,6 +5772,10 @@ function UsuariosPanel({ usuarios, onChange, session, sectors }) {
             ))}
           </div>
         </div>
+      )}
+
+      {onChangeAccesos && (
+        <PermisosSectoresPanel personas={juntarPersonas(usuarios, registrados || [])} accesos={accesos} onChange={onChangeAccesos} sectors={sectors} session={session} />
       )}
 
       <div className="dg-section-card">
@@ -14394,7 +14410,7 @@ function EnviosInteriorPanel({ pedidos, onChange, canEdit, onCreateIncome, onReg
                                   {f.items.map((e) => (
                                     <li key={e.id} className={pedidoEstaListo(e) ? "dg-salida-ok" : ""}>
                                       <span className="dg-salida-marca" aria-hidden="true">{pedidoEstaListo(e) ? <Check size={13} /> : null}</span>
-                                      <span className="dg-interior-espejo-txt">#{e.orden} · {medidaEspejo(e)}{formaAparte(e) ? ` · ${formaAparte(e)}` : ""}{!pedidoEstaListo(e) && <small> · {esperaEmbalajeInterior(e) ? "falta embalar" : estadoProduccionLabel(e)}</small>}</span>
+                                      <span className="dg-interior-espejo-txt">#{e.orden} · {cantU(e)}{medidaEspejo(e)}{formaAparte(e) ? ` · ${formaAparte(e)}` : ""}{!pedidoEstaListo(e) && <small> · {esperaEmbalajeInterior(e) ? "falta embalar" : estadoProduccionLabel(e)}</small>}</span>
                                       {canEdit && !pedidoEstaListo(e) && (
                                         <button type="button" className="dg-btn-ghost dg-mini-btn dg-interior-embalar" onClick={() => marcarEmbalados([e])}>
                                           <Package size={12} /> Embalado
@@ -14924,6 +14940,8 @@ function telDeFletero(pedidos, nombre) {
 // Los montos como los escribe Facundo: «$15.000», sin espacio.
 const montoFlete = (n) => money(n).replace(/^\$\s+/, "$");
 // Qué lleva: «45×85 Pastilla Cálida», «70×80 Esmerilado P. Curvas + Touch».
+// La cantidad como la escriben en el taller y en Logística: «2u.» (11/12/2026).
+function cantU(p) { const n = Number(p?.cant) || 1; return n > 1 ? `${n}u. ` : ""; }
 function productoParaFlete(items) {
   return (items || []).filter(Boolean).map((x) => {
     const cant = Math.max(1, Number(x.cant) || 1);
@@ -16032,7 +16050,7 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
               // que maneja, y en dos columnas la tabla no entraba en pantalla.
               donde: [p.barrio, p.detalleEntrega, p.piso].filter(Boolean).join(" · "),
               listoPara: items.map((x) => x.listo).filter(Boolean).sort()[0] || "",
-              productos: items.map((x) => [Number(x.cant) > 1 ? `${x.cant}×` : "", x.ancho && x.alto ? medidaEspejo(x, { cm: false }) : "", formaAparte(x)].filter(Boolean).join(" ")).join(", "),
+              productos: items.map((x) => [cantU(x).trim(), x.ancho && x.alto ? medidaEspejo(x, { cm: false }) : "", formaAparte(x)].filter(Boolean).join(" ")).join(", "),
               saldo: items.reduce((t, x) => t + Math.max(0, pedidoSaldo(x)), 0),
               flete: costoEnvioDeVarios(items),
               fletePagado: items.some((x) => x.envioPagado),
@@ -16629,7 +16647,7 @@ function historialDeEnvios(pedidos, salidas) {
         ? [[p.localidad, p.provincia].filter(Boolean).join(", "), entregaInteriorTexto(p)].filter(Boolean).join(" · ")
         : [p.barrio, direccion].filter(Boolean).join(" · "),
       espejos: totalUnidades(items),
-      productos: items.map((x) => `${Number(x.cant) > 1 ? `${x.cant}× ` : ""}${medidaEspejo(x) || "espejo"}`).join(", "),
+      productos: items.map((x) => `${cantU(x)}${medidaEspejo(x) || "espejo"}`).join(", "),
       fletero: f.tipo === "interior" ? nombreTransporte(p) : (items.map((x) => String(x.fletero || "").trim()).find(Boolean) || ""),
       cobrado: cobro ? cobro.saldo + cobro.envioEnLaPuerta : 0,
       porTransferencia: !!cobro?.porTransferencia,
@@ -17046,7 +17064,7 @@ ${preguntaDeEntrega(prep)}`)) return;
       clave: p.grupoId || p.id, p, items,
       cliente: p.cliente || "Sin nombre",
       listoDesde: items.map((x) => String(x.produccionListaFecha || "").slice(0, 10)).filter(Boolean).sort().pop() || "",
-      productos: items.map((x) => [Number(x.cant) > 1 ? `${x.cant}×` : "", x.ancho && x.alto ? medidaEspejo(x, { cm: false }) : "", formaAparte(x)].filter(Boolean).join(" ")).join(", "),
+      productos: items.map((x) => [cantU(x).trim(), x.ancho && x.alto ? medidaEspejo(x, { cm: false }) : "", formaAparte(x)].filter(Boolean).join(" ")).join(", "),
       avisado: items.every((x) => x.clienteAvisado),
       viene: p.fechaEnvio || "",
       saldo: items.reduce((t, x) => t + Math.max(0, pedidoSaldo(x)), 0),
@@ -18840,7 +18858,7 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
           const envioPendiente = envioPendienteDeVarios(items);
           const envioPagado = costoEnvio > 0 && envioPendiente === 0;
           const totalACobrar = saldo + envioPendiente;
-          const medidas = items.map((p) => medidaEspejo(p)).join(" · ");
+          const medidas = items.map((p) => `${cantU(p)}${medidaEspejo(p)}`).join(" · ");
           const ordenes = [...new Set(items.map((p) => p.orden))].map((orden) => `#${orden}`).join(" · ");
           return (
             <article className="dg-section-card dg-logistics-card" key={grupo.key}>
@@ -18891,7 +18909,7 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
                     <details className="dg-logistics-mirror" key={p.id}>
                       <summary>
                         <span>Espejo {index + 1}</span>
-                        <strong>{medidaEspejo(p)}{formaAparte(p) ? ` · ${formaAparte(p)}` : ""}</strong>
+                        <strong>{cantU(p)}{medidaEspejo(p)}{formaAparte(p) ? ` · ${formaAparte(p)}` : ""}</strong>
                         <small>#{p.orden}</small>
                         <ChevronRight size={16} />
                       </summary>
@@ -18901,7 +18919,7 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
                 </div>
               ) : (
                 <div className="dg-logistics-single">
-                  <div className="dg-logistics-single-head"><span>Espejo</span><strong>{medidaEspejo(principal)}{formaAparte(principal) ? ` · ${formaAparte(principal)}` : ""}</strong></div>
+                  <div className="dg-logistics-single-head"><span>Espejo</span><strong>{cantU(principal)}{medidaEspejo(principal)}{formaAparte(principal) ? ` · ${formaAparte(principal)}` : ""}</strong></div>
                   {controlesEspejo(principal, items)}
                 </div>
               )}
@@ -28320,6 +28338,88 @@ function SectorTasksPanel({ sector, session, isAdmin, onUpdate, onRequestLogin }
   );
 }
 
+// ===== PERMISOS POR SECTOR, A MANO (11/12/2026) =============================
+// Facundo elige a qué sectores entra cada persona. Se guarda en el kv
+// «accesos-sectores»: { "<nombre en minúsculas>": { sectores:[…], nombre, cambio, por } }.
+// Quien no tiene nada cargado sigue con lo de siempre: los de Fábrica solo
+// Fábrica, el resto todos menos Administración. Administración sigue siendo
+// solo para administradores, y a los administradores no se les traba nada.
+const SECTORES_CON_PERMISO = ["marketing", "ventas", "postventa", "fabrica", "logistica"];
+function claveAcceso(nombre) { return String(nombre || "").trim().toLowerCase(); }
+function sectoresPorDefecto(persona) { return persona?.sectorId === "fabrica" ? ["fabrica"] : SECTORES_CON_PERMISO.slice(); }
+function accesoAMano(persona, accesos) {
+  const a = accesos && typeof accesos === "object" ? accesos[claveAcceso(persona?.nombre)] : null;
+  return a && Array.isArray(a.sectores) ? a : null;
+}
+function sectoresPermitidos(persona, accesos) {
+  const a = accesoAMano(persona, accesos);
+  return a ? a.sectores.filter((x) => SECTORES_CON_PERMISO.includes(x)) : sectoresPorDefecto(persona);
+}
+function puedeEntrarSector(session, accesos, sectorId) {
+  if (!session || session.role === "admin") return true;
+  if (sectorId === "administracion") return false;
+  return sectoresPermitidos(session, accesos).includes(sectorId);
+}
+
+function PermisosSectoresPanel({ personas, accesos, onChange, sectors, session }) {
+  const gente = (personas || []).filter((u) => u.rol !== "admin");
+  const nombreSector = (id) => {
+    const n = (sectors || []).find((x) => x.id === id)?.name || id;
+    return n.replace(" y Publicidad", "").replace(" y Distribución", "");
+  };
+  function guardar(u, lista) {
+    const clave = claveAcceso(u.nombre);
+    onChange({ ...(accesos || {}), [clave]: { sectores: SECTORES_CON_PERMISO.filter((x) => lista.includes(x)), nombre: u.nombre, cambio: new Date().toISOString(), por: session?.nombre || "" } });
+  }
+  function alternar(u, sid) {
+    const actual = sectoresPermitidos(u, accesos);
+    guardar(u, actual.includes(sid) ? actual.filter((x) => x !== sid) : [...actual, sid]);
+  }
+  function comoVenia(u) {
+    const next = { ...(accesos || {}) };
+    delete next[claveAcceso(u.nombre)];
+    onChange(next);
+  }
+  return (
+    <div className="dg-section-card">
+      <div className="dg-section-header"><Lock size={14} /> A qué sectores entra cada uno</div>
+      <p className="dg-hint" style={{ marginTop: 0 }}>
+        Tocá un sector para habilitarlo o sacarlo. Administración queda siempre solo para administradores.
+      </p>
+      {gente.length === 0 && <div className="dg-empty">Todavía no hay usuarios que no sean administradores.</div>}
+      <div className="dg-permisos-lista">
+        {gente.map((u) => {
+          const lista = sectoresPermitidos(u, accesos);
+          const aMano = !!accesoAMano(u, accesos);
+          return (
+            <div className="dg-permisos-fila" key={claveAcceso(u.nombre)}>
+              <div className="dg-permisos-quien">
+                <strong>{u.nombre}</strong>
+                <span>{(ROLES_USUARIO.find((x) => x.id === u.rol)?.label || u.rol || "Usuario")}{u.sectorId ? ` de ${nombreSector(u.sectorId)}` : ""}</span>
+                {aMano
+                  ? <button type="button" className="dg-permisos-volver" onClick={() => comoVenia(u)}>Cambiado a mano · volver a como venía</button>
+                  : <span className="dg-permisos-tag">Como viene</span>}
+              </div>
+              <div className="dg-permisos-chips">
+                {SECTORES_CON_PERMISO.map((sid) => {
+                  const on = lista.includes(sid);
+                  return (
+                    <button type="button" key={sid} className={`dg-permiso-chip ${on ? "dg-permiso-on" : ""}`} aria-pressed={on} onClick={() => alternar(u, sid)}>
+                      {on ? <Check size={13} /> : <X size={13} />} {nombreSector(sid)}
+                    </button>
+                  );
+                })}
+              </div>
+              {lista.length === 0 && <div className="dg-permisos-nada">No entra a ningún sector.</div>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+// ===== FIN PERMISOS POR SECTOR ==============================================
+
 function SinAccesoSector({ nombre, motivo, onBack, onLogin }) {
   return (
     <div style={{ minHeight: "70vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 18, textAlign: "center", padding: "40px 20px", background: "#111316", color: "#F1F3F5" }}>
@@ -28365,7 +28465,7 @@ function SectorPage({
   proveedores, onChangeProveedores, gastosFijosPlantillas, onChangeGastosFijosPlantillas,
   bibliotecaMarketing, onChangeBibliotecaMarketing, contenidoMarketing, onChangeContenidoMarketing,
   deudas, onChangeDeudas, notasAnotador, onChangeNotasAnotador,
-  ml, abrirML = 0, onMLAbierto,
+  ml, abrirML = 0, onMLAbierto, accesosSectores = {},
 }) {
   const tabs = (SECTOR_SUBPAGES[sector.id] || [{ id: "tareas", label: "Tareas" }]).filter((t) => !t.soloAdmin || isAdmin);
   const [subpage, setSubpage] = useState(tabs[0].id);
@@ -28436,9 +28536,13 @@ function SectorPage({
   // de Fábrica queda encerrado en Fábrica — no puede ver ni abrir ningún otro
   // sector, ni siquiera de solo lectura. El resto de los sectores conserva el
   // acceso ampliado de arriba.
-  const restringidoAFabrica = session?.role === "sector" && session.sectorId === "fabrica";
-  if (restringidoAFabrica && sector.id !== "fabrica") {
-    return <SinAccesoSector nombre={sector.name} motivo="Tu usuario de Fábrica solo puede ver y trabajar dentro de Fábrica." onBack={onBack} />;
+  // Desde el 11/12/2026 Facundo elige a mano a qué sectores entra cada uno
+  // (Ajustes › Usuarios). Sin nada cargado sigue la regla de antes.
+  if (session?.role === "sector" && sector.id !== "administracion" && !puedeEntrarSector(session, accesosSectores, sector.id)) {
+    const motivo = accesoAMano(session, accesosSectores)
+      ? "El administrador no te habilitó este sector. Si lo necesitás, pedíselo."
+      : "Tu usuario de Fábrica solo puede ver y trabajar dentro de Fábrica.";
+    return <SinAccesoSector nombre={sector.name} motivo={motivo} onBack={onBack} />;
   }
   // Administración es solo para administradores: nadie más entra, ni a mirar.
   if (sector.id === "administracion" && !isAdmin) {
@@ -30852,6 +30956,19 @@ function Style() {
       .dg-fab-coloca { border-left-color:var(--dg-estado-grabado); }
       .dg-fab-retira { border-left:4px solid var(--dg-verde-retira); }
       .dg-fab-terminado { box-shadow: 0 0 0 2px var(--dg-success); }
+      .dg-room-sin-permiso { filter:grayscale(.85); opacity:.5; }
+      .dg-permisos-lista { display:grid; gap:10px; }
+      .dg-permisos-fila { border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:var(--dg-r-control, 8px); padding:10px 12px; display:grid; gap:8px; }
+      .dg-permisos-quien { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; }
+      .dg-permisos-quien strong { font-size:15px; }
+      .dg-permisos-quien > span { font-size:12.5px; color:var(--dg-text-dim); }
+      .dg-permisos-tag { font-size:11.5px; color:var(--dg-text-dim); border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:4px; padding:1px 6px; }
+      .dg-permisos-volver { font-size:11.5px; color:var(--dg-warning); background:none; border:1px solid var(--dg-warning); border-radius:4px; padding:1px 7px; cursor:pointer; }
+      .dg-permisos-chips { display:flex; flex-wrap:wrap; gap:6px; }
+      .dg-permiso-chip { display:inline-flex; align-items:center; gap:5px; min-height:34px; padding:4px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.18); background:transparent; color:var(--dg-text-dim); font-size:13.5px; cursor:pointer; text-decoration:line-through; text-decoration-color:rgba(var(--dg-line-rgb),.4); }
+      .dg-permiso-on { background:rgba(var(--dg-success-rgb),.14); border-color:var(--dg-success); color:var(--dg-text); font-weight:600; text-decoration:none; }
+      .dg-permiso-chip:focus-visible, .dg-permisos-volver:focus-visible { outline:2px solid var(--dg-accent); outline-offset:2px; }
+      .dg-permisos-nada { font-size:12.5px; color:var(--dg-danger); font-weight:600; }
       .dg-fab-terminado .dg-fab-zona-datos { background: rgba(var(--dg-success-rgb),0.06); }
 
       /* Sin overflow:hidden: recortaba el menú de los tres puntitos (12/11/2026). */
