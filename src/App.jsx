@@ -7970,6 +7970,100 @@ function motivoDemoraFabrica(p) {
   return `frenado hace ${d == null ? "varios" : d}d sin avanzar`;
 }
 
+// ===== EMBALAJE Y FUNCIONES EN LA TARJETA DEL TALLER (11/12/2026) ==========
+// Facundo aprobó la maqueta: que no se pueda confundir el cajón de madera del
+// interior con el embalaje reforzado (solo Flex), y las funciones escritas
+// completas, una por renglón, con su aclaración.
+function embalajeTaller(p) {
+  if (esEnvioInterior(p)) return "cajon";
+  if (p?.metodo === "Envío flex") return "reforzado";
+  return "comun";
+}
+function claseSalidaTaller(p) { return p?.metodo === "Envío" ? "envio" : p?.metodo === "Retira" ? "retira" : "otro"; }
+function FranjaEmbalaje({ pedido: p }) {
+  const e = embalajeTaller(p);
+  if (e === "cajon") {
+    const t = tipoInterior(p);
+    const donde = t === "domicilio" ? "a domicilio" : t === "sucursal" ? (vaPorOtroTransporte(p) ? "retira en el transporte" : "retira en sucursal") : "";
+    return (
+      <div className="dg-emb dg-emb-cajon">
+        <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true"><rect x="2" y="4" width="22" height="18" rx="1.5" fill="none" stroke="currentColor" strokeWidth="2.2" /><path d="M2 10h22M2 16h22M9 4v18M17 4v18" stroke="currentColor" strokeWidth="1.6" /></svg>
+        <div><strong>CAJÓN DE MADERA</strong><span>Interior · {nombreTransporte(p)}{donde ? `, ${donde}` : ""}</span></div>
+      </div>
+    );
+  }
+  if (e === "reforzado") {
+    return (
+      <div className="dg-emb dg-emb-reforzado">
+        <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true"><rect x="3" y="5" width="20" height="16" rx="1.5" fill="none" stroke="currentColor" strokeWidth="2.2" /><rect x="6.5" y="8.5" width="13" height="9" rx="1" fill="none" stroke="currentColor" strokeWidth="1.8" /></svg>
+        <div><strong>EMBALAJE REFORZADO</strong><span>Flex · lo lleva otro transporte</span></div>
+      </div>
+    );
+  }
+  return <div className={`dg-emb dg-emb-comun dg-emb-${claseSalidaTaller(p)}`}>Embalaje común · <b>{p?.metodo || "sin método"}</b></div>;
+}
+// La etiqueta corta para la tabla del día.
+function EtiquetaEmbalaje({ pedido: p }) {
+  const e = embalajeTaller(p);
+  if (e === "cajon") return <span className="dg-emb-pill dg-emb-pill-cajon">CAJÓN · INTERIOR</span>;
+  if (e === "reforzado") return <span className="dg-emb-pill dg-emb-pill-reforzado">REFORZADO · FLEX</span>;
+  const c = claseSalidaTaller(p);
+  return <span className={`dg-emb-pill dg-emb-pill-${c}`}>{c === "otro" ? (p?.metodo || "—") : c === "envio" ? "ENVÍO" : "RETIRA"}</span>;
+}
+function funcionesDetalladas(p) {
+  const l = [];
+  if (p?.touch === "Doble touch (frontal + perimetral)") l.push({ t: "Doble touch", d: "Frontal y perimetral" });
+  else if (p?.touch === "Touch") l.push({ t: "Touch", d: "Un botón frontal" });
+  if (pedidoTieneDesempanante(p)) {
+    const n = Number(p?.desempCantidad) > 1 ? ` · ${p.desempCantidad} paneles` : "";
+    l.push(pedidoTipoDesempanante(p) === "Touch"
+      ? { t: `Desempañante con touch${n}`, d: "Se prende con su propio botón" }
+      : { t: `Desempañante a 220 V${n}`, d: "Sin botón: va directo a la corriente" });
+  }
+  if (p?.horaTemp === "Hora y Temperatura") l.push({ t: "Hora y temperatura" });
+  if (p?.bluetooth && p.bluetooth !== "No" && p.bluetooth !== "Sin Bluetooth") l.push({ t: String(p.bluetooth).replace(/^Bluetooth (\d)/, "Bluetooth con $1") });
+  if (p?.pulido === "Sí") l.push({ t: "Pulido" });
+  return l;
+}
+const COLOR_TONO = { "Cálida": "#FFB85C", "Fría": "#DDEBFF", "Neutra": "#FFF3D6", "3 tonos": "linear-gradient(90deg,#FFB85C,#FFF3D6,#DDEBFF)" };
+function sinLuzTaller(p) { return /sin\s*led|sin\s*luz/i.test(String(p?.tono || "")); }
+function TonoTaller({ pedido: p }) {
+  const t = String(p?.tono || "").trim();
+  if (sinLuzTaller(p)) return <div className="dg-tono-luz dg-tono-sin">Sin luz</div>;
+  if (!t) return <div className="dg-tono-luz dg-tono-falta">Luz: falta el tono</div>;
+  return <div className="dg-tono-luz"><i style={{ background: COLOR_TONO[t] || "var(--dg-text-dim)" }} />{t === "3 tonos" ? "Luz de 3 tonos" : `Luz ${t.toLowerCase()}`}</div>;
+}
+function FuncionesTaller({ pedido: p }) {
+  const l = funcionesDetalladas(p);
+  return (
+    <div className="dg-lleva-bloque">
+      <TonoTaller pedido={p} />
+      {l.length ? (
+        <ul className="dg-lleva">
+          {l.map((f) => (
+            <li key={f.t}><span className="dg-lleva-ck" aria-hidden="true"><Check size={13} /></span><div><b>{f.t}</b>{f.d && <span>{f.d}</span>}</div></li>
+          ))}
+        </ul>
+      ) : <p className="dg-lleva-nada">{sinLuzTaller(p) ? "Sin funciones." : "Solo luz, sin funciones."}</p>}
+    </div>
+  );
+}
+// Un dibujo chico de la forma, al lado de la medida.
+function FormaDibujo({ pedido: p }) {
+  const f = String(p?.forma || "").toLowerCase();
+  const a = Number(p?.ancho) || 1, h = Number(p?.alto) || 1;
+  const k = 30 / Math.max(a, h);
+  const w = Math.max(12, Math.round(a * k)), hh = Math.max(12, Math.round(h * k));
+  let forma;
+  if (/redond|circ/.test(f)) forma = <circle cx={w / 2 + 2} cy={hh / 2 + 2} r={Math.min(w, hh) / 2} />;
+  else if (/oval/.test(f)) forma = <ellipse cx={w / 2 + 2} cy={hh / 2 + 2} rx={w / 2} ry={hh / 2} />;
+  else if (/pastill/.test(f)) forma = <rect x="2" y="2" width={w} height={hh} rx={Math.min(w, hh) / 2} />;
+  else if (/capilla/.test(f)) forma = <path d={hh >= w ? `M2 ${hh + 2} V${w / 2 + 2} A${w / 2} ${w / 2} 0 0 1 ${w + 2} ${w / 2 + 2} V${hh + 2} Z` : `M2 2 H${w - hh / 2 + 2} A${hh / 2} ${hh / 2} 0 0 1 ${w - hh / 2 + 2} ${hh + 2} H2 Z`} />;
+  else if (/curv|soft|org/.test(f)) forma = <rect x="2" y="2" width={w} height={hh} rx={Math.min(w, hh) / 4} />;
+  else forma = <rect x="2" y="2" width={w} height={hh} rx="1" />;
+  return <svg className="dg-forma-dibujo" width={w + 4} height={hh + 4} viewBox={`0 0 ${w + 4} ${hh + 4}`} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.4">{forma}</svg>;
+}
+// ===== FIN EMBALAJE Y FUNCIONES =============================================
 function FranjaInterior() {
   return (
     <div className="dg-fab-interior-franja">
@@ -21171,7 +21265,7 @@ function TurnosPanel({ turnos, onChange, pasos, auditoria, session, isAdmin, sec
               <div className="dg-section-header"><ClipboardList size={14} /> De la lista de hoy, sin terminar ({faltanDeHoy.reduce((t, x) => t + x.unidades, 0)})</div>
               <ul>
                 {faltanDeHoy.map((x) => (
-                  <li key={x.id}><b>#{x.orden}</b> {x.unidades > 1 ? `${x.unidades} × ` : ""}{x.medida} · {x.cliente} <span>{x.estado}</span></li>
+                  <li key={x.id}><b>#{x.orden}</b> {x.unidades > 1 ? `${x.unidades}u. ` : ""}{x.medida} · {x.cliente} <span>{x.estado}</span></li>
                 ))}
               </ul>
             </div>
@@ -22429,7 +22523,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     const menuOpen = menuAbierto === p.id;
     return (
       <div className={`dg-fab-card dg-fab-${entrega.clase} ${terminado ? "dg-fab-terminado" : ""} ${menuOpen ? "dg-fab-card-menu" : ""}`} key={totalUnidadesPedido > 1 ? `${p.id}-${unidad}` : p.id}>
-        {esEnvioInterior(p) && <FranjaInterior />}
+        <FranjaEmbalaje pedido={p} />
         <div className="dg-fab-zona-datos">
           {totalUnidadesPedido > 1 && (
             <div className="dg-fab-unidad-badge">Unidad {unidad} de {totalUnidadesPedido}</div>
@@ -22441,17 +22535,14 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
           </div>
 
           <div className="dg-fab-medida">
+            <FormaDibujo pedido={p} />
             <MedidaGrande p={p} />
-            {Number(p.cant) > 1 && totalUnidadesPedido <= 1 && <span className="dg-fab-cant">× {p.cant}</span>}
+            {Number(p.cant) > 1 && totalUnidadesPedido <= 1 && <span className="dg-fab-cant">{p.cant}u.</span>}
           </div>
 
-          <div className="dg-fab-linea">{p.forma} · {p.tipo} · <span className="dg-fab-tono">{p.tono || "—"}</span> · <span className="dg-fab-proceso" style={{ color: procesoInfo?.color }}>{procesoInfo?.label || "Simple"}</span></div>
+          <div className="dg-fab-linea">{p.forma} · {p.tipo} · <span className="dg-fab-proceso" style={{ color: procesoInfo?.color }}>{procesoInfo?.label || "Simple"}</span></div>
 
-          {funciones.length > 0 && (
-            <div className="dg-fab-funciones">
-              {funciones.map((f, i) => (<span className="dg-fab-func" key={i}>{f.label}</span>))}
-            </div>
-          )}
+          <FuncionesTaller pedido={p} />
 
           {/* «Ojo con»: todo lo que hay que leer, junto (11/12/2026). Si no hay nada, no se ve. */}
           <div className="dg-fab-ojo"><CambioTrasVerificarTaller pedido={p} /><AclaracionesDelPedido pedido={p} cuales={["aclaracionTaller"]} />{observaciones && <div className="dg-fab-obs"><span>Observaciones</span> {observaciones}</div>}<VerPlanos pedido={p} /></div>
@@ -22635,7 +22726,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     ];
     return (
       <div className={`dg-fab-card dg-fab-multi dg-fab-${entrega.clase} ${terminado ? "dg-fab-terminado" : ""} ${menuOpen ? "dg-fab-card-menu" : ""}`} key={claveTarjeta}>
-        {esEnvioInterior(p) && <FranjaInterior />}
+        <FranjaEmbalaje pedido={p} />
         <button type="button" className={`dg-fab-multi-head ${abierto ? "dg-fab-multi-abierto" : ""}`} onClick={() => toggleMulti(claveTarjeta)}>
           <ChevronRight size={16} className="dg-fab-multi-chevron" />
           <div className="dg-fab-multi-htxt">
@@ -22648,11 +22739,11 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
               <strong>{medidaEspejo(p)}</strong>
               <span>{p.forma} · {p.tipo}</span>
               {p.tono && <span>tono {p.tono}</span>}
-              <span className="dg-fab-multi-l2-cant">× {cant}</span>
+              <span className="dg-fab-multi-l2-cant">{cant}u.</span>
               {procesoInfo && <span style={{ color: procesoInfo.color }}>{procesoInfo.label}</span>}
               <span style={{ color: entrega.color }}>{p.metodo}</span>
               {(funciones.length > 0 || observaciones) && (
-                <span className="dg-fab-multi-l2-esp">{[...funciones.map((f) => f.label), observaciones].filter(Boolean).join(" · ")}</span>
+                <span className="dg-fab-multi-l2-esp">{[...funcionesDetalladas(p).map((f) => f.t), observaciones].filter(Boolean).join(" · ")}</span>
               )}
             </div>
           </div>
@@ -22661,13 +22752,12 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
         {abierto && (
           <div className="dg-fab-multi-body">
             <div className="dg-fab-medida dg-fab-multi-medida">
+              <FormaDibujo pedido={p} />
               <MedidaGrande p={p} />
-              <span className="dg-fab-cant">× {cant}</span>
+              <span className="dg-fab-cant">{cant}u.</span>
             </div>
-            <div className="dg-fab-linea">{p.forma} · {p.tipo} · <span className="dg-fab-tono">{p.tono || "—"}</span> · <span className="dg-fab-proceso" style={{ color: procesoInfo?.color }}>{procesoInfo?.label || "Simple"}</span> · <span className="dg-fab-entrega" style={{ "--ec": entrega.color }}>{p.metodo}</span></div>
-            {funciones.length > 0 && (
-              <div className="dg-fab-funciones">{funciones.map((f, i) => (<span className="dg-fab-func" key={i}>{f.label}</span>))}</div>
-            )}
+            <div className="dg-fab-linea">{p.forma} · {p.tipo} · <span className="dg-fab-proceso" style={{ color: procesoInfo?.color }}>{procesoInfo?.label || "Simple"}</span> · <span className="dg-fab-entrega" style={{ "--ec": entrega.color }}>{p.metodo}</span></div>
+            <FuncionesTaller pedido={p} />
             {/* «Ojo con»: todo lo que hay que leer, junto (11/12/2026). Si no hay nada, no se ve. */}
           <div className="dg-fab-ojo"><CambioTrasVerificarTaller pedido={p} /><AclaracionesDelPedido pedido={p} cuales={["aclaracionTaller"]} />{observaciones && <div className="dg-fab-obs"><span>Observaciones</span> {observaciones}</div>}<VerPlanos pedido={p} /></div>
           <LinksOrdenPapel pedido={p} />
@@ -23017,6 +23107,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                     </td>
                                     <td className="dg-tdia-orden">
                                       <button type="button" className="dg-tdia-orden-btn" onClick={(ev) => irATarjeta(ev, x)} title="Ir a la tarjeta de este espejo">#{p.orden}</button>
+                                      <EtiquetaEmbalaje pedido={p} />
                                       {esUrgente(p) && <span className="dg-pedido-flag">{p.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}
                                       {x.estadoQuieto === "hecho" && <span className="dg-tdia-hecho" title={etiquetaQuietaTaller(p)}>HECHO</span>}
                                       {x.estadoQuieto === "embalar" && <span className="dg-tdia-hecho" title="Armado, falta embalar">ARMADO</span>}
@@ -23024,12 +23115,12 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                       {aclaracionDe(p, "aclaracionTaller") && <span className="dg-tdia-aclaracion" title={p.aclaracionTaller}>NOTA</span>}
                                       {fotosPlanoDe(p).length > 0 && <span className="dg-tdia-aclaracion dg-tdia-plano" title="Tiene foto de los planos">PLANO</span>}
                                     </td>
-                                    <td className="dg-num">{x.unidades > 1 ? `${x.unidades}${x.partes > 1 ? ` de ${x.total}` : ""}` : "1"}</td>
+                                    <td className="dg-num">{x.unidades > 1 ? `${x.unidades}u.${x.partes > 1 ? ` de ${x.total}` : ""}` : "1u."}</td>
                                     <td className="dg-num dg-tdia-medida">{medidaEspejo(p, { cm: false })}</td>
                                     <td>{p.forma || <span className="dg-tdia-falta">—</span>}</td>
                                     <td>{p.tono || <span className="dg-tdia-falta">—</span>}</td>
                                     <td className="dg-tdia-proceso" style={{ color: colorProc }}>{(proc?.label || "Simples").replace(/s$/, "")}</td>
-                                    <td className="dg-tdia-funcs">{funcs.length ? funcs.map((f) => f.label).join(" · ") : <span className="dg-tdia-falta">—</span>}</td>
+                                    <td className="dg-tdia-funcs">{funcionesDetalladas(p).length ? <span className="dg-tdia-fchips">{funcionesDetalladas(p).map((f) => <span key={f.t}>{f.t}</span>)}</span> : <span className="dg-tdia-falta">{sinLuzTaller(p) ? "Sin luz" : "Solo luz"}</span>}</td>
                                     <td className="dg-tdia-grabado">{medidaGrabado(p)}</td>
                                   </tr>
                                   {abierta && (
@@ -30725,10 +30816,41 @@ function Style() {
       .dg-fab-interior .dg-fab-entrega { color:var(--dg-interior); font-weight:800; }
       .dg-fab-btn-interior { background:var(--dg-interior) !important; color:var(--dg-on-interior) !important; border-color:var(--dg-interior) !important; }
       .dg-flag-interior { background:var(--dg-interior) !important; color:var(--dg-on-interior) !important; }
-      .dg-fab-flex { border-left-color:rgb(var(--dg-flex-rgb)); }
-      .dg-fab-envio { border-left-color:var(--dg-accent); }
+      .dg-fab-flex { border:3px dashed var(--dg-flex); }
+      .dg-fab-envio { border-left:4px solid var(--dg-fucsia); }
+      .dg-app { --dg-fucsia:#F26BC1; --dg-verde-retira:#3DD6B0; --dg-on-flex:#2A1A00; }
+      .dg-app[data-theme="light"] { --dg-fucsia:#B0307F; --dg-verde-retira:#1A6B53; --dg-on-flex:#FFFFFF; }
+      .dg-emb { display:flex; align-items:center; gap:10px; padding:9px 13px; border-radius:calc(var(--dg-r-tarjeta) - 1px) calc(var(--dg-r-tarjeta) - 1px) 0 0; }
+      .dg-emb svg { flex:none; }
+      .dg-emb strong { display:block; font-size:14.5px; font-weight:800; letter-spacing:.03em; }
+      .dg-emb span { display:block; font-size:12.5px; opacity:.92; }
+      .dg-emb-cajon { background:var(--dg-interior); color:var(--dg-on-interior); }
+      .dg-emb-reforzado { background:repeating-linear-gradient(135deg, var(--dg-flex) 0 12px, color-mix(in srgb, var(--dg-flex) 80%, #000) 12px 24px); color:var(--dg-on-flex); }
+      .dg-emb-comun { font-size:12.5px; color:var(--dg-text-dim); background:var(--dg-surface-2); border-bottom:1px solid rgba(var(--dg-line-rgb),.14); padding:6px 13px; }
+      .dg-emb-comun.dg-emb-envio { color:var(--dg-fucsia); background:color-mix(in srgb, var(--dg-fucsia) 10%, var(--dg-surface)); }
+      .dg-emb-comun.dg-emb-retira { color:var(--dg-verde-retira); background:color-mix(in srgb, var(--dg-verde-retira) 10%, var(--dg-surface)); }
+      .dg-emb-pill { display:inline-block; margin-left:6px; font-size:10.5px; font-weight:800; letter-spacing:.03em; padding:2px 6px; border-radius:4px; white-space:nowrap; vertical-align:middle; }
+      .dg-emb-pill-cajon { background:var(--dg-interior); color:var(--dg-on-interior); }
+      .dg-emb-pill-reforzado { background:var(--dg-flex); color:var(--dg-on-flex); }
+      .dg-emb-pill-envio { color:var(--dg-fucsia); border:1px solid var(--dg-fucsia); }
+      .dg-emb-pill-retira { color:var(--dg-verde-retira); border:1px solid var(--dg-verde-retira); }
+      .dg-emb-pill-otro { color:var(--dg-text-dim); border:1px solid rgba(var(--dg-line-rgb),.14); font-weight:600; }
+      .dg-forma-dibujo { flex:none; color:var(--dg-text); margin-right:2px; }
+      .dg-lleva-bloque { margin-top:8px; }
+      .dg-tono-luz { display:inline-flex; align-items:center; gap:7px; font-weight:600; font-size:14.5px; }
+      .dg-tono-luz i { width:13px; height:13px; border-radius:50%; display:inline-block; box-shadow:0 0 0 1px rgba(var(--dg-line-rgb),.3); }
+      .dg-tono-sin { color:var(--dg-danger); font-weight:800; }
+      .dg-tono-falta { color:var(--dg-warning); }
+      .dg-lleva { list-style:none; margin:8px 0 0; padding:0; display:grid; gap:5px; }
+      .dg-lleva li { display:grid; grid-template-columns:20px minmax(0,1fr); gap:8px; align-items:start; background:var(--dg-surface-2); border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:var(--dg-r-control, 6px); padding:6px 9px; }
+      .dg-lleva b { display:block; font-size:14.5px; font-weight:700; }
+      .dg-lleva li span:not(.dg-lleva-ck) { display:block; font-size:12.5px; color:var(--dg-text-dim); }
+      .dg-lleva-ck { width:19px; height:19px; border-radius:4px; background:var(--dg-accent); color:var(--dg-on-accent); display:grid; place-items:center; margin-top:1px; }
+      .dg-lleva-nada { margin:6px 0 0; font-size:13.5px; color:var(--dg-text-dim); }
+      .dg-tdia-fchips { display:flex; flex-wrap:wrap; gap:4px; }
+      .dg-tdia-fchips span { font-size:12px; border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:4px; padding:1px 6px; white-space:nowrap; }
       .dg-fab-coloca { border-left-color:var(--dg-estado-grabado); }
-      .dg-fab-retira { border-left-color: rgba(var(--dg-line-rgb),0.15); }
+      .dg-fab-retira { border-left:4px solid var(--dg-verde-retira); }
       .dg-fab-terminado { box-shadow: 0 0 0 2px var(--dg-success); }
       .dg-fab-terminado .dg-fab-zona-datos { background: rgba(var(--dg-success-rgb),0.06); }
 
@@ -30962,17 +31084,17 @@ function Style() {
         font-size:13px; padding:9px 10px; border-radius:var(--dg-r-control); cursor:pointer; text-align:left; font-family:'Jost',sans-serif; white-space:nowrap; }
       .dg-fab-menu button:hover { background: rgba(var(--dg-line-rgb),0.06); }
       .dg-fab-menu-danger { color:var(--dg-danger) !important; }
-      .dg-fab-menu-sep { height:1px; margin:4px 6px; background:var(--dg-line); }
+      .dg-fab-menu-sep { height:1px; margin:4px 6px; background:rgba(var(--dg-line-rgb),.14); }
       .dg-fab-menu-sep:first-child { display:none; }
       .dg-fab-ojo { display:grid; gap:6px; margin:8px 0 2px; padding:8px 10px; border-left:3px solid var(--dg-warning); border-radius:var(--dg-r-detalle, 4px); background:rgba(var(--dg-warning-rgb),.08); }
       .dg-fab-ojo:empty { display:none; }
       .dg-fab-ojo > * { margin:0 !important; }
       .dg-afuera-subs { display:flex; flex-wrap:wrap; gap:6px; margin:-4px 0 12px; }
-      .dg-afuera-subs button { display:inline-flex; align-items:center; gap:6px; padding:6px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid var(--dg-line); border-left:3px solid var(--pc); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
+      .dg-afuera-subs button { display:inline-flex; align-items:center; gap:6px; padding:6px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); border-left:3px solid var(--pc); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
       .dg-afuera-subs button small { font-weight:700; color:var(--dg-text-faint); }
       .dg-afuera-subs .dg-afuera-sub-on { background:var(--dg-surface-2); color:var(--dg-text); border-color:var(--pc); }
       .dg-hist-tabs { display:inline-flex; gap:4px; }
-      .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid var(--dg-line); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
+      .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
       .dg-hist-tabs .dg-hist-tab-on { background:var(--dg-surface-2); color:var(--dg-text); border-color:var(--dg-accent); }
       .dg-turno-faltan ul { list-style:none; margin:6px 0 0; padding:0; display:grid; gap:6px; }
       .dg-turno-faltan li { font-size:13.5px; }
@@ -31450,7 +31572,7 @@ function Style() {
       .dg-agenda-pagando td { background:rgba(var(--dg-success-rgb),.08); white-space:normal; }
       .dg-agenda-pago-caja { display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:12.5px; }
       .dg-agenda-pago-monto { display:inline-flex; align-items:center; gap:6px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.3px; color:var(--dg-text-dim); }
-      .dg-agenda-pago-monto input { width:120px; padding:5px 7px; font-size:12px; text-align:right; border:1px solid var(--dg-line); border-radius:var(--dg-r-detalle); background:var(--dg-bg); color:var(--dg-text); font-family:'JetBrains Mono', monospace; }
+      .dg-agenda-pago-monto input { width:120px; padding:5px 7px; font-size:12px; text-align:right; border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:var(--dg-r-detalle); background:var(--dg-bg); color:var(--dg-text); font-family:'JetBrains Mono', monospace; }
 
       /* ---- Resumen de la agenda ---- */
       .dg-agenda-barra { height:9px; border-radius:99px; background:rgba(var(--dg-line-rgb),.14); overflow:hidden; margin:10px 0 2px; }
