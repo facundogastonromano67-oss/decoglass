@@ -689,6 +689,17 @@ const TALLER_PESTANAS = [
   { id: "bisel_pedidos", label: "Biselados pedidos", cola: "bisel_pedidos", color: "var(--dg-estado-biseladora)" },
 ];
 const infoPestana = (id) => TALLER_PESTANAS.find((x) => x.id === id);
+// Las cuatro de lo que está afuera o por salir van juntas en «Afuera»
+// (11/12/2026, Facundo: «ni las usan ellos las pestañas»).
+const PESTANAS_AFUERA = ["mandar_grabar", "en_grabado", "bisel_sin_pedir", "bisel_pedidos"];
+function pestanasConAfuera(pestanas) {
+  const lista = [];
+  (pestanas || []).forEach((t) => {
+    if (!PESTANAS_AFUERA.includes(t.id)) lista.push(t);
+    else if (!lista.some((x) => x.id === "afuera")) lista.push({ id: "afuera", label: "Afuera", color: "var(--dg-text-dim)", subs: PESTANAS_AFUERA.map(infoPestana) });
+  });
+  return lista;
+}
 // ===== EL ORDEN DE FÁBRICA, A MANO (20/11/2026) ==============================
 // Facundo: «necesito poder de orden: el orden de las pestañas, agregar espejos
 // en las listas como yo quiera (que embalen 2 de interior, que armen 2
@@ -754,6 +765,71 @@ function conDiasDeSumados(plan, orden, hoyIso, estaTrabado = () => false) {
 // Las listas que se pueden sumar a un día de Pedidos Simples.
 const LISTAS_PARA_SUMAR = ["int_embalar", "esm_armar", "esm_cortar"];
 const esPestanaDeArmar = (id) => infoPestana(id)?.cola === "armar";
+// ===== VUELTAS E INTERIOR SOLOS A UN DÍA (11/12/2026) =========================
+// Facundo: lo que vuelve del grabador (o de la biseladora) esperaba 15 días en
+// «Esm. p/armar», una lista sin día. Ahora la app lo suma sola al primer día
+// de Simples con lugar: hasta 3 por día, pero los espejos de un mismo cliente
+// van juntos aunque pasen de 3. Lo del interior para embalar va al sábado.
+// Usa los mismos «sumados» que «Mandar a una lista». Si alguien lo saca de un
+// día a mano, la app no lo vuelve a poner (orden.autoNo).
+const TOPE_VUELTAS_DIA = 3;
+const SUMADOS_AUTOMATICOS = ["esm_armar", "int_embalar"];
+let ORDEN_FABRICA_LEIDO = false;
+function marcarOrdenFabricaLeido() { ORDEN_FABRICA_LEIDO = true; }
+function claveClienteVuelta(p) {
+  if (p?.grupoId) return "g:" + p.grupoId;
+  const c = String(p?.cliente || "").trim().toLowerCase();
+  return c ? "c:" + c : "i:" + p?.id;
+}
+function fechaVuelta(p) { return String(p?.grabadoRegresoFecha || p?.biseladoRegresoFecha || p?.pedidoVerificadoFecha || p?.fecha || ""); }
+function sabadoDesde(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const f = new Date(y, m - 1, d);
+  while (f.getDay() !== 6) f.setDate(f.getDate() + 1);
+  return isoLocal(f);
+}
+function repartoAutomaticoSumados(pedidos, orden, hoyIso, trabas = {}) {
+  const primero = primerDiaTaller(hoyIso);
+  const sumados = {};
+  Object.entries(orden?.sumados || {}).forEach(([k, l]) => { if ((k.split("|")[1] || "") >= hoyIso) sumados[k] = Array.isArray(l) ? [...l] : []; });
+  const no = new Set(orden?.autoNo || []);
+  const fechaDe = new Map();
+  Object.entries(sumados).forEach(([k, l]) => { if (k.startsWith("simples|")) l.forEach((x) => { if (x && x.id) fechaDe.set(x.id, k.split("|")[1]); }); });
+  const vivos = (pedidos || []).filter((p) => p && p.id && p.estado !== "Cancelado" && p.estado !== "Sin pasar a fábrica" && !pedidoEstaListo(p));
+  const candidatos = (desde) => vivos.filter((p) => pestanaTaller(p) === desde && !fechaDe.has(p.id) && !no.has(p.id));
+  const agregados = [];
+  const poner = (fecha, p, desde) => {
+    const k = claveSumados("simples", fecha);
+    sumados[k] = [...(sumados[k] || []), { id: p.id, desde, auto: true }];
+    fechaDe.set(p.id, fecha);
+    agregados.push({ id: p.id, fecha, desde });
+  };
+  const unidades = (p) => Math.max(1, Number(p.cant) || 1);
+  const porId = new Map(vivos.map((p) => [p.id, p]));
+  const usadoVueltas = (fecha) => (sumados[claveSumados("simples", fecha)] || [])
+    .filter((x) => x.desde === "esm_armar").reduce((t, x) => t + (porId.has(x.id) ? unidades(porId.get(x.id)) : 1), 0);
+  // Hoy, si ya está trabado, no recibe nada nuevo (es la lista que se entregó).
+  const hoyTrabado = trabas?.[claveTraba("simples", primero)]?.estado === "trabada";
+  const dias = proximosDiasTaller(hoyIso, 40).filter((f) => !(f === primero && hoyTrabado));
+  // Vueltas del grabador y la biseladora, por cliente, la más vieja primero.
+  const grupos = new Map();
+  candidatos("esm_armar").sort((a, b) => fechaVuelta(a).localeCompare(fechaVuelta(b)) || (Number(a.orden) || 0) - (Number(b.orden) || 0))
+    .forEach((p) => { const k = claveClienteVuelta(p); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
+  grupos.forEach((lista, k) => {
+    // Si otro espejo del mismo cliente ya tiene día (de hoy en adelante), va con él.
+    const hermano = vivos.find((q) => claveClienteVuelta(q) === k && fechaDe.has(q.id) && dias.includes(fechaDe.get(q.id)));
+    const tam = lista.reduce((t, p) => t + unidades(p), 0);
+    const fecha = hermano ? fechaDe.get(hermano.id)
+      : dias.find((f) => { const u = usadoVueltas(f); return u === 0 || u + tam <= TOPE_VUELTAS_DIA; });
+    if (fecha) lista.forEach((p) => poner(fecha, p, "esm_armar"));
+  });
+  // Interior para embalar: al sábado (hoy si es sábado).
+  const sabado = sabadoDesde(primero);
+  candidatos("int_embalar").forEach((p) => poner(sabado, p, "int_embalar"));
+  if (!agregados.length) return null;
+  return { sumados, agregados };
+}
+// ===== FIN VUELTAS E INTERIOR SOLOS A UN DÍA ==================================
 // En qué pestaña cae cada pedido.
 function pestanaTaller(pedido) {
   if (esperaEmbalajeInterior(pedido)) return "int_embalar";
@@ -2387,7 +2463,7 @@ function App() {
       "envios-logistica": setEnviosLogistica,
       "trabas-taller": (v) => setTrabasTaller(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
       "orden-salidas": (v) => setOrdenSalidas(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
-      "orden-fabrica": (v) => setOrdenFabrica(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
+      "orden-fabrica": (v) => { marcarOrdenFabricaLeido(); setOrdenFabrica(v && typeof v === "object" && !Array.isArray(v) ? v : {}); },
       "empleados-sueldo": setEmpleadosSueldo,
       "liquidaciones-sueldo": setLiquidaciones,
       // Se MEZCLA con lo que ya hay: si pisara, se perderían las acciones que
@@ -2826,6 +2902,7 @@ function App() {
       const of = await storage.get("orden-fabrica", true);
       const leido = of ? JSON.parse(of.value) : {};
       setOrdenFabrica(leido && typeof leido === "object" && !Array.isArray(leido) ? leido : {});
+      marcarOrdenFabricaLeido();
     } catch (e) { setOrdenFabrica({}); }
     try {
       let reclamosGuardados = await reclamosStore.getAll();
@@ -20394,6 +20471,50 @@ function textoDelParte(turno, pasos, hecho) {
 // El panel de tareas que se abre desde el botón redondo, igual que el chat.
 // Sirve para ir tildando mientras trabajan en cualquier pantalla, sin tener
 // que volver a «Mi turno».
+// En qué está cada paso de un espejo (o de las unidades de una fila).
+function estadoCasillasTaller(p, indices) {
+  const cant = Math.max(1, Number(p?.cant) || 1);
+  const sePuede = pedidoListaFabrica(p) === "armar";
+  if (cant > 1) {
+    const unids = unidadesDePedido(p);
+    const idx = (indices && indices.length ? indices : unids.map((_, i) => i)).filter((i) => unids[i]);
+    const total = idx.length || 1;
+    return PRODUCCION_PASOS.map((paso, k) => ({
+      id: paso.id, label: paso.label, total, indices: idx,
+      hechos: idx.filter((i) => unidadPasosCompletados(unids[i]) > k).length,
+      puede: sePuede && idx.some((i) => unidadPasosCompletados(unids[i]) === k),
+    }));
+  }
+  const c = pedidoEstaListo(p) ? PRODUCCION_PASOS.length : pasosProduccionCompletados(p);
+  return PRODUCCION_PASOS.map((paso, k) => ({ id: paso.id, label: paso.label, total: 1, hechos: c > k ? 1 : 0, puede: sePuede && c === k }));
+}
+const LETRA_PASO = { cortado: "C", armado: "A", embalado: "E" };
+function CasillasTaller({ pasos, canEdit, onMarcar }) {
+  return (
+    <div className="dg-casillas" onClick={(ev) => ev.stopPropagation()}>
+      {pasos.map((s) => {
+        const lleno = s.hechos >= s.total;
+        return (
+          <button key={s.id} type="button"
+            className={`dg-casilla ${lleno ? "dg-casilla-on" : s.hechos > 0 ? "dg-casilla-medio" : ""}`}
+            disabled={!canEdit || !s.puede}
+            onClick={() => onMarcar(s.id)}
+            title={lleno ? s.label : s.puede ? `Marcar ${s.label.toLowerCase()}` : s.label}
+            aria-label={`${s.label}${s.total > 1 ? ` ${s.hechos} de ${s.total}` : lleno ? ", hecho" : ""}`}>
+            {LETRA_PASO[s.id]}{s.total > 1 && <small>{s.hechos}/{s.total}</small>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+// Lo que queda de la lista de hoy de Simples sin terminar (para «Mi turno»).
+function pendientesDeLaListaDeHoy(pedidos, hoyIso) {
+  const dia = diaDeHoyDelPlan(planTaller(pedidos || [], hoyIso, "simples"));
+  if (!dia || dia.fecha !== primerDiaTaller(hoyIso)) return [];
+  return (dia.items || []).filter((x) => x.pedido && !pedidoEstaListo(x.pedido) && x.pedido.estado !== "Cancelado")
+    .map((x) => ({ id: x.pedido.id, orden: x.pedido.orden, cliente: x.pedido.cliente || "Sin nombre", medida: medidaEspejo(x.pedido), unidades: x.unidades || 1, estado: estadoDeEsperaTaller(x.pedido) }));
+}
 function TareasDelTurnoPanel({ pasos, turno, onToggle, onClose, soloMirando, otrosTurnos = [], onElegirTurno }) {
   const lista = Array.isArray(pasos) ? pasos : [];
   const hechas = lista.filter((p) => (turno?.tareas || {})[p.id]).length;
@@ -20948,8 +21069,11 @@ function TurnosPanel({ turnos, onChange, pasos, auditoria, session, isAdmin, sec
     cambiarAbierto({ tareas });
   };
   const escribir = (campo, valor) => cambiarAbierto({ notas: { ...(abierto.notas || {}), [campo]: valor } });
+  const faltanDeHoy = sectorId === "fabrica" ? pendientesDeLaListaDeHoy(pedidos, isoLocal(hoyLocal())) : [];
   const cerrarTurno = () => {
-    if (!window.confirm("¿Cerrás el turno? Después no se puede seguir tildando tareas.")) return;
+    const faltan = faltanDeHoy.reduce((t, x) => t + x.unidades, 0);
+    const aviso = faltan ? `De la lista de hoy quedan ${faltan} espejo${faltan === 1 ? "" : "s"} sin terminar. Si ya los hiciste, marcalos antes de cerrar.\n\n` : "";
+    if (!window.confirm(`${aviso}¿Cerrás el turno? Después no se puede seguir tildando tareas.`)) return;
     cambiarAbierto({ fin: new Date().toISOString() });
   };
 
@@ -21042,6 +21166,16 @@ function TurnosPanel({ turnos, onChange, pasos, auditoria, session, isAdmin, sec
             )}
           </div>
 
+          {faltanDeHoy.length > 0 && (
+            <div className="dg-section-card dg-turno-faltan">
+              <div className="dg-section-header"><ClipboardList size={14} /> De la lista de hoy, sin terminar ({faltanDeHoy.reduce((t, x) => t + x.unidades, 0)})</div>
+              <ul>
+                {faltanDeHoy.map((x) => (
+                  <li key={x.id}><b>#{x.orden}</b> {x.unidades > 1 ? `${x.unidades} × ` : ""}{x.medida} · {x.cliente} <span>{x.estado}</span></li>
+                ))}
+              </ul>
+            </div>
+          )}
           {automaticas.length > 0 && (
             <div className="dg-section-card dg-auto-card">
               <div className="dg-section-header"><Factory size={14} /> Lo que hay para hacer hoy</div>
@@ -21647,7 +21781,10 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
   }
   function sacarSumado(fecha, id) {
     const clave = claveSumados("simples", fecha);
-    onChangeOrdenFabrica({ ...ordenFabrica, sumados: { ...(ordenFabrica.sumados || {}), [clave]: sumadosDelDia(ordenFabrica, "simples", fecha).filter((x) => x.id !== id) } });
+    const eraAuto = sumadosDelDia(ordenFabrica, "simples", fecha).some((x) => x.id === id && x.auto);
+    const vivos = new Set(pedidos.filter((p) => !pedidoEstaListo(p) && p.estado !== "Cancelado").map((p) => p.id));
+    const autoNo = [...new Set([...(ordenFabrica.autoNo || []).filter((x) => vivos.has(x)), ...(eraAuto ? [id] : [])])];
+    onChangeOrdenFabrica({ ...ordenFabrica, autoNo, sumados: { ...(ordenFabrica.sumados || {}), [clave]: sumadosDelDia(ordenFabrica, "simples", fecha).filter((x) => x.id !== id) } });
   }
   // «Terminado»: lo saca de la lista de ese día (24/11/2026). Lo puede tocar
   // el taller. Los días que ya pasaron se limpian solos.
@@ -21718,6 +21855,22 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
   }
   // Lista por día: hoy abierto, el resto cerrado.
   const hoyTaller = isoLocal(new Date());
+  // Las vueltas del grabador y el interior entran solos a un día (11/12/2026).
+  // Solo cuando el orden de fábrica se leyó bien, para no pisarlo.
+  const firmaRepartoAuto = useRef("");
+  useEffect(() => {
+    if (!onChangeOrdenFabrica || !canEdit || !ORDEN_FABRICA_LEIDO) return;
+    const nuevo = repartoAutomaticoSumados(pedidos, ordenFabrica, hoyTaller, trabasTaller);
+    if (!nuevo) return;
+    const firma = JSON.stringify(nuevo.agregados);
+    if (firma === firmaRepartoAuto.current) return;
+    firmaRepartoAuto.current = firma;
+    onChangeOrdenFabrica({ ...ordenFabrica, sumados: nuevo.sumados });
+    if (onRegistrar) nuevo.agregados.forEach((a) => {
+      const p = pedidos.find((x) => x.id === a.id);
+      if (p) onRegistrar("La app sumó un espejo a un día", `#${p.orden} — ${p.cliente || "Sin nombre"} — ${a.desde === "int_embalar" ? "interior para embalar" : "volvió para armar"} → ${nombreDiaTaller(a.fecha, hoyTaller)}`);
+    });
+  }, [pedidos, ordenFabrica, hoyTaller, trabasTaller]); // eslint-disable-line react-hooks/exhaustive-deps
   // Los espejos sumados a mano al remito del grabador (ver AgregarAlRemitoGrabado).
   const lineasRemitoHoy = lineasRemitoGrabadoDeHoy(ordenFabrica, hoyTaller);
   const [diasAbiertos, setDiasAbiertos] = useState(() => new Set([primerDiaTaller(isoLocal(new Date())), "demorados"]));
@@ -22181,6 +22334,13 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     onChange(guardarPaso(pedidos, nuevosBulk, `${movidas} unidad(es): ${paso.label}`, responsable, ahora));
     if (onRegistrar && pedidoActual && movidas > 0) onRegistrar("Actualizó producción", `#${pedidoActual.orden} — ${pedidoActual.cliente} — ${movidas} unidad(es) · ${paso.label}`);
   }
+  // Casillas de la tabla del día (11/12/2026): marcar cortado, armado y
+  // embalado sin abrir la tarjeta, con las mismas funciones del botón.
+  function marcarCasilla(p, pasoId, indices) {
+    if (!canEdit) return;
+    if (Math.max(1, Number(p.cant) || 1) > 1) avanzarUnidadesBulk(p.id, pasoId, 1, indices && indices.length ? indices : undefined);
+    else avanzarFlujoFabrica(p.id);
+  }
   function reabrirUnidad(id, idx) { setMenuAbierto(null); setUnidadParaReabrir({ id, idx }); }
   function confirmarReabrirUnidad(motivo, etapaElegida) {
     const ref = unidadParaReabrir;
@@ -22293,10 +22453,8 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
             </div>
           )}
 
-          {observaciones && <div className="dg-fab-obs"><span>Observaciones</span> {observaciones}</div>}
-          <CambioTrasVerificarTaller pedido={p} />
-          <AclaracionesDelPedido pedido={p} cuales={["aclaracionTaller"]} />
-          <VerPlanos pedido={p} />
+          {/* «Ojo con»: todo lo que hay que leer, junto (11/12/2026). Si no hay nada, no se ve. */}
+          <div className="dg-fab-ojo"><CambioTrasVerificarTaller pedido={p} /><AclaracionesDelPedido pedido={p} cuales={["aclaracionTaller"]} />{observaciones && <div className="dg-fab-obs"><span>Observaciones</span> {observaciones}</div>}<VerPlanos pedido={p} /></div>
           <LinksOrdenPapel pedido={p} />
           {/* La foto del espejo terminado (27/10/2026): control antes de
               embalar, y el cliente la ve en su link. Aparece cuando ya está
@@ -22350,7 +22508,6 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
               )}
               <RelojObjetivoFabrica pedido={p} />
               {p.demorado && puedeDemorarseEnTaller(p) && <span className="dg-fab-flag-demora"> · demorado</span>}
-              {p.clienteAvisado && <span className="dg-fab-flag-ok"> · cliente avisado</span>}
             </span>
             {canEdit && (
               <div className="dg-fab-acciones">
@@ -22367,14 +22524,15 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                       <div className="dg-fab-menu-backdrop" onClick={() => setMenuAbierto(null)} />
                       <div className="dg-fab-menu">
                         {pasoParaVolver(p) && <button onClick={() => volverPasoFabrica(p.id)}><Undo2 size={13} /> Volver un paso <small>({pasoParaVolver(p).etiqueta})</small></button>}
-                        {esAdmin && <button onClick={() => { setMenuAbierto(null); setQuienPaso(p); }}><User size={13} /> ¿Quién lo pasó?</button>}
                         {puedeDividir(p) && <button onClick={() => { setMenuAbierto(null); setDividiendo(p); }}><CalendarDays size={13} /> {repartoTaller(p) ? "Cambiar la división en días" : "Dividir en varios días"}</button>}
                         {terminado && (perUnidad
                           ? <button onClick={() => reabrirUnidad(p.id, unidad - 1)}><RotateCcw size={13} /> Reabrir esta unidad</button>
                           : <button onClick={() => reabrirProduccion(p.id)}><RotateCcw size={13} /> Reabrir producción</button>)}
                         {(p.demorado || puedeDemorarseEnTaller(p)) && <button onClick={() => toggleDemorado(p.id)}><AlertTriangle size={13} /> {p.demorado ? "Quitar demora" : "Marcar demorado"}</button>}
-                        <button onClick={() => cancelar(p.id)}><XCircle size={13} /> Cancelar pedido</button>
-                        {puedeBorrar && <button className="dg-fab-menu-danger" onClick={() => borrar(p.id)}><Trash2 size={13} /> Borrar</button>}
+                        {esAdmin && <div className="dg-fab-menu-sep" role="separator" />}
+                        {esAdmin && <button onClick={() => { setMenuAbierto(null); setQuienPaso(p); }}><User size={13} /> ¿Quién lo pasó?</button>}
+                        {esAdmin && <button onClick={() => cancelar(p.id)}><XCircle size={13} /> Cancelar pedido</button>}
+                        {esAdmin && puedeBorrar && <button className="dg-fab-menu-danger" onClick={() => borrar(p.id)}><Trash2 size={13} /> Borrar</button>}
                       </div>
                     </>
                   )}
@@ -22510,10 +22668,8 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
             {funciones.length > 0 && (
               <div className="dg-fab-funciones">{funciones.map((f, i) => (<span className="dg-fab-func" key={i}>{f.label}</span>))}</div>
             )}
-            {observaciones && <div className="dg-fab-obs"><span>Observaciones</span> {observaciones}</div>}
-          <CambioTrasVerificarTaller pedido={p} />
-          <AclaracionesDelPedido pedido={p} cuales={["aclaracionTaller"]} />
-          <VerPlanos pedido={p} />
+            {/* «Ojo con»: todo lo que hay que leer, junto (11/12/2026). Si no hay nada, no se ve. */}
+          <div className="dg-fab-ojo"><CambioTrasVerificarTaller pedido={p} /><AclaracionesDelPedido pedido={p} cuales={["aclaracionTaller"]} />{observaciones && <div className="dg-fab-obs"><span>Observaciones</span> {observaciones}</div>}<VerPlanos pedido={p} /></div>
           <LinksOrdenPapel pedido={p} />
           {/* La foto del espejo terminado (27/10/2026): control antes de
               embalar, y el cliente la ve en su link. Aparece cuando ya está
@@ -22583,11 +22739,12 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                       <div className="dg-fab-menu-backdrop" onClick={() => setMenuAbierto(null)} />
                       <div className="dg-fab-menu">
                         {pasoParaVolver(p) && <button type="button" onClick={() => volverPasoFabrica(p.id)}><Undo2 size={13} /> Volver un paso <small>({pasoParaVolver(p).etiqueta})</small></button>}
-                        {esAdmin && <button type="button" onClick={() => { setMenuAbierto(null); setQuienPaso(p); }}><User size={13} /> ¿Quién lo pasó?</button>}
                         {puedeDividir(p) && <button type="button" onClick={() => { setMenuAbierto(null); setDividiendo(p); }}><CalendarDays size={13} /> {repartoTaller(p) ? "Cambiar la división en días" : "Dividir en varios días"}</button>}
                         {(p.demorado || puedeDemorarseEnTaller(p)) && <button type="button" onClick={() => toggleDemorado(p.id)}><AlertTriangle size={13} /> {p.demorado ? "Quitar demora" : "Marcar demorado"}</button>}
-                        <button type="button" onClick={() => cancelar(p.id)}><XCircle size={13} /> Cancelar pedido</button>
-                        {puedeBorrar && <button type="button" className="dg-fab-menu-danger" onClick={() => borrar(p.id)}><Trash2 size={13} /> Borrar</button>}
+                        {esAdmin && <div className="dg-fab-menu-sep" role="separator" />}
+                        {esAdmin && <button type="button" onClick={() => { setMenuAbierto(null); setQuienPaso(p); }}><User size={13} /> ¿Quién lo pasó?</button>}
+                        {esAdmin && <button type="button" onClick={() => cancelar(p.id)}><XCircle size={13} /> Cancelar pedido</button>}
+                        {esAdmin && puedeBorrar && <button type="button" className="dg-fab-menu-danger" onClick={() => borrar(p.id)}><Trash2 size={13} /> Borrar</button>}
                       </div>
                     </>
                   )}
@@ -22638,12 +22795,29 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
       {filtroEstado !== "historial" && filtroEstado !== "demorados" ? (
         <>
           <div className="dg-process-tabs dg-factory-queue-tabs" role="tablist" aria-label="Listas de fabricación">
-            {pestanas.map((item) => (
-              <button key={item.id} role="tab" aria-selected={lista === item.id} className={lista === item.id ? "dg-process-tab-on" : ""} style={{ "--pc": item.color }} onClick={() => setLista(item.id)}>
-                <span>{item.label}<small>{listaCounts[item.id] || 0}</small></span>
-              </button>
-            ))}
+            {pestanasConAfuera(pestanas).map((item) => {
+              const on = item.subs ? PESTANAS_AFUERA.includes(lista) : lista === item.id;
+              const n = item.subs ? PESTANAS_AFUERA.reduce((t, id) => t + (listaCounts[id] || 0), 0) : (listaCounts[item.id] || 0);
+              const ir = item.subs ? () => setLista(PESTANAS_AFUERA.find((id) => listaCounts[id]) || PESTANAS_AFUERA[0]) : () => setLista(item.id);
+              return (
+                <button key={item.id} role="tab" aria-selected={on} className={on ? "dg-process-tab-on" : ""} style={{ "--pc": item.color }} onClick={ir}>
+                  <span>{item.label}<small>{n}</small></span>
+                </button>
+              );
+            })}
           </div>
+          {PESTANAS_AFUERA.includes(lista) && (
+            <div className="dg-afuera-subs" role="tablist" aria-label="Afuera">
+              {PESTANAS_AFUERA.map((id) => {
+                const t = infoPestana(id);
+                return (
+                  <button key={id} type="button" role="tab" aria-selected={lista === id} className={lista === id ? "dg-afuera-sub-on" : ""} style={{ "--pc": t.color }} onClick={() => setLista(id)}>
+                    {t.label}<small>{listaCounts[id] || 0}</small>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {puedeOrdenar && (
             <div className="dg-orden-fab">
               <button type="button" className={`dg-btn-ghost dg-mini-btn ${ordenandoPestanas ? "dg-orden-fab-on" : ""}`} onClick={() => setOrdenandoPestanas((v) => !v)}>
@@ -22667,14 +22841,18 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
       ) : null}
       <div className="dg-crm-filters">
         <Filter size={14} />
-        <select value={filtroEstado} onChange={(e) => setFiltroEstado(e.target.value)}>
+        <select value={filtroEstado === "fotos" ? "historial" : filtroEstado} onChange={(e) => setFiltroEstado(e.target.value)}>
           <option value="activos">En producción ({activos.length})</option>
-          <option value="historial">Historial de terminados ({historial.length})</option>
-          <option value="fotos">Historial de listas (cómo estaban cada día)</option>
           <option value="demorados">Demorados ({demorados.length})</option>
-          <option value="afuera">Afuera del taller ({afuera.length})</option>
-          <option value="todos">Todos ({enFabrica.length})</option>
+          <option value="historial">Historial</option>
+          {(filtroEstado === "afuera" || filtroEstado === "todos") && <option value={filtroEstado}>{filtroEstado === "afuera" ? `Afuera del taller (${afuera.length})` : `Todos (${enFabrica.length})`}</option>}
         </select>
+        {(filtroEstado === "historial" || filtroEstado === "fotos") && (
+          <div className="dg-hist-tabs" role="tablist" aria-label="Historial">
+            <button type="button" role="tab" aria-selected={filtroEstado === "historial"} className={filtroEstado === "historial" ? "dg-hist-tab-on" : ""} onClick={() => setFiltroEstado("historial")}>Terminados ({historial.length})</button>
+            <button type="button" role="tab" aria-selected={filtroEstado === "fotos"} className={filtroEstado === "fotos" ? "dg-hist-tab-on" : ""} onClick={() => setFiltroEstado("fotos")}>Cómo estaban las listas</button>
+          </div>
+        )}
         <input className="dg-pedido-search" placeholder={PISTA_BUSCAR_PEDIDO} value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
         <button className="dg-btn-ghost" onClick={() => window.print()}><Printer size={14} /> Imprimir esta vista</button>
       </div>
@@ -22762,7 +22940,25 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                 const hoyPlan = diaDeHoyDelPlan(plan);
                 if (!hoyPlan) return null;
                 const filas = (quietaHoy || hoyPlan.items).filter((x) => coincide(x.pedido) && !idsDemorados.has(x.pedido.id));
-                if (filas.length === 0) return null;
+                // Lo sumado a hoy de otras listas (vueltas del grabador, interior
+                // para embalar) también se marca desde la tabla.
+                const yaEnFilas = new Set(filas.map((x) => x.pedido.id));
+                const sumadosHoy = sumadosDelDia(ordenFabrica, "simples", hoyPlan.fecha)
+                  .map((s) => ({ ...s, pedido: pedidos.find((p) => p.id === s.id) }))
+                  .filter((s) => s.pedido && s.pedido.estado !== "Cancelado" && !yaEnFilas.has(s.pedido.id) && coincide(s.pedido))
+                  .map((s) => ({ pedido: s.pedido, desde: s.desde, unidades: Math.max(1, Number(s.pedido.cant) || 1), estadoQuieto: pedidoEstaListo(s.pedido) ? "hecho" : "" }));
+                const gruposTabla = [
+                  ...GRUPOS_TABLA_DIA.map((g) => ({ ...g, filas: filas.filter((x) => grupoListaArmar(x.pedido) === g.id) })),
+                  ...LISTAS_PARA_SUMAR.map((desde) => ({ id: `sum-${desde}`, label: TITULO_SUMADOS[desde] || desde, filas: sumadosHoy.filter((x) => x.desde === desde) })),
+                ];
+                const todasLasFilas = [...filas, ...sumadosHoy];
+                if (todasLasFilas.length === 0) return null;
+                const indicesDeFila = (x) => {
+                  const parte = parteDelDiaReparto(x.pedido, hoyPlan.fecha);
+                  if (parte) return parte.espejos;
+                  if (Number.isFinite(x.desde) && x.unidades > 0) return Array.from({ length: x.unidades }, (_, i) => x.desde + i);
+                  return null;
+                };
                 const irATarjeta = (ev, x) => {
                   ev.stopPropagation();
                   setDiasAbiertos((prev) => new Set(prev).add(hoyPlan.fecha));
@@ -22778,7 +22974,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                     <button type="button" className="dg-tdia-head" onClick={() => setTablaDiaAbierta((v) => !v)} aria-expanded={tablaDiaAbierta}>
                       <span className="dg-tdia-tit">
                         <strong><ClipboardList size={14} /> Para hacer {nombreDiaTaller(hoyPlan.fecha, hoyTaller).toLowerCase()}</strong>
-                        <small>{contar(filas)} espejo{contar(filas) === 1 ? "" : "s"}</small>
+                        <small>{contar(todasLasFilas)} espejo{contar(todasLasFilas) === 1 ? "" : "s"}</small>
                       </span>
                       <ChevronRight size={16} className={tablaDiaAbierta ? "dg-presu-chevron-on" : ""} />
                     </button>
@@ -22787,18 +22983,18 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                         <table className="dg-tdia-tabla">
                           <thead>
                             <tr>
-                              <th>Orden</th><th className="dg-num">Cant.</th><th className="dg-num">Medida</th>
+                              <th className="dg-tdia-marcar-th">Hecho</th><th>Orden</th><th className="dg-num">Cant.</th><th className="dg-num">Medida</th>
                               <th>Forma</th><th>Tono</th><th>Proceso</th><th>Funciones</th><th>Grabado</th>
                             </tr>
                           </thead>
-                          {GRUPOS_TABLA_DIA.map((grupo) => {
-                            const delGrupo = filas.filter((x) => grupoListaArmar(x.pedido) === grupo.id);
+                          {gruposTabla.map((grupo) => {
+                            const delGrupo = grupo.filas;
                             if (delGrupo.length === 0) return null;
                             const espejos = delGrupo.reduce((t, x) => t + x.unidades, 0);
                             return (
                           <tbody key={grupo.id}>
                             <tr className="dg-tdia-grupo">
-                              <td colSpan={8}>
+                              <td colSpan={9}>
                                 <span className="dg-tdia-grupo-tit">{grupo.label}</span>
                                 <span className="dg-tdia-grupo-sub">{espejos} espejo{espejos === 1 ? "" : "s"}</span>
                               </td>
@@ -22816,6 +23012,9 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                     className={`dg-tdia-fila ${abierta ? "dg-tdia-fila-abierta" : ""} ${esUrgente(p) ? "dg-tdia-fila-urgente" : ""} ${x.estadoQuieto === "hecho" ? "dg-tdia-fila-hecha" : ""}`}
                                     onClick={() => setFilaDiaAbierta(abierta ? null : p.id)}
                                     aria-expanded={abierta}>
+                                    <td className="dg-tdia-marcar">
+                                      <CasillasTaller pasos={estadoCasillasTaller(p, indicesDeFila(x))} canEdit={canEdit} onMarcar={(pasoId) => marcarCasilla(p, pasoId, indicesDeFila(x))} />
+                                    </td>
                                     <td className="dg-tdia-orden">
                                       <button type="button" className="dg-tdia-orden-btn" onClick={(ev) => irATarjeta(ev, x)} title="Ir a la tarjeta de este espejo">#{p.orden}</button>
                                       {esUrgente(p) && <span className="dg-pedido-flag">{p.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}
@@ -22835,7 +23034,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                   </tr>
                                   {abierta && (
                                     <tr className="dg-tdia-detalle">
-                                      <td colSpan={8}>
+                                      <td colSpan={9}>
                                         <div className="dg-tdia-detalle-in" onClick={(ev) => ev.stopPropagation()}>
                                           <span><b>Cliente</b> {p.cliente || "Sin nombre"}</span>
                                           <span><b>Tipo</b> {p.tipo || "—"}</span>
@@ -30763,6 +30962,30 @@ function Style() {
         font-size:13px; padding:9px 10px; border-radius:var(--dg-r-control); cursor:pointer; text-align:left; font-family:'Jost',sans-serif; white-space:nowrap; }
       .dg-fab-menu button:hover { background: rgba(var(--dg-line-rgb),0.06); }
       .dg-fab-menu-danger { color:var(--dg-danger) !important; }
+      .dg-fab-menu-sep { height:1px; margin:4px 6px; background:var(--dg-line); }
+      .dg-fab-menu-sep:first-child { display:none; }
+      .dg-fab-ojo { display:grid; gap:6px; margin:8px 0 2px; padding:8px 10px; border-left:3px solid var(--dg-warning); border-radius:var(--dg-r-detalle, 4px); background:rgba(var(--dg-warning-rgb),.08); }
+      .dg-fab-ojo:empty { display:none; }
+      .dg-fab-ojo > * { margin:0 !important; }
+      .dg-afuera-subs { display:flex; flex-wrap:wrap; gap:6px; margin:-4px 0 12px; }
+      .dg-afuera-subs button { display:inline-flex; align-items:center; gap:6px; padding:6px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid var(--dg-line); border-left:3px solid var(--pc); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
+      .dg-afuera-subs button small { font-weight:700; color:var(--dg-text-faint); }
+      .dg-afuera-subs .dg-afuera-sub-on { background:var(--dg-surface-2); color:var(--dg-text); border-color:var(--pc); }
+      .dg-hist-tabs { display:inline-flex; gap:4px; }
+      .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid var(--dg-line); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
+      .dg-hist-tabs .dg-hist-tab-on { background:var(--dg-surface-2); color:var(--dg-text); border-color:var(--dg-accent); }
+      .dg-turno-faltan ul { list-style:none; margin:6px 0 0; padding:0; display:grid; gap:6px; }
+      .dg-turno-faltan li { font-size:13.5px; }
+      .dg-turno-faltan li span { color:var(--dg-text-dim); margin-left:6px; font-size:12.5px; }
+      .dg-tdia-marcar-th { width:1%; }
+      .dg-tdia-marcar { width:1%; white-space:nowrap; padding:6px 8px !important; }
+      .dg-casillas { display:flex; gap:5px; }
+      .dg-casilla { min-width:38px; height:38px; padding:0 6px; border-radius:var(--dg-r-control, 6px); border:2px solid rgba(var(--dg-line-rgb),.35); background:transparent; color:var(--dg-text-dim); font:700 14px/1 inherit; display:inline-flex; align-items:center; justify-content:center; gap:3px; cursor:pointer; }
+      .dg-casilla small { font-size:10.5px; font-weight:600; }
+      .dg-casilla:not(:disabled):hover { border-color:var(--dg-success); color:var(--dg-success); }
+      .dg-casilla:disabled { cursor:default; opacity:.45; }
+      .dg-casilla-on, .dg-casilla-on:disabled { opacity:1; background:var(--dg-success); border-color:var(--dg-success); color:var(--dg-bg); }
+      .dg-casilla-medio { border-color:var(--dg-success); color:var(--dg-success); }
       .dg-fab-menu-danger:hover { background: rgba(var(--dg-danger-rgb),0.12) !important; }
 
       @media (max-width:680px) {
