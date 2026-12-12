@@ -22558,7 +22558,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
             {Number(p.cant) > 1 && totalUnidadesPedido <= 1 && <span className="dg-fab-cant">{p.cant}u.</span>}
           </div>
 
-          <div className="dg-fab-linea">{p.forma} · {p.tipo} · <span className="dg-fab-proceso" style={{ color: procesoInfo?.color }}>{procesoInfo?.label || "Simple"}</span></div>
+          <div className="dg-fab-linea">{[formaAparte(p), p.tipo].filter(Boolean).join(" · ")} · <span className="dg-fab-proceso" style={{ color: procesoInfo?.color }}>{procesoInfo?.label || "Simple"}</span></div>
 
           <FuncionesTaller pedido={p} />
 
@@ -22755,7 +22755,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
             </div>
             <div className="dg-fab-multi-l2">
               <strong>{medidaEspejo(p)}</strong>
-              <span>{p.forma} · {p.tipo}</span>
+              <span>{[formaAparte(p), p.tipo].filter(Boolean).join(" · ")}</span>
               {p.tono && <span>tono {p.tono}</span>}
               <span className="dg-fab-multi-l2-cant">{cant}u.</span>
               {procesoInfo && <span style={{ color: procesoInfo.color }}>{procesoInfo.label}</span>}
@@ -22774,7 +22774,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
               <MedidaGrande p={p} />
               <span className="dg-fab-cant">{cant}u.</span>
             </div>
-            <div className="dg-fab-linea">{p.forma} · {p.tipo} · <span className="dg-fab-proceso" style={{ color: procesoInfo?.color }}>{procesoInfo?.label || "Simple"}</span> · <span className="dg-fab-entrega" style={{ "--ec": entrega.color }}>{p.metodo}</span></div>
+            <div className="dg-fab-linea">{[formaAparte(p), p.tipo].filter(Boolean).join(" · ")} · <span className="dg-fab-proceso" style={{ color: procesoInfo?.color }}>{procesoInfo?.label || "Simple"}</span> · <span className="dg-fab-entrega" style={{ "--ec": entrega.color }}>{p.metodo}</span></div>
             <FuncionesTaller pedido={p} />
             {/* «Ojo con»: todo lo que hay que leer, junto (11/12/2026). Si no hay nada, no se ve. */}
           <div className="dg-fab-ojo"><CambioTrasVerificarTaller pedido={p} /><AclaracionesDelPedido pedido={p} cuales={["aclaracionTaller"]} />{observaciones && <div className="dg-fab-obs"><span>Observaciones</span> {observaciones}</div>}<VerPlanos pedido={p} /></div>
@@ -23123,8 +23123,8 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                     <td className="dg-tdia-marcar">
                                       <CasillasTaller pasos={estadoCasillasTaller(p, indicesDeFila(x))} canEdit={canEdit} onMarcar={(pasoId) => marcarCasilla(p, pasoId, indicesDeFila(x))} />
                                     </td>
-                                    <td className="dg-tdia-medida">{medidaEspejo(p, { cm: false })}{x.unidades > 1 && <span className="dg-tdia-cant">{`${x.unidades}u.${x.partes > 1 ? ` de ${x.total}` : ""}`}</span>}</td>
-                                    <td>{p.forma || <span className="dg-tdia-falta">—</span>}</td>
+                                    <td className="dg-tdia-medida">{diametroDe(p) ? `Ø ${diametroDe(p)}` : medidaEspejo(p, { cm: false })}{x.unidades > 1 && <span className="dg-tdia-cant">{`${x.unidades}u.${x.partes > 1 ? ` de ${x.total}` : ""}`}</span>}</td>
+                                    <td>{diametroDe(p) ? "Circular" : (p.forma || <span className="dg-tdia-falta">—</span>)}</td>
                                     <td className="dg-tdia-funcs">{funcionesDetalladas(p).length ? <span className="dg-tdia-fchips">{funcionesDetalladas(p).map((f) => <span key={f.t}>{f.t}</span>)}</span> : <span className="dg-tdia-falta">{sinLuzTaller(p) ? "Sin luz" : "Solo luz"}</span>}</td>
                                     <td className="dg-tdia-pedido"><div className="dg-tdia-orden">
                                       <button type="button" className="dg-tdia-orden-btn" onClick={(ev) => irATarjeta(ev, x)} title="Ir a la tarjeta de este espejo">#{p.orden}</button>
