@@ -23092,7 +23092,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                           <thead>
                             <tr>
                               <th className="dg-tdia-marcar-th">Hecho</th><th>Medida</th><th className="dg-tdia-col-forma">Forma</th><th>Funciones</th><th className="dg-tdia-col-tono">Tono</th>
-                              <th>Pedido</th><th>Proceso</th><th>Grabado</th>
+                              <th>Pedido</th><th>Cliente</th><th>Detalles</th><th>Proceso</th><th>Grabado</th>
                             </tr>
                           </thead>
                           {gruposTabla.map((grupo) => {
@@ -23102,7 +23102,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                             return (
                           <tbody key={grupo.id}>
                             <tr className="dg-tdia-grupo">
-                              <td colSpan={8}>
+                              <td colSpan={10}>
                                 <span className="dg-tdia-grupo-tit">{grupo.label}</span>
                                 <span className="dg-tdia-grupo-sub">{espejos} espejo{espejos === 1 ? "" : "s"}</span>
                               </td>
@@ -23127,9 +23127,10 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                     <td className="dg-tdia-col-forma">{diametroDe(p) ? "Circular" : (p.forma || <span className="dg-tdia-falta">—</span>)}</td>
                                     <td className="dg-tdia-funcs"><span className="dg-tdia-solo-celu dg-tdia-tono-celu">{p.tono ? <><i style={{ background: COLOR_TONO[p.tono] || "var(--dg-text-dim)" }} />{p.tono}</> : "Sin tono"}</span>{funcionesDetalladas(p).length ? <span className="dg-tdia-fchips">{funcionesDetalladas(p).map((f) => <span key={f.t}>{f.t}</span>)}</span> : <span className="dg-tdia-falta">{sinLuzTaller(p) ? "Sin luz" : "Solo luz"}</span>}</td>
                                     <td className="dg-tdia-tono dg-tdia-col-tono">{p.tono || <span className="dg-tdia-falta">—</span>}</td>
-                                    <td className="dg-tdia-pedido"><div className="dg-tdia-orden">
-                                      <button type="button" className="dg-tdia-orden-btn" onClick={(ev) => irATarjeta(ev, x)} title="Ir a la tarjeta de este espejo">#{p.orden}</button>
-                                      <span className="dg-tdia-cliente">{p.cliente || "Sin nombre"}</span>
+                                    <td className="dg-tdia-pedido">
+                                      <button type="button" className="dg-tdia-orden-btn" onClick={(ev) => irATarjeta(ev, x)} title="Ir a la tarjeta de este espejo">#{p.orden}</button></td>
+                                    <td className="dg-tdia-cliente">{p.cliente || "Sin nombre"}</td>
+                                    <td className="dg-tdia-detalles"><div className="dg-tdia-orden">
                                       <EtiquetaEmbalaje pedido={p} />
                                       {esUrgente(p) && <span className="dg-pedido-flag">{p.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}
                                       {x.estadoQuieto === "hecho" && <span className="dg-tdia-hecho" title={etiquetaQuietaTaller(p)}>HECHO</span>}
@@ -23143,7 +23144,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                   </tr>
                                   {abierta && (
                                     <tr className="dg-tdia-detalle">
-                                      <td colSpan={8}>
+                                      <td colSpan={10}>
                                         <div className="dg-tdia-detalle-in" onClick={(ev) => ev.stopPropagation()}>
                                           <span><b>Cliente</b> {p.cliente || "Sin nombre"}</span>
                                           <span><b>Tipo</b> {p.tipo || "—"}</span>
@@ -30699,9 +30700,10 @@ function Style() {
       .dg-tdia-orden-btn { border:0; background:transparent; padding:0; font:inherit; font-family:'JetBrains Mono', monospace; font-weight:700; color:var(--dg-accent-2); text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
       .dg-tdia-medida { font-weight:800; font-size:14px; font-family:'JetBrains Mono', monospace; font-variant-numeric:tabular-nums; white-space:nowrap; }
       .dg-tdia-cant { margin-left:7px; padding:1px 6px; border-radius:4px; background:rgba(var(--dg-accent-rgb),.16); color:var(--dg-accent); font-size:12px; font-weight:800; }
-      .dg-tdia-cliente { overflow:hidden; text-overflow:ellipsis; max-width:150px; color:var(--dg-text); }
+      .dg-tdia-fila > td.dg-tdia-cliente { max-width:220px; color:var(--dg-text); }
+      .dg-tdia-detalles .dg-emb-pill { margin-left:0; min-width:118px; text-align:center; box-sizing:border-box; }
       .dg-tdia-fila > td.dg-tdia-funcs { max-width:300px; white-space:normal; }
-      .dg-tdia-fila > td.dg-tdia-pedido { max-width:340px; }
+      .dg-tdia-fila > td.dg-tdia-detalles { max-width:none; }
       .dg-tdia-proceso { font-weight:600; }
       .dg-tdia-funcs { font-family:'JetBrains Mono', monospace; font-size:11px; font-weight:600; }
       .dg-tdia-tabla td.dg-tdia-grabado { color:var(--dg-text-dim); }
