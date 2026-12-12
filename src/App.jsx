@@ -23091,8 +23091,8 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                         <table className="dg-tdia-tabla">
                           <thead>
                             <tr>
-                              <th className="dg-tdia-marcar-th">Hecho</th><th>Medida</th><th>Forma</th><th>Funciones</th>
-                              <th>Pedido</th><th>Tono</th><th>Proceso</th><th>Grabado</th>
+                              <th className="dg-tdia-marcar-th">Hecho</th><th>Medida</th><th className="dg-tdia-col-forma">Forma</th><th>Funciones</th><th className="dg-tdia-col-tono">Tono</th>
+                              <th>Pedido</th><th>Proceso</th><th>Grabado</th>
                             </tr>
                           </thead>
                           {gruposTabla.map((grupo) => {
@@ -23123,9 +23123,10 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                     <td className="dg-tdia-marcar">
                                       <CasillasTaller pasos={estadoCasillasTaller(p, indicesDeFila(x))} canEdit={canEdit} onMarcar={(pasoId) => marcarCasilla(p, pasoId, indicesDeFila(x))} />
                                     </td>
-                                    <td className="dg-tdia-medida">{diametroDe(p) ? `Ø ${diametroDe(p)}` : medidaEspejo(p, { cm: false })}{x.unidades > 1 && <span className="dg-tdia-cant">{`${x.unidades}u.${x.partes > 1 ? ` de ${x.total}` : ""}`}</span>}</td>
-                                    <td>{diametroDe(p) ? "Circular" : (p.forma || <span className="dg-tdia-falta">—</span>)}</td>
-                                    <td className="dg-tdia-funcs">{funcionesDetalladas(p).length ? <span className="dg-tdia-fchips">{funcionesDetalladas(p).map((f) => <span key={f.t}>{f.t}</span>)}</span> : <span className="dg-tdia-falta">{sinLuzTaller(p) ? "Sin luz" : "Solo luz"}</span>}</td>
+                                    <td className="dg-tdia-medida">{diametroDe(p) ? `Ø ${diametroDe(p)}` : medidaEspejo(p, { cm: false })}{x.unidades > 1 && <span className="dg-tdia-cant">{`${x.unidades}u.${x.partes > 1 ? ` de ${x.total}` : ""}`}</span>}<span className="dg-tdia-solo-celu dg-tdia-forma-celu">{diametroDe(p) ? "Circular" : (p.forma || "—")}</span></td>
+                                    <td className="dg-tdia-col-forma">{diametroDe(p) ? "Circular" : (p.forma || <span className="dg-tdia-falta">—</span>)}</td>
+                                    <td className="dg-tdia-funcs"><span className="dg-tdia-solo-celu dg-tdia-tono-celu">{p.tono ? <><i style={{ background: COLOR_TONO[p.tono] || "var(--dg-text-dim)" }} />{p.tono}</> : "Sin tono"}</span>{funcionesDetalladas(p).length ? <span className="dg-tdia-fchips">{funcionesDetalladas(p).map((f) => <span key={f.t}>{f.t}</span>)}</span> : <span className="dg-tdia-falta">{sinLuzTaller(p) ? "Sin luz" : "Solo luz"}</span>}</td>
+                                    <td className="dg-tdia-tono dg-tdia-col-tono">{p.tono || <span className="dg-tdia-falta">—</span>}</td>
                                     <td className="dg-tdia-pedido"><div className="dg-tdia-orden">
                                       <button type="button" className="dg-tdia-orden-btn" onClick={(ev) => irATarjeta(ev, x)} title="Ir a la tarjeta de este espejo">#{p.orden}</button>
                                       <span className="dg-tdia-cliente">{p.cliente || "Sin nombre"}</span>
@@ -23137,7 +23138,6 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                       {aclaracionDe(p, "aclaracionTaller") && <span className="dg-tdia-aclaracion" title={p.aclaracionTaller}>NOTA</span>}
                                       {fotosPlanoDe(p).length > 0 && <span className="dg-tdia-aclaracion dg-tdia-plano" title="Tiene foto de los planos">PLANO</span>}
                                     </div></td>
-                                    <td>{p.tono || <span className="dg-tdia-falta">—</span>}</td>
                                     <td className="dg-tdia-proceso" style={{ color: colorProc }}>{(proc?.label || "Simples").replace(/s$/, "")}</td>
                                     <td className="dg-tdia-grabado">{medidaGrabado(p)}</td>
                                   </tr>
@@ -31223,6 +31223,25 @@ function Style() {
       .dg-tdia-marcar-th { width:1%; }
       .dg-tdia-marcar { width:1%; white-space:nowrap; padding:6px 8px !important; }
       .dg-casillas { display:flex; gap:5px; }
+      .dg-tdia-solo-celu { display:none; }
+      @media (max-width: 640px) {
+        .dg-tdia-tabla { min-width:0; }
+        .dg-tdia-tabla th, .dg-tdia-tabla td { padding:7px 5px; }
+        .dg-tdia-tabla th:first-child, .dg-tdia-tabla td:first-child { padding-left:8px; }
+        .dg-tdia-col-forma, .dg-tdia-col-tono { display:none; }
+        .dg-tdia-solo-celu { display:block; }
+        .dg-casillas { gap:3px; }
+        .dg-tdia-tabla .dg-casilla { min-width:30px; height:36px; padding:0 3px; font-size:13px; }
+        .dg-tdia-fila > td { height:auto; }
+        .dg-tdia-fila > td.dg-tdia-medida { font-size:13.5px; }
+        .dg-tdia-cant { margin-left:4px; padding:0 4px; font-size:11px; }
+        .dg-tdia-forma-celu { font-family:'Jost', sans-serif; font-size:12px; font-weight:500; color:var(--dg-text-dim); margin-top:2px; }
+        .dg-tdia-fila > td.dg-tdia-funcs { white-space:normal; max-width:none; min-width:96px; }
+        .dg-tdia-tono-celu { display:flex; align-items:center; gap:5px; font-family:'Jost', sans-serif; font-size:12.5px; font-weight:700; margin-bottom:3px; }
+        .dg-tdia-tono-celu i { width:10px; height:10px; border-radius:50%; flex:none; box-shadow:0 0 0 1px rgba(var(--dg-line-rgb),.35); }
+        .dg-tdia-fchips { gap:3px; }
+        .dg-tdia-fchips span { font-family:'Jost', sans-serif; font-size:12px; font-weight:600; padding:1px 5px; white-space:normal; }
+      }
       .dg-casilla { min-width:38px; height:38px; padding:0 6px; border-radius:var(--dg-r-control, 6px); border:2px solid rgba(var(--dg-line-rgb),.35); background:transparent; color:var(--dg-text-dim); font:700 14px/1 inherit; display:inline-flex; align-items:center; justify-content:center; gap:3px; cursor:pointer; }
       .dg-casilla small { font-size:10.5px; font-weight:600; }
       .dg-casilla:not(:disabled):hover { border-color:var(--dg-success); color:var(--dg-success); }
