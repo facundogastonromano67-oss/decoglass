@@ -2104,6 +2104,18 @@ function accionesDeLaPersona(auditoria, persona, desdeIso, hastaIso) {
     .sort((x, y) => String(x.fecha).localeCompare(String(y.fecha)));
 }
 
+// Las claves que lee cargarTodo() al abrir la app: se piden todas juntas.
+// Si se agrega una lectura nueva al arranque, sumarla acá (si no, igual anda,
+// pero esa va sola y tarda un viaje más). Las claves viejas que solo se leen
+// para migrar (pedidos, reclamos, stock-*, admin-key) quedan afuera a propósito.
+const CLAVES_DEL_ARRANQUE = [
+  "sectors", "last-reset-date", "payments", "incomes", "quote-config", "quotes", "leads", "vendedores",
+  "proveedores", "gastos-fijos-plantillas", "marketing-biblioteca", "marketing-contenido", "deudas-v2", "deudas",
+  "anotador-notas", "recursos-venta", "guias-trabajo", "misiones", "tareas-sector", "turnos-postventa",
+  "facturas-manuales", "envios-logistica", "trabas-taller", "orden-salidas", "accesos-sectores", "orden-fabrica",
+  "empleados-sueldo", "liquidaciones-sueldo", "auditoria", "admins", "integraciones",
+];
+
 const SHARED_SYNC_KEYS = [
   "sectors", "payments", "incomes", "quote-config", "quotes", "leads",
   "vendedores", "recursos-venta", "guias-trabajo", "turnos-postventa", "facturas-manuales", "envios-logistica",
@@ -2744,12 +2756,29 @@ function App() {
     // Antes de bajar todo, se anota la huella de cada tabla: así el primer
     // sondeo no vuelve a bajar lo mismo. Va ANTES de leer, no después, para
     // que un cambio hecho en el medio igual se detecte.
+    //
+    // Al mismo tiempo se piden todas las claves del arranque en una sola
+    // consulta (18/12/2026): antes iban de a una y la app tardaba 6-7 s.
     await Promise.all([
-      tablaCambio("pedidos", pedidosStore),
-      tablaCambio("reclamos", reclamosStore),
-      tablaCambio("stock-espejos", stockEspejosStore),
-      tablaCambio("stock-materiales", stockMaterialesStore),
-    ]).catch(() => {});
+      Promise.all([
+        tablaCambio("pedidos", pedidosStore),
+        tablaCambio("reclamos", reclamosStore),
+        tablaCambio("stock-espejos", stockEspejosStore),
+        tablaCambio("stock-materiales", stockMaterialesStore),
+      ]).catch(() => {}),
+      storage.precargar(CLAVES_DEL_ARRANQUE).catch(() => {}),
+    ]);
+    // Las tablas grandes se piden ya, todas juntas, y cada una se espera en su
+    // lugar de siempre. Van después de las huellas, como antes.
+    const temprano = (promesa) => { promesa.catch(() => {}); return promesa; };
+    const desdeAyer = new Date(); desdeAyer.setHours(0, 0, 0, 0); desdeAyer.setDate(desdeAyer.getDate() - 1);
+    const enCamino = {
+      pedidos: temprano(pedidosStore.getAll()),
+      reclamos: temprano(reclamosStore.getAll()),
+      espejos: temprano(stockEspejosStore.getAll()),
+      materiales: temprano(stockMaterialesStore.getAll()),
+      registro: temprano(registroStore.desde(desdeAyer.toISOString(), 1000)),
+    };
 
     let loadedSectors = DEFAULT_SECTORS;
     try {
@@ -2840,7 +2869,7 @@ function App() {
       setNotasAnotador(an ? JSON.parse(an.value) : []);
     } catch (e) { setNotasAnotador([]); }
     try {
-      let pedidosGuardados = await pedidosStore.getAll();
+      let pedidosGuardados = await enCamino.pedidos;
       if (pedidosGuardados.length === 0) {
         // Migración de una sola vez: si la tabla nueva está vacía pero el
         // bloque viejo (kv_store, clave "pedidos") tiene datos, los pasamos
@@ -2912,7 +2941,7 @@ function App() {
       marcarOrdenFabricaLeido();
     } catch (e) { setOrdenFabrica({}); }
     try {
-      let reclamosGuardados = await reclamosStore.getAll();
+      let reclamosGuardados = await enCamino.reclamos;
       if (reclamosGuardados.length === 0) {
         try {
           const viejo = await storage.get("reclamos", true);
@@ -2926,7 +2955,7 @@ function App() {
       setReclamos(reclamosGuardados);
     } catch (e) { setReclamos([]); }
     try {
-      let espejosGuardados = await stockEspejosStore.getAll();
+      let espejosGuardados = await enCamino.espejos;
       if (espejosGuardados.length === 0) {
         try {
           const viejo = await storage.get("stock-espejos", true);
@@ -2940,7 +2969,7 @@ function App() {
       setStockEspejos(espejosGuardados);
     } catch (e) { setStockEspejos([]); }
     try {
-      let materialesGuardados = await stockMaterialesStore.getAll();
+      let materialesGuardados = await enCamino.materiales;
       if (materialesGuardados.length === 0) {
         try {
           const viejo = await storage.get("stock-materiales", true);
@@ -2971,8 +3000,7 @@ function App() {
     // recién cuando alguien lo mira (un turno del archivo, Ajustes › Actividad).
     // El plan gratis tiene poco egreso: ver decoglass-egreso.
     try {
-      const ayer = new Date(); ayer.setHours(0, 0, 0, 0); ayer.setDate(ayer.getDate() - 1);
-      const filas = await registroStore.desde(ayer.toISOString(), 1000);
+      const filas = await enCamino.registro;
       registroEnTabla.current = true;
       setAuditoria((prev) => mezclarRegistro(filas, prev));
     } catch (e) { if (faltaLaTablaDelRegistro(e)) registroEnTabla.current = false; }

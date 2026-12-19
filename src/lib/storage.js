@@ -764,8 +764,32 @@ export const trackingStore = {
   },
 };
 
+// Precarga del arranque (18/12/2026): la app abría pidiendo más de 40 claves
+// de a una, esperando cada respuesta (unos 0,15 s cada una: 6-7 s en total).
+// Ahora se piden todas juntas en una sola consulta y cada get() del arranque
+// sale de acá. Se usa una sola vez por clave y dura poco: lo que se lea
+// después vuelve a ir a la base, así nunca queda un dato viejo.
+const precarga = new Map();
+const PRECARGA_VIGENCIA_MS = 60000;
+let precargaHasta = 0;
+
 export const storage = {
+  async precargar(keys = []) {
+    if (!keys.length) return;
+    const { data, error } = await supabase.from(TABLE).select("key, value, updated_at").in("key", keys);
+    if (error) throw error;
+    precarga.clear();
+    keys.forEach((k) => precarga.set(k, null));
+    (data || []).forEach((d) => precarga.set(d.key, { key: d.key, value: d.value, updated_at: d.updated_at }));
+    precargaHasta = Date.now() + PRECARGA_VIGENCIA_MS;
+  },
+
   async get(key) {
+    if (precarga.has(key)) {
+      const guardado = precarga.get(key);
+      precarga.delete(key);
+      if (Date.now() <= precargaHasta) return guardado;
+    }
     const { data, error } = await supabase
       .from(TABLE)
       .select("key, value, updated_at")
@@ -794,6 +818,7 @@ export const storage = {
   },
 
   async set(key, value) {
+    precarga.delete(key);
     const { data, error } = await supabase
       .from(TABLE)
       .upsert({ key, value, updated_at: new Date().toISOString() })
@@ -806,6 +831,7 @@ export const storage = {
   },
 
   async delete(key) {
+    precarga.delete(key);
     const { error } = await supabase.from(TABLE).delete().eq("key", key);
     if (error) throw error;
     return { key, deleted: true };
