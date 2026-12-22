@@ -1,4 +1,5 @@
 import { Component, Fragment, useState, useEffect, useRef, useMemo } from "react";
+import { copiaLocal, pausarEscrituras, precargarDesdeCopia, ultimaPrecarga, ERROR_COPIA } from "./lib/storage";
 import { seguimientoReclamos, storage, pedidosStore, pushStore, notificacionesStore, documentosStore, stockMaterialesStore, stockEspejosStore, reclamosStore, chatStore, trackingStore, urlFirmada, registroStore } from "./lib/storage";
 import { supabase } from "./lib/supabaseClient";
 import {
@@ -9,7 +10,7 @@ import {
   Instagram, MessageCircle, UserPlus, Users, Filter, ExternalLink, BarChart3,
   Wrench, Package, CheckCircle2, XCircle, CircleDollarSign, ArrowLeft, Download, PackagePlus, ChevronRight, CalendarDays, MoreVertical, Sun, Moon, Phone, MapPin, Bell, BellOff, Bluetooth, AlertCircle, Camera, Search, Send, MessageSquare,
   Mic, NotebookPen, CalendarClock, Undo2, Scissors, Ruler, ImageDown,
-  Landmark, Receipt, PiggyBank, CalendarRange, LayoutList, ChevronUp, ChevronDown, ChevronLeft, GripVertical, Eye
+  Landmark, Receipt, PiggyBank, CalendarRange, LayoutList, ChevronUp, ChevronDown, ChevronLeft, GripVertical, Eye, WifiOff
 } from "lucide-react";
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid,
@@ -776,6 +777,10 @@ const TOPE_VUELTAS_DIA = 3;
 const SUMADOS_AUTOMATICOS = ["esm_armar", "int_embalar"];
 let ORDEN_FABRICA_LEIDO = false;
 function marcarOrdenFabricaLeido() { ORDEN_FABRICA_LEIDO = true; }
+// Ya llegaron los datos de la base (no la copia del teléfono, 18/12/2026). Lo
+// que la app guarda sola espera a esto: hecho sobre la copia, no se guardaría
+// y quedaría anotado como hecho.
+let DATOS_FRESCOS = false;
 function claveClienteVuelta(p) {
   if (p?.grupoId) return "g:" + p.grupoId;
   const c = String(p?.cliente || "").trim().toLowerCase();
@@ -2116,6 +2121,26 @@ const CLAVES_DEL_ARRANQUE = [
   "empleados-sueldo", "liquidaciones-sueldo", "auditoria", "admins", "integraciones",
 ];
 
+// La copia en el teléfono (18/12/2026) NO guarda plata ni sueldos: esas
+// claves se siguen pidiendo siempre a la base. Y ninguna contraseña: se saca
+// todo campo «clave» (está en admins y en los sectores viejos).
+const CLAVES_FUERA_DE_COPIA = ["payments", "incomes", "deudas-v2", "deudas", "empleados-sueldo", "liquidaciones-sueldo",
+  "gastos-fijos-plantillas", "anotador-notas", "integraciones", "auditoria", "facturas-manuales"];
+const CLAVES_VIEJAS_DE_MIGRACION = ["pedidos", "reclamos", "stock-espejos", "stock-materiales", "admin-key"];
+const VERSION_COPIA = 1;
+function armarCopiaLocal(quien, filasKv, tablas) {
+  const kv = {};
+  (filasKv || []).forEach((f) => {
+    if (!f || CLAVES_FUERA_DE_COPIA.includes(f.key)) return;
+    try { kv[f.key] = JSON.stringify(JSON.parse(f.value, (k, v) => (k === "clave" ? undefined : v))); }
+    catch (e) { if (typeof f.value === "string" && !/clave/i.test(f.value)) kv[f.key] = f.value; }
+  });
+  return { version: VERSION_COPIA, quien: claveAcceso(quien), cuando: new Date().toISOString(), kv, tablas: tablas || {} };
+}
+function copiaSirve(copia, sesion) {
+  return !!(copia && sesion && copia.version === VERSION_COPIA && copia.quien && copia.quien === claveAcceso(sesion.nombre) && copia.tablas && Array.isArray(copia.tablas.pedidos));
+}
+
 const SHARED_SYNC_KEYS = [
   "sectors", "payments", "incomes", "quote-config", "quotes", "leads",
   "vendedores", "recursos-venta", "guias-trabajo", "turnos-postventa", "facturas-manuales", "envios-logistica",
@@ -2184,6 +2209,10 @@ function App() {
   const registroEnTabla = useRef(true);
   const anotadoAMano = useRef([]);
   const [saveState, setSaveState] = useState({ estado: "idle" });
+  // Se está mostrando la copia del teléfono (null cuando ya llegó lo fresco).
+  const [modoCopia, setModoCopia] = useState(null);
+  const modoCopiaRef = useRef(null);
+  const copiaProbadaRef = useRef(false);
   const [syncState, setSyncState] = useState("connecting");
   // Consumo de Supabase (03/11/2026): cada consulta deja una línea en los logs
   // («Log Ingestion»). Con el aviso en vivo andando, las revisiones de respaldo
@@ -2243,6 +2272,8 @@ function App() {
   // al entrar y cada 10 minutos. turnosConCierreAutomatico devuelve null si no
   // hay nada que cerrar, para no escribirle a la base en cada vuelta.
   useEffect(() => {
+    // Con la copia del teléfono en pantalla no: espera los datos nuevos (18/12/2026).
+    if (modoCopia) return undefined;
     if (!Array.isArray(turnos) || !turnos.length) return undefined;
     const revisar = () => {
       const cerrados = turnosConCierreAutomatico(turnos);
@@ -2251,13 +2282,15 @@ function App() {
     revisar();
     const id = window.setInterval(revisar, 10 * 60 * 1000);
     return () => window.clearInterval(id);
-  }, [turnos]);
+  }, [turnos, modoCopia]);
 
   // La foto de las listas del día (20/11/2026): se lee una vez por día y por
   // sesión, y solo se escribe cuando hay algo que agregar. Antes de escribir se
   // vuelve a leer, para no pisar lo que haya agregado otro.
   const fotoListasHoy = useRef({ fecha: "", foto: undefined, guardando: false });
   useEffect(() => {
+    // Con la copia del teléfono en pantalla no: espera los datos nuevos (18/12/2026).
+    if (modoCopia) return undefined;
     if (!session || !Array.isArray(pedidos) || !pedidos.length || !trabasTaller) return;
     const hoyIso = isoLocal(new Date());
     if (primerDiaTaller(hoyIso) !== hoyIso) return;
@@ -2281,7 +2314,7 @@ function App() {
       finally { ref.guardando = false; }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, pedidos, trabasTaller]);
+  }, [session, pedidos, trabasTaller, modoCopia]);
 
   // Las listas del taller se traban solas (ver trabasAutomaticas): la de hoy
   // al abrir la app y las que vienen cuando llegan a su tope. Se revisa al
@@ -2291,6 +2324,8 @@ function App() {
   // día que se le anota a cada espejo).
   const trabasIntentadas = useRef(new Set());
   useEffect(() => {
+    // Con la copia del teléfono en pantalla no: espera los datos nuevos (18/12/2026).
+    if (modoCopia) return undefined;
     if (!session || !Array.isArray(pedidos) || !pedidos.length || !trabasTaller) return undefined;
     const revisar = () => {
       const nuevo = trabasAutomaticas(pedidos, trabasTaller);
@@ -2306,13 +2341,15 @@ function App() {
     revisar();
     const id = window.setInterval(revisar, 5 * 60 * 1000);
     return () => window.clearInterval(id);
-  }, [session, pedidos, trabasTaller]);
+  }, [session, pedidos, trabasTaller, modoCopia]);
 
   // La fecha de la venta como fecha de salida, para los pedidos con envío ya
   // cargados (12/11/2026). Solo un admin o un encargado, una vez por sesión.
   // Es seguro aunque lo hagan dos a la vez: solo completa lo que está vacío.
   const fechaEnvioCopiada = useRef(false);
   useEffect(() => {
+    // Con la copia del teléfono en pantalla no: espera los datos nuevos (18/12/2026).
+    if (modoCopia) return undefined;
     if (fechaEnvioCopiada.current || !session || !Array.isArray(pedidos) || !pedidos.length) return;
     const puede = session.role === "admin" || (session.role === "sector" && session.tipo !== "operario");
     if (!puede) return;
@@ -2323,19 +2360,21 @@ function App() {
     persistPedidos(nuevos);
     try { registrarActividad("Copió la fecha de entrega a los envíos", `${cuantos} pedido(s) con envío ya cargados: la fecha de la venta quedó como fecha de salida`); } catch (e) {}
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, pedidos]);
+  }, [session, pedidos, modoCopia]);
 
   // Reclamos con espejo nuevo (20/11/2026): sus pasos siguen al pedido de
   // cambio (fábrica → listo → fecha de salida → entregado). Solo escribe si
   // algo cambió, y solo un admin o un encargado.
   useEffect(() => {
+    // Con la copia del teléfono en pantalla no: espera los datos nuevos (18/12/2026).
+    if (modoCopia) return undefined;
     if (!session || !Array.isArray(pedidos) || !Array.isArray(reclamos)) return;
     const puede = session.role === "admin" || (session.role === "sector" && session.tipo !== "operario");
     if (!puede) return;
     const nuevos = sincronizarReclamosNuevos(reclamos, pedidos, isoLocal(new Date()));
     if (nuevos) persistReclamos(nuevos);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, pedidos, reclamos]);
+  }, [session, pedidos, reclamos, modoCopia]);
 
   // Lo que hacen los demás llega en vivo (si la tabla del registro existe).
   useEffect(() => {
@@ -2366,6 +2405,8 @@ function App() {
   async function endSession() {
     setSession(null);
     saveSession(null);
+    // La copia del teléfono es de esa persona: se borra al salir.
+    try { await copiaLocal.borrar(); } catch (e) {}
     try { await supabase.auth.signOut(); } catch (e) { /* no bloquea el cierre de sesión local */ }
     // Recargar sin sesión: saca de memoria los datos que ya no corresponden.
     load();
@@ -2734,20 +2775,64 @@ function App() {
 
   async function load() {
     setErrorCarga("");
+    // Como WhatsApp (18/12/2026): la primera vez que abre, si en el teléfono
+    // hay una copia de lo último que vio esta misma persona, se muestra ya.
+    // Mientras tanto no se puede tocar nada y la base no acepta escrituras.
+    let conCopia = !!modoCopiaRef.current;
+    const sesionGuardada = loadSavedSession();
+    if (!copiaProbadaRef.current && sesionGuardada) {
+      copiaProbadaRef.current = true;
+      const copia = await copiaLocal.leer();
+      if (copiaSirve(copia, sesionGuardada)) {
+        pausarEscrituras(true);
+        try {
+          await cargarTodo(copia);
+          conCopia = true;
+          modoCopiaRef.current = { desde: copia.cuando };
+          setModoCopia({ desde: copia.cuando });
+        } catch (e) { conCopia = false; }
+        if (!conCopia) pausarEscrituras(false);
+      }
+    }
+    const avisarError = (texto) => {
+      if (conCopia) {
+        modoCopiaRef.current = { ...(modoCopiaRef.current || {}), error: texto };
+        setModoCopia((m) => ({ ...(m || {}), error: texto }));
+        return;
+      }
+      else setErrorCarga(texto);
+    };
+    if (conCopia) {
+      if (modoCopiaRef.current) modoCopiaRef.current = { desde: modoCopiaRef.current.desde };
+      setModoCopia((m) => (m ? { desde: m.desde } : m));
+    }
     // Si tarda demasiado, tampoco dejamos la pantalla colgada.
-    const reloj = setTimeout(() => setErrorCarga("La base de datos no respondió a tiempo."), 25000);
+    const reloj = setTimeout(() => avisarError("La base de datos no respondió a tiempo."), 25000);
     try {
-      await cargarTodo();
+      const crudo = await cargarTodo();
       setErrorCarga("");
+      pausarEscrituras(false);
+      modoCopiaRef.current = null;
+      setModoCopia(null);
+      const sesionAhora = loadSavedSession();
+      if (sesionAhora && crudo) copiaLocal.guardar(armarCopiaLocal(sesionAhora.nombre, ultimaPrecarga(), crudo));
     } catch (e) {
       const detalle = String((e && (e.message || e.name)) || e || "").slice(0, 160);
-      setErrorCarga(detalle || "No se pudo conectar con la base de datos.");
+      avisarError(detalle || "No se pudo conectar con la base de datos.");
     } finally {
       clearTimeout(reloj);
     }
   }
 
-  async function cargarTodo() {
+  async function cargarTodo(copia) {
+    // Con «copia» arma la pantalla con lo guardado en el teléfono, sin ir a
+    // la base y sin escribir nada. Sin «copia», la carga de siempre, que sí
+    // puede escribir (pasa «permiso») aunque la base esté pausada.
+    const permiso = copia ? undefined : { forzar: true };
+    const crudo = {};
+    if (copia) {
+      precargarDesdeCopia(copia.kv, [...CLAVES_DEL_ARRANQUE, ...CLAVES_VIEJAS_DE_MIGRACION]);
+    } else {
     // Primero una consulta chiquita para ver si la base contesta. Si no
     // contesta, cortamos acá y mostramos el aviso: entrar con todo vacío
     // sería peor, porque el primer guardado pisaría los datos buenos.
@@ -2768,15 +2853,22 @@ function App() {
       ]).catch(() => {}),
       storage.precargar(CLAVES_DEL_ARRANQUE).catch(() => {}),
     ]);
+    }
     // Las tablas grandes se piden ya, todas juntas, y cada una se espera en su
     // lugar de siempre. Van después de las huellas, como antes.
     const temprano = (promesa) => { promesa.catch(() => {}); return promesa; };
     const desdeAyer = new Date(); desdeAyer.setHours(0, 0, 0, 0); desdeAyer.setDate(desdeAyer.getDate() - 1);
-    const enCamino = {
-      pedidos: temprano(pedidosStore.getAll()),
-      reclamos: temprano(reclamosStore.getAll()),
-      espejos: temprano(stockEspejosStore.getAll()),
-      materiales: temprano(stockMaterialesStore.getAll()),
+    const anotar = (clave) => (v) => { crudo[clave] = v; return v; };
+    const deLaCopia = (clave) => Promise.resolve(Array.isArray(copia.tablas[clave]) ? copia.tablas[clave] : []);
+    const enCamino = copia ? {
+      pedidos: deLaCopia("pedidos"), reclamos: deLaCopia("reclamos"),
+      espejos: deLaCopia("espejos"), materiales: deLaCopia("materiales"),
+      registro: Promise.resolve([]),
+    } : {
+      pedidos: temprano(pedidosStore.getAll().then(anotar("pedidos"))),
+      reclamos: temprano(reclamosStore.getAll().then(anotar("reclamos"))),
+      espejos: temprano(stockEspejosStore.getAll().then(anotar("espejos"))),
+      materiales: temprano(stockMaterialesStore.getAll().then(anotar("materiales"))),
       registro: temprano(registroStore.desde(desdeAyer.toISOString(), 1000)),
     };
 
@@ -2795,8 +2887,8 @@ function App() {
     if (lastReset !== today) {
       loadedSectors = loadedSectors.map((sec) => ({ ...sec, tasks: sec.tasks.map((t) => ({ ...t, completed: false })) }));
       try {
-        await storage.set("sectors", JSON.stringify(loadedSectors), true);
-        await storage.set("last-reset-date", today, true);
+        await storage.set("sectors", JSON.stringify(loadedSectors), true, permiso);
+        await storage.set("last-reset-date", today, true, permiso);
       } catch (e) {}
     }
     setSectors(loadedSectors);
@@ -2859,8 +2951,8 @@ function App() {
         const ids = new Set(listaDeudas.map((d) => d.id));
         const migradas = viejas.filter((d) => d && !ids.has(d.id)).map((d) => ({ ...d, tipo: "unico", pagos: d.pagos || [] }));
         listaDeudas = [...listaDeudas, ...migradas];
-        await storage.set("deudas-v2", JSON.stringify(listaDeudas), true);
-        await storage.set("deudas", "[]", true);
+        await storage.set("deudas-v2", JSON.stringify(listaDeudas), true, permiso);
+        await storage.set("deudas", "[]", true, permiso);
       }
       setDeudas(listaDeudas);
     } catch (e) { setDeudas([]); }
@@ -2878,7 +2970,7 @@ function App() {
           const viejo = await storage.get("pedidos", true);
           const viejosArray = viejo ? JSON.parse(viejo.value) : [];
           if (Array.isArray(viejosArray) && viejosArray.length > 0) {
-            await pedidosStore.upsertMany(viejosArray);
+            await pedidosStore.upsertMany(viejosArray, permiso);
             pedidosGuardados = viejosArray;
           }
         } catch (e) { /* sin datos viejos para migrar, sigue con lista vacía */ }
@@ -2886,7 +2978,7 @@ function App() {
       const pedidosNormalizados = normalizarOrdenesPorGrupo(pedidosGuardados);
       setPedidos(pedidosNormalizados);
       if (JSON.stringify(pedidosNormalizados) !== JSON.stringify(pedidosGuardados)) {
-        try { await pedidosStore.upsertMany(pedidosNormalizados); } catch (error) {}
+        try { await pedidosStore.upsertMany(pedidosNormalizados, permiso); } catch (error) {}
       }
     } catch (e) { setPedidos([]); }
     try {
@@ -2938,7 +3030,8 @@ function App() {
       const of = await storage.get("orden-fabrica", true);
       const leido = of ? JSON.parse(of.value) : {};
       setOrdenFabrica(leido && typeof leido === "object" && !Array.isArray(leido) ? leido : {});
-      marcarOrdenFabricaLeido();
+      // Con la copia no: el reparto automático tiene que esperar lo fresco.
+      if (!copia) marcarOrdenFabricaLeido();
     } catch (e) { setOrdenFabrica({}); }
     try {
       let reclamosGuardados = await enCamino.reclamos;
@@ -2947,7 +3040,7 @@ function App() {
           const viejo = await storage.get("reclamos", true);
           const viejosArray = viejo ? JSON.parse(viejo.value) : [];
           if (Array.isArray(viejosArray) && viejosArray.length > 0) {
-            await reclamosStore.upsertMany(viejosArray);
+            await reclamosStore.upsertMany(viejosArray, permiso);
             reclamosGuardados = viejosArray;
           }
         } catch (e) { /* sin datos viejos para migrar */ }
@@ -2961,7 +3054,7 @@ function App() {
           const viejo = await storage.get("stock-espejos", true);
           const viejosArray = viejo ? JSON.parse(viejo.value) : [];
           if (Array.isArray(viejosArray) && viejosArray.length > 0) {
-            await stockEspejosStore.upsertMany(viejosArray);
+            await stockEspejosStore.upsertMany(viejosArray, permiso);
             espejosGuardados = viejosArray;
           }
         } catch (e) { /* sin datos viejos para migrar */ }
@@ -2975,7 +3068,7 @@ function App() {
           const viejo = await storage.get("stock-materiales", true);
           const viejosArray = viejo ? JSON.parse(viejo.value) : [];
           if (Array.isArray(viejosArray) && viejosArray.length > 0) {
-            await stockMaterialesStore.upsertMany(viejosArray);
+            await stockMaterialesStore.upsertMany(viejosArray, permiso);
             materialesGuardados = viejosArray;
           }
         } catch (e) { /* sin datos viejos para migrar */ }
@@ -3021,7 +3114,7 @@ function App() {
           if (sec.clave && sec.encargado) lista.push({ id: uid(), nombre: sec.encargado, clave: sec.clave, rol: "encargado", sectorId: sec.id });
           for (const op of sec.operarios || []) lista.push({ id: uid(), nombre: op.nombre, clave: op.clave, rol: "operario", sectorId: sec.id });
         }
-        try { await storage.set("admins", JSON.stringify(lista), true); } catch (e) {}
+        try { await storage.set("admins", JSON.stringify(lista), true, permiso); } catch (e) {}
       }
       setAdmins(lista); setAdminKeyExists(lista.length > 0);
     } catch (e) { setAdminKeyExists(false); }
@@ -3029,7 +3122,15 @@ function App() {
       const ig = await storage.get("integraciones", true);
       setIntegraciones(ig ? { kommoSubdominio: "", driveFacturasUrl: "", ...JSON.parse(ig.value) } : { kommoSubdominio: "", driveFacturasUrl: "" });
     } catch (e) { setIntegraciones({ kommoSubdominio: "", driveFacturasUrl: "" }); }
+    if (!copia) {
+      // En el mismo dibujo en que aparece lo fresco ya se puede guardar.
+      DATOS_FRESCOS = true;
+      pausarEscrituras(false);
+      modoCopiaRef.current = null;
+      setModoCopia(null);
+    }
     setLoading(false);
+    return crudo;
   }
 
   // Guardado con aviso: si falla, la persona se entera en vez de perder el dato en silencio.
@@ -3045,6 +3146,7 @@ function App() {
       setSaveState({ estado: "ok", ts: Date.now() });
     } catch (e) {
       delete localWritesRef.current[clave];
+      if (e && e.code === ERROR_COPIA) { setSaveState(modoCopiaRef.current?.error ? { estado: "error", mensaje: "Sin conexión: este cambio no se guardó. Cuando vuelva la conexión, la app se actualiza sola." } : { estado: "idle" }); return; }
       setSaveState({ estado: "error", clave, mensaje: "No se pudo guardar. Revisá la conexión.", reintentar: () => guardar(clave, valor, aplicarEnPantalla, revertir) });
     }
   }
@@ -3083,6 +3185,7 @@ function App() {
         if (aBorrar.length) await store.removeMany(aBorrar);
         setSaveState({ estado: "ok", ts: Date.now() });
       } catch (e) {
+        if (e && e.code === ERROR_COPIA) { setSaveState(modoCopiaRef.current?.error ? { estado: "error", mensaje: "Sin conexión: este cambio no se guardó. Cuando vuelva la conexión, la app se actualiza sola." } : { estado: "idle" }); return; }
         setSaveState({ estado: "error", clave: claveError, mensaje: "No se pudo guardar. Revisá la conexión.", reintentar: () => persist(next) });
       }
     };
@@ -3114,6 +3217,7 @@ function App() {
       if (aBorrar.length) await pedidosStore.removeMany(aBorrar);
       setSaveState({ estado: "ok", ts: Date.now() });
     } catch (e) {
+      if (e && e.code === ERROR_COPIA) { setSaveState(modoCopiaRef.current?.error ? { estado: "error", mensaje: "Sin conexión: este cambio no se guardó. Cuando vuelva la conexión, la app se actualiza sola." } : { estado: "idle" }); return; }
       setSaveState({ estado: "error", clave: "pedidos", mensaje: "No se pudo guardar. Revisá la conexión.", reintentar: () => persistPedidos(next) });
     }
   }
@@ -3345,7 +3449,20 @@ function App() {
   return (
     <div style={wrap}>
       <Style />
-      <div className={`dg-app ${hayVersionNueva ? "dg-con-aviso-version" : ""}`} data-theme={theme}>
+      <div className={`dg-app ${hayVersionNueva ? "dg-con-aviso-version" : ""}${modoCopia ? (modoCopia.error ? " dg-en-copia dg-copia-sin-red" : " dg-en-copia") : ""}`} data-theme={theme}>
+        {modoCopia && (
+          <div className={`dg-copia-aviso${modoCopia.error ? " dg-copia-aviso-error" : ""}`} role="status">
+            {modoCopia.error ? (
+              <>
+                <WifiOff size={15} />
+                <span>Sin conexión. Estás viendo lo último guardado{modoCopia.desde ? ` (${new Date(modoCopia.desde).toLocaleString("es-AR", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })})` : ""}. Podés mirar, pero nada se guarda hasta que vuelva.</span>
+                <button type="button" onClick={() => load()}><RotateCcw size={14} /> Reintentar</button>
+              </>
+            ) : (
+              <><Loader2 className="dg-spin" size={15} /><span>Actualizando…</span></>
+            )}
+          </div>
+        )}
         {hayVersionNueva && (
           <div className="dg-aviso-version" role="status">
             <Sparkles size={16} />
@@ -4623,7 +4740,7 @@ function useMercadoLibre(session, pedidos, onChangePedidos, onRegistrar) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [habilitado]);
   // Cuando llegan los pedidos por primera vez, se arman los que falten.
-  const pedidosCargados = Array.isArray(pedidos);
+  const pedidosCargados = Array.isArray(pedidos) && DATOS_FRESCOS;
   useEffect(() => {
     if (!pedidosCargados || !Array.isArray(ventas) || !estado?.conectado) return;
     const nuevos = pedidosNuevosDeVentasML(ventas, pedidosRef.current, estado.desde);
@@ -21999,7 +22116,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
   // Solo cuando el orden de fábrica se leyó bien, para no pisarlo.
   const firmaRepartoAuto = useRef("");
   useEffect(() => {
-    if (!onChangeOrdenFabrica || !canEdit || !ORDEN_FABRICA_LEIDO) return;
+    if (!onChangeOrdenFabrica || !canEdit || !ORDEN_FABRICA_LEIDO || !DATOS_FRESCOS) return;
     const nuevo = repartoAutomaticoSumados(pedidos, ordenFabrica, hoyTaller, trabasTaller);
     if (!nuevo) return;
     const firma = JSON.stringify(nuevo.agregados);
@@ -22097,7 +22214,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
   // se fije, que es como funcionaba antes.
   const diasYaEscritos = useRef(new Set());
   useEffect(() => {
-    if (!canEdit || !pedidos.length) return;
+    if (!canEdit || !pedidos.length || !DATOS_FRESCOS) return;
     const hoy = primerDiaTaller(hoyTaller);
     const sinDia = new Set();
     ["simples", "esm_cortar"].forEach((id) => {
@@ -22109,7 +22226,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     if (!sinDia.size) return;
     sinDia.forEach((id) => diasYaEscritos.current.add(id));
     onChange(pedidos.map((p) => (sinDia.has(p.id) ? { ...p, diaPlan: hoy } : p)));
-  }, [pedidos, canEdit, hoyTaller]);
+  }, [pedidos, canEdit, hoyTaller, DATOS_FRESCOS]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Tabla del día: abierta de entrada, porque es lo primero que mira el taller.
   const [tablaDiaAbierta, setTablaDiaAbierta] = useState(true);
@@ -28545,12 +28662,12 @@ function SectorPage({
   const horaAhora = new Date().getHours();
   const enHorario = horaAhora >= HORA_APERTURA_AUTOMATICA && horaAhora < HORA_CIERRE_AUTOMATICO;
   useEffect(() => {
-    if (!entradaAuto || !personaAuto || !esSuSector || yaTieneTurno || yaTuvoHoy || !enHorario) return;
+    if (!entradaAuto || !personaAuto || !esSuSector || yaTieneTurno || yaTuvoHoy || !enHorario || !DATOS_FRESCOS) return;
     onChangeTurnos([nuevoTurno(personaAuto, sector.id, true), ...(Array.isArray(turnos) ? turnos : [])]);
     // La lista de turnos queda fuera de las dependencias a propósito: con ella
     // adentro el efecto se volvería a disparar y abriría un segundo turno.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entradaAuto, personaAuto, esSuSector, yaTieneTurno, yaTuvoHoy, enHorario, sector.id]);
+  }, [entradaAuto, personaAuto, esSuSector, yaTieneTurno, yaTuvoHoy, enHorario, sector.id, DATOS_FRESCOS]);
   const Icon = ICONS[sector.icon];
   const { key } = getStatus(sector.tasks);
   const glow = STATUS[key].glow;
@@ -29758,6 +29875,8 @@ function Style() {
       .dg-envios-tabla tbody tr.dg-envios-nolistos:hover { background:transparent; }
       .dg-envios-nolistos > td { padding:0; height:0; border-top:1px dashed rgba(var(--dg-line-rgb),.7); }
       .dg-envios-fila-nolista:not(.dg-envios-fila-abierta) > td { opacity:.55; filter:grayscale(1); }
+      /* En claro el gris sobre papel se perdía (2,4 a 1): más presente, sigue apagada. */
+      .dg-app[data-theme="light"] .dg-envios-fila-nolista:not(.dg-envios-fila-abierta) > td { opacity:.8; }
       .dg-envios-dia small { margin-left:10px; font-size:12px; color:var(--dg-text-dim); }
       .dg-envios-dia-atrasado b { color:color-mix(in srgb, var(--dg-danger) 70%, var(--dg-text)); }
       .dg-cargar-salida { margin-left:auto; }
@@ -30991,6 +31110,12 @@ function Style() {
       .dg-fab-retira { border-left:4px solid var(--dg-verde-retira); }
       .dg-fab-terminado { box-shadow: 0 0 0 2px var(--dg-success); }
       .dg-room-sin-permiso { filter:grayscale(.85); opacity:.5; }
+      /* Copia del teléfono (18/12/2026): se ve todo, no se toca nada hasta que llegan los datos nuevos. */
+      .dg-en-copia:not(.dg-copia-sin-red) > *:not(.dg-copia-aviso) { pointer-events:none; }
+      .dg-copia-aviso { position:fixed; top:10px; left:50%; transform:translateX(-50%); z-index:9999; display:flex; align-items:center; gap:8px; max-width:calc(100vw - 24px); padding:8px 14px; border-radius:999px; background:var(--dg-surface-2); color:var(--dg-text); border:1px solid rgba(var(--dg-line-rgb),.18); box-shadow:0 6px 24px rgba(0,0,0,.25); font-size:13.5px; font-weight:600; }
+      .dg-copia-aviso-error { border-radius:var(--dg-r-tarjeta, 12px); border-color:var(--dg-warning); flex-wrap:wrap; justify-content:center; text-align:center; }
+      .dg-copia-aviso-error svg { color:var(--dg-warning); flex:none; }
+      .dg-copia-aviso button { display:inline-flex; align-items:center; gap:5px; min-height:34px; padding:4px 12px; border-radius:var(--dg-r-control, 8px); border:1px solid var(--dg-accent); background:var(--dg-accent); color:var(--dg-on-accent); font-weight:700; cursor:pointer; }
       .dg-permisos-lista { display:grid; gap:10px; }
       .dg-permisos-fila { border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:var(--dg-r-control, 8px); padding:10px 12px; display:grid; gap:8px; }
       .dg-permisos-quien { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; }
@@ -31276,6 +31401,7 @@ function Style() {
       .dg-casilla small { font-size:10.5px; font-weight:600; }
       .dg-casilla:not(:disabled):hover { border-color:var(--dg-success); color:var(--dg-success); }
       .dg-casilla:disabled { cursor:default; opacity:.45; }
+      .dg-app[data-theme="light"] .dg-casilla:disabled { opacity:.62; }
       .dg-casilla-on, .dg-casilla-on:disabled { opacity:1; background:var(--dg-success); border-color:var(--dg-success); color:var(--dg-bg); }
       .dg-casilla-medio { border-color:var(--dg-success); color:var(--dg-success); }
       .dg-fab-menu-danger:hover { background: rgba(var(--dg-danger-rgb),0.12) !important; }
@@ -32766,6 +32892,34 @@ function Style() {
       .dg-app[data-theme="light"] .dg-inline-input,
       .dg-app[data-theme="light"] .dg-pedido-search,
       .dg-app[data-theme="light"] textarea { background:#FFFFFF; border-color:rgba(var(--dg-line-rgb),.2); }
+      /* Adentro de las ventanas (índigo) los campos siguen blancos, pero la
+         letra del tema ahí es crema: hay que volver a la tinta (21/12/2026,
+         se leía 1,15 a 1). El ícono del calendario y las flechas, en claro. */
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-field input,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-field select,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-form input,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-form select,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-inline-input,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-pedido-search,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) textarea {
+        color:#221E3D; -webkit-text-fill-color:#221E3D; caret-color:#221E3D; color-scheme:light;
+        border-color:rgba(244,238,230,.28);
+      }
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-field input::placeholder,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-field select::placeholder,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-form input::placeholder,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-form select::placeholder,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-inline-input::placeholder,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-pedido-search::placeholder,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) textarea::placeholder { color:#6E6888; -webkit-text-fill-color:#6E6888; opacity:1; }
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-field input:disabled,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-field select:disabled,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-form input:disabled,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-form select:disabled,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-inline-input:disabled,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) .dg-pedido-search:disabled,
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) textarea:disabled { background:#E7E3F0; color:#3F3A5C; -webkit-text-fill-color:#3F3A5C; opacity:1; }
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) :is(.dg-field, .dg-form) select option { background:#FFFFFF; color:#221E3D; }
       .dg-app[data-theme="light"] .dg-order-card { border-color:rgba(var(--dg-line-rgb),.24); box-shadow:0 5px 14px -12px rgba(35,34,31,.52); }
       .dg-app[data-theme="light"] .dg-order-card.dg-order-group-con-listos { box-shadow:inset 4px 0 0 var(--dg-success),0 5px 14px -12px rgba(35,34,31,.52); }
       .dg-app[data-theme="light"] .dg-order-card.dg-order-group-listo { border-color:var(--dg-success); box-shadow:0 0 0 1px rgba(var(--dg-success-rgb),.15),0 8px 20px -16px rgba(var(--dg-success-rgb),.65); }
@@ -32967,7 +33121,8 @@ function Style() {
       /* Varias facturas: una por renglón, con su «Quitar» al lado. */
       .dg-facturas-lista { flex-direction:column; align-items:flex-start; }
       .dg-factura-item { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-      .dg-factura-actual { display:inline-flex; align-items:center; gap:5px; font-size:13px; color:var(--dg-success); text-decoration:none; }
+      /* Es un botón: sin fondo ni borde propios, si no el navegador le pone su gris (21/12/2026). */
+      .dg-factura-actual { display:inline-flex; align-items:center; gap:5px; font-size:13px; font-weight:600; font-family:inherit; color:var(--dg-success); text-decoration:none; background:none; border:none; padding:4px 0; cursor:pointer; }
       .dg-factura-actual:hover { text-decoration:underline; }
       .dg-factura-upload-btn { display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
       @media (max-width:480px) { .dg-seguimiento { padding-left:16px; padding-right:16px; } }

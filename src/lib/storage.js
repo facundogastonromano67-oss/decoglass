@@ -79,6 +79,50 @@ async function huellaTabla(tabla, columna = "updated_at") {
   return `${count == null ? "?" : count}|${ultima || ""}`;
 }
 
+// ===== COPIA EN EL TELÉFONO (18/12/2026) =====================================
+// Como WhatsApp: al abrir se muestra al instante lo último que se vio y por
+// atrás llegan los datos nuevos. Mientras se muestra la copia, la base queda
+// pausada para escribir: así nada guarda encima de datos viejos. La carga
+// fresca escribe igual (pasa { forzar: true }).
+let escrituraPausada = false;
+export const ERROR_COPIA = "dg-esperando-datos";
+export function pausarEscrituras(v) { escrituraPausada = !!v; }
+export function escriturasPausadas() { return escrituraPausada; }
+function revisarPausa(opciones) {
+  if (escrituraPausada && !(opciones && opciones.forzar)) {
+    const e = new Error("Esperando los datos nuevos");
+    e.code = ERROR_COPIA;
+    throw e;
+  }
+}
+const COPIA_DB = "decoglass-copia";
+const COPIA_TABLA = "copia";
+function abrirCopia() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined") { reject(new Error("sin indexedDB")); return; }
+    const pedido = indexedDB.open(COPIA_DB, 1);
+    pedido.onupgradeneeded = () => { pedido.result.createObjectStore(COPIA_TABLA); };
+    pedido.onsuccess = () => resolve(pedido.result);
+    pedido.onerror = () => reject(pedido.error);
+  });
+}
+function operarCopia(modo, hacer) {
+  return abrirCopia().then((db) => new Promise((resolve) => {
+    try {
+      const tx = db.transaction(COPIA_TABLA, modo);
+      const req = hacer(tx.objectStore(COPIA_TABLA));
+      tx.oncomplete = () => { resolve(req ? req.result : null); db.close(); };
+      tx.onerror = () => { resolve(null); db.close(); };
+      tx.onabort = () => { resolve(null); db.close(); };
+    } catch (e) { resolve(null); try { db.close(); } catch (x) {} }
+  })).catch(() => null);
+}
+export const copiaLocal = {
+  leer() { return operarCopia("readonly", (t) => t.get("ultima")); },
+  guardar(valor) { return operarCopia("readwrite", (t) => t.put(valor, "ultima")); },
+  borrar() { return operarCopia("readwrite", (t) => t.delete("ultima")); },
+};
+
 export const pedidosStore = {
   huella() { return huellaTabla("pedidos_rows"); },
 
@@ -108,16 +152,18 @@ export const pedidosStore = {
     return data || [];
   },
 
-  async upsertMany(lista) {
+  async upsertMany(lista, opciones) {
     if (!lista.length) return;
+    revisarPausa(opciones);
     const rows = lista.map((p) => ({ id: p.id, data: p, updated_at: new Date().toISOString() }));
     const { error } = await supabase.from("pedidos_rows").upsert(rows);
     if (error) throw error;
     rows.forEach((r) => broadcastChange({ key: `pedido:${r.id}`, value: JSON.stringify(r.data), updated_at: r.updated_at }));
   },
 
-  async removeMany(ids) {
+  async removeMany(ids, opciones) {
     if (!ids.length) return;
+    revisarPausa(opciones);
     const { error } = await supabase.from("pedidos_rows").delete().in("id", ids);
     if (error) throw error;
     ids.forEach((id) => broadcastChange({ key: `pedido-borrado:${id}`, value: id, updated_at: new Date().toISOString() }));
@@ -146,15 +192,17 @@ function createRowStore(tableName) {
       if (error) throw error;
       return (data || []).map((r) => r.data);
     },
-    async upsertMany(lista) {
+    async upsertMany(lista, opciones) {
       if (!lista.length) return;
+      revisarPausa(opciones);
       const rows = lista.map((item) => ({ id: item.id, data: item, updated_at: new Date().toISOString() }));
       const { error } = await supabase.from(tableName).upsert(rows);
       if (error) throw error;
       rows.forEach((r) => broadcastChange({ key: `${tableName}:${r.id}`, value: JSON.stringify(r.data), updated_at: r.updated_at }));
     },
-    async removeMany(ids) {
+    async removeMany(ids, opciones) {
       if (!ids.length) return;
+      revisarPausa(opciones);
       const { error } = await supabase.from(tableName).delete().in("id", ids);
       if (error) throw error;
       ids.forEach((id) => broadcastChange({ key: `${tableName}-borrado:${id}`, value: id, updated_at: new Date().toISOString() }));
@@ -772,6 +820,16 @@ export const trackingStore = {
 const precarga = new Map();
 const PRECARGA_VIGENCIA_MS = 60000;
 let precargaHasta = 0;
+let ultimasFilasPrecargadas = [];
+// Lo que trajo la última precarga, tal cual: es lo que se guarda en la copia.
+export function ultimaPrecarga() { return ultimasFilasPrecargadas; }
+// Arranque desde la copia del teléfono: las mismas lecturas, sin ir a la base.
+export function precargarDesdeCopia(kv, claves) {
+  precarga.clear();
+  (claves || []).forEach((k) => precarga.set(k, null));
+  Object.entries(kv || {}).forEach(([k, v]) => precarga.set(k, { key: k, value: v, updated_at: "" }));
+  precargaHasta = Date.now() + PRECARGA_VIGENCIA_MS;
+}
 
 export const storage = {
   async precargar(keys = []) {
@@ -781,6 +839,7 @@ export const storage = {
     precarga.clear();
     keys.forEach((k) => precarga.set(k, null));
     (data || []).forEach((d) => precarga.set(d.key, { key: d.key, value: d.value, updated_at: d.updated_at }));
+    ultimasFilasPrecargadas = data || [];
     precargaHasta = Date.now() + PRECARGA_VIGENCIA_MS;
   },
 
@@ -817,7 +876,8 @@ export const storage = {
     return data || [];
   },
 
-  async set(key, value) {
+  async set(key, value, _compartido, opciones) {
+    revisarPausa(opciones);
     precarga.delete(key);
     const { data, error } = await supabase
       .from(TABLE)
@@ -830,7 +890,8 @@ export const storage = {
     return data ? { key: data.key, value: data.value, updated_at: data.updated_at } : null;
   },
 
-  async delete(key) {
+  async delete(key, _compartido, opciones) {
+    revisarPausa(opciones);
     precarga.delete(key);
     const { error } = await supabase.from(TABLE).delete().eq("key", key);
     if (error) throw error;
