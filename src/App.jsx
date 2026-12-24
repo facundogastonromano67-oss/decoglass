@@ -6221,134 +6221,280 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
   );
 }
 
-function ComisionesPanel({ pedidos, onChangePedidos, empleados, onCreatePurchase }) {
-  const [vendedorAbierto, setVendedorAbierto] = useState(null);
-  const [verPagadas, setVerPagadas] = useState(false);
-  const [aviso, setAviso] = useState(null);
+// ===== COMISIONES (rehecho el 24/12/2026) ===================================
+// Antes, sacar un pedido de la lista lo hacía desaparecer: no quedaba en ningún
+// lado ni se sabía por qué. Ahora cada venta con vendedor está SIEMPRE en uno
+// de estos cuatro lugares.
+const ESTADOS_COMISION = {
+  liquidar: { titulo: "Para liquidar", vacio: "No tiene comisiones para liquidar." },
+  espera: { titulo: "Esperando que pague el cliente", vacio: "No tiene ventas esperando el pago del cliente." },
+  pagada: { titulo: "Ya cobradas", vacio: "Todavía no se le pagó ninguna comisión." },
+  sacada: { titulo: "Sacadas de la lista", vacio: "No sacaste ninguna." },
+};
+const MOTIVOS_SACAR_COMISION = ["Ya se la pagué por otro lado", "A esta venta no le corresponde comisión"];
+function estadoDeComision(p) {
+  if (!p || !String(p.vendedor || "").trim()) return "";
+  if (p.comisionPagada) return "pagada";
+  if (p.estado === "Cancelado" || (Number(p.monto) || 0) <= 0) return "";
+  if (p.comisionExcluida) return "sacada";
+  return comisionElegible(p) ? "liquidar" : "espera";
+}
+// El motivo y el día viajan adentro de comisionExcluida (antes era un «true»
+// pelado): ese campo ya está fuera del link que ve el cliente.
+function datosDeSacada(p) {
+  const x = p && p.comisionExcluida;
+  return x && typeof x === "object" ? { motivo: String(x.motivo || ""), sacadaEl: String(x.fecha || "") } : { motivo: "", sacadaEl: "" };
+}
+// Un vendedor por fila, con sus ventas (no sus espejos) en cada lugar.
+function comisionesPorVendedor(pedidos, empleados) {
+  const porClave = {};
+  (pedidos || []).forEach((p) => {
+    const estado = estadoDeComision(p);
+    if (!estado) return;
+    const clave = claveVendedor(p.vendedor);
+    if (!porClave[clave]) porClave[clave] = { clave, vendedor: String(p.vendedor).trim(), pct: porcentajeVendedor(p.vendedor, empleados), listas: { liquidar: {}, espera: {}, pagada: {}, sacada: {} } };
+    const lista = porClave[clave].listas[estado];
+    // Dos espejos de la misma venta liquidados en días distintos van aparte.
+    const k = `${p.grupoId || p.id}${estado === "pagada" ? `|${p.comisionFechaPago || ""}` : ""}`;
+    (lista[k] = lista[k] || []).push(p);
+  });
+  const resumir = (lista, estado) => Object.entries(lista).map(([clave, items]) => {
+    const o = [...items].sort((a, b) => (Number(a.orden) || 0) - (Number(b.orden) || 0));
+    const conDatos = o.map(datosDeSacada).find((d) => d.motivo || d.sacadaEl) || datosDeSacada(null);
+    return {
+      clave, items: o, orden: o[0].orden, cliente: o[0].cliente || "Sin nombre", fecha: o[0].fecha || "", cancelada: o.every((p) => p.estado === "Cancelado"),
+      base: o.reduce((t, p) => t + comisionBase(p), 0),
+      comision: o.reduce((t, p) => t + (estado === "pagada" ? Number(p.comisionLiquidadaMonto) || 0 : comisionMonto(p, empleados)), 0),
+      falta: o.reduce((t, p) => t + Math.max(0, pedidoSaldo(p)), 0),
+      pagadaEl: String(o[0].comisionFechaPago || ""), ...conDatos,
+    };
+  }).sort((a, b) => (estado === "pagada" ? b.pagadaEl.localeCompare(a.pagadaEl) : 0) || String(b.fecha).localeCompare(String(a.fecha)) || (Number(b.orden) || 0) - (Number(a.orden) || 0));
+  return Object.values(porClave).map((v) => {
+    const listas = Object.fromEntries(Object.keys(ESTADOS_COMISION).map((e) => [e, resumir(v.listas[e], e)]));
+    const totales = Object.fromEntries(Object.entries(listas).map(([e, l]) => [e, l.reduce((t, x) => t + x.comision, 0)]));
+    return { ...v, listas, totales };
+    // Orden fijo: si dependiera de los montos, al sacar una comisión las
+    // tarjetas cambiarían de lugar justo debajo del dedo.
+  }).sort((a, b) => a.vendedor.localeCompare(b.vendedor, "es"));
+}
+// Lo que cobró de comisión en un período, por el día en que se le pagó (igual
+// que en Sueldos). El período es "2026-12", "2026" o "" (todo).
+function comisionCobradaEn(pedidos, clave, periodo) {
+  return (pedidos || []).reduce((t, p) => (p.comisionPagada && claveVendedor(p.vendedor) === clave && String(p.comisionFechaPago || p.fecha || "").startsWith(periodo || "") ? t + (Number(p.comisionLiquidadaMonto) || 0) : t), 0);
+}
 
-  const elegibles = pedidos.filter(comisionElegible);
-  const pendientes = elegibles.filter((p) => !p.comisionPagada);
-  const pagadas = elegibles.filter((p) => p.comisionPagada);
-  const lista = verPagadas ? pagadas : pendientes;
-
-  // agrupar por vendedor
-  const porVendedor = {};
-  for (const p of lista) {
-    const v = String(p.vendedor).trim();
-    if (!porVendedor[v]) porVendedor[v] = [];
-    porVendedor[v].push(p);
+function SacarComisionModal({ ventas, onGuardar, onCerrar }) {
+  const una = ventas.length === 1 ? ventas[0] : null;
+  const yaSacadas = ventas.every((v) => v.items.every((p) => p.comisionExcluida));
+  const previo = una ? una.motivo : "";
+  const [motivo, setMotivo] = useState(previo && !MOTIVOS_SACAR_COMISION.includes(previo) ? "otro" : previo);
+  const [otro, setOtro] = useState(previo && !MOTIVOS_SACAR_COMISION.includes(previo) ? previo : "");
+  const [error, setError] = useState("");
+  function guardar() {
+    const texto = motivo === "otro" ? otro.trim() : motivo;
+    if (!texto) { setError("Elegí o escribí el motivo, así después se entiende."); return; }
+    onGuardar(texto);
   }
-  const grupos = Object.entries(porVendedor)
-    .map(([vendedor, items]) => ({
-      vendedor, items,
-      pct: porcentajeVendedor(vendedor, empleados),
-      totalVendido: items.reduce((a, p) => a + comisionBase(p), 0),
-      totalComision: items.reduce((a, p) => a + (verPagadas ? Number(p.comisionLiquidadaMonto) || 0 : comisionMonto(p, empleados)), 0),
-    }))
-    .sort((a, b) => b.totalComision - a.totalComision);
+  return (
+    <div className="dg-overlay" onClick={onCerrar}>
+      <div className="dg-modal" role="dialog" aria-label="Motivo" onClick={(e) => e.stopPropagation()}>
+        <div className="dg-modal-head">
+          <div className="dg-modal-title">{yaSacadas ? "Por qué no lleva comisión" : "Sacar de comisiones"}{una ? ` · #${una.orden} ${una.cliente}` : ` · ${ventas.length} ventas`}</div>
+          <button type="button" className="dg-icon-btn" onClick={onCerrar} aria-label="Cerrar"><X size={18} /></button>
+        </div>
+        <div className="dg-form">
+          {!yaSacadas && <p className="dg-hint" style={{ marginTop: 0 }}>No se borra: queda en «Sacadas de la lista» y la podés volver a poner cuando quieras.</p>}
+          <div className="dg-com-motivos" role="radiogroup" aria-label="Motivo">
+            {[...MOTIVOS_SACAR_COMISION, "otro"].map((m) => (
+              <label key={m} className={motivo === m ? "dg-com-motivo-on" : ""}>
+                <input type="radio" name="motivo-comision" checked={motivo === m} onChange={() => { setMotivo(m); setError(""); }} /> {m === "otro" ? "Otro motivo" : m}
+              </label>
+            ))}
+          </div>
+          {motivo === "otro" && <input autoFocus value={otro} onChange={(e) => setOtro(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") guardar(); }} placeholder="Escribí por qué" aria-label="Otro motivo" />}
+          {error && <div className="dg-error" role="alert" style={{ marginTop: 8 }}>{error}</div>}
+        </div>
+        <div className="dg-form-actions" style={{ marginTop: 14 }}>
+          <button type="button" className="dg-btn-ghost" onClick={onCerrar}>Cancelar</button>
+          <button type="button" className="dg-btn-primary" onClick={guardar}><Check size={14} /> {yaSacadas ? "Guardar motivo" : "Sacar de la lista"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
-  const totalGeneral = grupos.reduce((a, g) => a + g.totalComision, 0);
-  const sinPorcentaje = grupos.filter((g) => g.pct === 0);
+function ComisionesPanel({ pedidos, onChangePedidos, empleados, onCreatePurchase, onRegistrar }) {
+  const hoy = isoLocal(new Date());
+  const mes = hoy.slice(0, 7);
+  const [abierto, setAbierto] = useState(""); // "vendedor|estado"
+  const [todas, setTodas] = useState(false);
+  const [sacando, setSacando] = useState(null);
+  const [aviso, setAviso] = useState("");
+  const vendedores = comisionesPorVendedor(pedidos, empleados);
+  // Quien no tiene % cargado ni cobró nunca va aparte, abajo, para no estorbar.
+  const conComision = vendedores.filter((v) => v.pct > 0 || v.totales.pagada > 0);
+  const sinComision = vendedores.filter((v) => !(v.pct > 0 || v.totales.pagada > 0));
+  const totalLiquidar = conComision.reduce((t, v) => t + v.totales.liquidar, 0);
+  const pagadoMes = conComision.reduce((t, v) => t + comisionCobradaEn(pedidos, v.clave, mes), 0);
+  const ventasTxt = (n) => `${n} ${n === 1 ? "venta" : "ventas"}`;
+  const PRIMERAS = 25;
 
-  function liquidar(grupo) {
-    const monto = grupo.totalComision;
+  function avisar(t) { setAviso(t); window.setTimeout(() => setAviso(""), 6000); }
+  function cambiar(items, cambio) { const ids = new Set(items.map((p) => p.id)); onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, ...cambio } : p))); }
+  const nombreVenta = (x) => `#${x.orden} — ${x.cliente}`;
+
+  function liquidar(v) {
+    const lista = v.listas.liquidar;
+    const monto = v.totales.liquidar;
     if (monto <= 0) return;
-    const ids = grupo.items.map((p) => p.id);
-    const montos = {};
-    const empleado = (empleados || []).find((emp) => vendedorCoincideConEmpleado(grupo.vendedor, emp));
-    grupo.items.forEach((p) => { montos[p.id] = comisionMonto(p, empleados); });
-    onChangePedidos(pedidos.map((p) => (ids.includes(p.id)
-      ? { ...p, comisionPagada: true, comisionLiquidadaMonto: montos[p.id], comisionFechaPago: new Date().toISOString().slice(0, 10), comisionEmpleadoId: empleado?.id || null }
+    if (!window.confirm(`¿Liquidar ${money(monto)} a ${v.vendedor}?\n\nSon ${ventasTxt(lista.length)}. Quedan como cobradas y el gasto se anota en Compras.`)) return;
+    const empleado = (empleados || []).find((emp) => vendedorCoincideConEmpleado(v.vendedor, emp));
+    const montos = new Map(lista.flatMap((x) => x.items).map((p) => [p.id, comisionMonto(p, empleados)]));
+    onChangePedidos(pedidos.map((p) => (montos.has(p.id)
+      ? { ...p, comisionPagada: true, comisionLiquidadaMonto: montos.get(p.id), comisionFechaPago: hoy, comisionEmpleadoId: empleado?.id || null }
       : p)));
     if (onCreatePurchase) {
       onCreatePurchase({
-        id: uid(), concepto: `Comisiones ${grupo.vendedor} — ${grupo.items.length} pedido(s)`,
-        monto, tipo: "sueldos", proveedor: grupo.vendedor, sectorId: "ventas",
-        fecha: new Date().toISOString().slice(0, 10), estado: "pagado",
+        id: uid(), concepto: `Comisiones ${v.vendedor} — ${ventasTxt(lista.length)}`,
+        monto, tipo: "sueldos", proveedor: v.vendedor, sectorId: "ventas",
+        fecha: hoy, estado: "pagado",
       });
     }
-    setAviso(`Liquidaste ${money(monto)} a ${grupo.vendedor}. Se registró como gasto en Compras → Sueldos.`);
-    setTimeout(() => setAviso(null), 5000);
+    if (onRegistrar) onRegistrar("Liquidó comisiones", `${v.vendedor} — ${money(monto)} — ${ventasTxt(lista.length)}`);
+    avisar(`Liquidaste ${money(monto)} a ${v.vendedor}. El gasto quedó en Compras, en Sueldos.`);
+  }
+  function guardarMotivo(motivo) {
+    const ventas = sacando || [];
+    const nuevas = ventas.some((x) => x.items.some((p) => !p.comisionExcluida));
+    const ids = new Set(ventas.flatMap((x) => x.items.map((p) => p.id)));
+    // A las que ya estaban sacadas de antes no se les inventa una fecha.
+    onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, comisionExcluida: { motivo, fecha: p.comisionExcluida ? datosDeSacada(p).sacadaEl : hoy } } : p)));
+    if (onRegistrar) onRegistrar(nuevas ? "Sacó una comisión de la lista" : "Anotó el motivo de una comisión", `${ventas.length === 1 ? nombreVenta(ventas[0]) : ventasTxt(ventas.length)} — ${motivo}`);
+    setSacando(null);
+    avisar(nuevas ? "Quedó en «Sacadas de la lista», con el motivo." : "Motivo guardado.");
+  }
+  function volver(x) {
+    cambiar(x.items, { comisionExcluida: false });
+    if (onRegistrar) onRegistrar("Volvió una comisión a la lista", nombreVenta(x));
+    avisar(`${nombreVenta(x)} volvió a comisiones.`);
+  }
+  function deshacer(x) {
+    if (!window.confirm(`¿Deshacer el pago de ${money(x.comision)} por ${nombreVenta(x)}?\n\nVuelve a «Para liquidar». El gasto que se anotó en Compras no se corrige solo: si hace falta, cambialo ahí.`)) return;
+    cambiar(x.items, { comisionPagada: false, comisionLiquidadaMonto: 0 });
+    if (onRegistrar) onRegistrar("Deshizo el pago de una comisión", `${nombreVenta(x)} — ${money(x.comision)}`);
   }
 
-  function excluir(id) { onChangePedidos(pedidos.map((p) => (p.id === id ? { ...p, comisionExcluida: true } : p))); }
-  function revertir(id) { onChangePedidos(pedidos.map((p) => (p.id === id ? { ...p, comisionPagada: false, comisionLiquidadaMonto: 0 } : p))); }
+  function filaVenta(x, estado) {
+    return (
+      <tr key={x.clave}>
+        <td>
+          <div className="dg-vxv-venta-quien dg-vxv-sin-sangria">
+            <strong>#{x.orden} {x.cliente}</strong>
+            <small className="dg-vxv-sub">{[fechaLargaCorta(x.fecha), x.items.length > 1 ? `${x.items.length} espejos` : "", x.cancelada ? "pedido cancelado" : ""].filter(Boolean).join(" · ")}</small>
+          </div>
+        </td>
+        <td className="dg-num" data-label="Venta sin envío">{money(x.base)}</td>
+        {estado === "espera" && <td className="dg-num" data-label="Le falta pagar">{x.falta > 0 ? <span className="dg-vxv-falta">{money(x.falta)}</span> : "—"}</td>}
+        <td className="dg-num" data-label={estado === "sacada" ? "Hubiera sido" : "Comisión"}><strong>{money(x.comision)}</strong></td>
+        {estado === "sacada" && (
+          <td data-label="Por qué" className="dg-com-porque">
+            <button type="button" className="dg-vxv-link" onClick={() => setSacando([x])} title="Cambiar el motivo">{x.motivo || "Sin motivo anotado"}</button>
+            {x.sacadaEl && <small className="dg-vxv-sub">el {fechaLargaCorta(x.sacadaEl)}</small>}
+          </td>
+        )}
+        <td className={`dg-vxv-acciones${estado === "espera" ? " dg-com-chica" : ""}`}>
+          <div className="dg-vxv-acciones-btns">
+            {(estado === "liquidar" || estado === "espera") && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setSacando([x])}><X size={13} /> Sacar</button>}
+            {estado === "pagada" && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => deshacer(x)}><RotateCcw size={13} /> Deshacer</button>}
+            {estado === "sacada" && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => volver(x)}><RotateCcw size={13} /> Volver a la lista</button>}
+          </div>
+        </td>
+      </tr>
+    );
+  }
+  function detalle(v, estado) {
+    const lista = v.listas[estado];
+    if (!lista.length) return <div className="dg-empty">{ESTADOS_COMISION[estado].vacio}</div>;
+    const aMostrar = todas ? lista : lista.slice(0, PRIMERAS);
+    const sinMotivo = estado === "sacada" ? lista.filter((x) => !x.motivo) : [];
+    return (
+      <div className="dg-com-detalle">
+        {sinMotivo.length > 1 && (
+          <p className="dg-com-nota">
+            {ventasTxt(sinMotivo.length)} se sacaron antes de que la app guardara el motivo.
+            <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setSacando(sinMotivo)}><Pencil size={13} /> Ponerles el mismo motivo</button>
+          </p>
+        )}
+        <div className="dg-flete-scroll">
+          <table className="dg-flete-tabla dg-vxv-tabla dg-com-tabla">
+            <thead><tr><th>Venta</th><th className="dg-num">Sin el envío</th>{estado === "espera" && <th className="dg-num">Le falta pagar</th>}<th className="dg-num">{estado === "sacada" ? "Hubiera sido" : "Comisión"}</th>{estado === "sacada" && <th>Por qué</th>}<th /></tr></thead>
+            <tbody>
+              {aMostrar.map((x, i) => {
+                if (estado !== "pagada" || (i > 0 && aMostrar[i - 1].pagadaEl === x.pagadaEl)) return filaVenta(x, estado);
+                // Las cobradas van juntas por el día en que se le pagó.
+                const delDia = lista.filter((y) => y.pagadaEl === x.pagadaEl);
+                return (
+                  <Fragment key={`dia-${x.clave}`}>
+                    <tr className="dg-com-pago"><td colSpan={4}><strong>{x.pagadaEl ? `Pagado el ${fechaLargaCorta(x.pagadaEl)}` : "Sin fecha de pago"}</strong> · {ventasTxt(delDia.length)} · <strong>{money(delDia.reduce((t, y) => t + y.comision, 0))}</strong></td></tr>
+                    {filaVenta(x, estado)}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {!todas && lista.length > PRIMERAS && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setTodas(true)}>Ver las {lista.length}</button>}
+      </div>
+    );
+  }
+  function tarjeta(v) {
+    const cobradoMes = comisionCobradaEn(pedidos, v.clave, mes);
+    const [quien, estadoAbierto] = abierto.split("|");
+    return (
+      <div className="dg-section-card dg-com" key={v.clave}>
+        <div className="dg-com-cab">
+          <h3>{v.vendedor} <small>{v.pct > 0 ? `${v.pct}% de comisión` : "sin % cargado en Sueldos"}</small></h3>
+          {v.totales.liquidar > 0 && <button type="button" className="dg-btn-primary" onClick={() => liquidar(v)}><CircleDollarSign size={15} /> Liquidar {money(v.totales.liquidar)}</button>}
+        </div>
+        <div className="dg-com-lugares">
+          {Object.entries(ESTADOS_COMISION).map(([e, d]) => {
+            const on = quien === v.clave && estadoAbierto === e;
+            const n = v.listas[e].length;
+            return (
+              <button type="button" key={e} className={`dg-com-lugar dg-com-${e}${on ? " dg-com-on" : ""}`} aria-expanded={on} onClick={() => { setAbierto(on ? "" : `${v.clave}|${e}`); setTodas(false); }}>
+                <span>{d.titulo}</span>
+                <strong>{money(v.totales[e])}</strong>
+                <small>{ventasTxt(n)}{e === "pagada" && cobradoMes > 0 ? ` · ${money(cobradoMes)} este mes` : ""}</small>
+              </button>
+            );
+          })}
+        </div>
+        {quien === v.clave && detalle(v, estadoAbierto)}
+      </div>
+    );
+  }
 
   return (
-    <div className="dg-page">
-      <Ayuda titulo="Cuándo entra un pedido a comisiones" style={{ marginBottom: 14 }}>
-        Un pedido entra acá automáticamente cuando queda <strong>totalmente cobrado</strong> (saldo $0) o cuando se <strong>entrega</strong> (el saldo se cobra en la puerta; cuenta para los entregados desde el 1 de noviembre de 2026), y tiene vendedor asignado.
+    <div className="dg-page dg-vxv dg-com-pagina">
+      {aviso && <div className="dg-comision-banner" role="status" style={{ background: "rgba(var(--dg-success-rgb),0.1)", borderColor: "rgba(var(--dg-success-rgb),0.35)", color: "var(--dg-success)" }}><Check size={15} /> {aviso}</div>}
+      <p className="dg-com-resumen">
+        <strong>{totalLiquidar > 0 ? `${money(totalLiquidar)} para liquidar` : "No hay comisiones para liquidar"}</strong>
+        <span>{money(pagadoMes)} pagados en {nombreMesLargo(mes).toLowerCase()}</span>
+      </p>
+      {conComision.length === 0 && <div className="dg-empty">Ningún vendedor tiene comisión cargada. El porcentaje se pone en Sueldos → Empleados.</div>}
+      {conComision.map(tarjeta)}
+      {sinComision.length > 0 && (
+        <details className="dg-com-sin">
+          <summary>Sin porcentaje de comisión: {sinComision.map((v) => v.vendedor).join(", ")} <ChevronRight size={15} /></summary>
+          <p className="dg-hint">Su comisión da $0 porque no tienen porcentaje cargado en Sueldos → Empleados. Si a alguno le corresponde, cargalo ahí y pasa solo a la lista de arriba.</p>
+          {sinComision.map(tarjeta)}
+        </details>
+      )}
+      <Ayuda titulo="Cuándo entra un pedido a comisiones" style={{ marginTop: 14 }}>
+        Una venta pasa a «Para liquidar» cuando queda <strong>totalmente cobrada</strong> (saldo $0) o cuando se <strong>entrega</strong> (el saldo se cobra en la puerta; cuenta para los entregados desde el 1 de noviembre de 2026).
         La comisión se calcula sobre el monto <strong>sin contar el envío</strong>, con el % de cada vendedor cargado en Sueldos.
       </Ayuda>
-
-      {aviso && <div className="dg-comision-banner" style={{ background: "rgba(var(--dg-success-rgb),0.1)", borderColor: "rgba(var(--dg-success-rgb),0.35)", color: "var(--dg-success)" }}><Check size={15} /> {aviso}</div>}
-
-      {sinPorcentaje.length > 0 && !verPagadas && (
-        <div className="dg-comision-banner">
-          <AlertTriangle size={15} />
-          <span>
-            {sinPorcentaje.map((g) => g.vendedor).join(", ")} no tiene% de comisión cargado en <strong>Sueldos → Empleados</strong>, así que su comisión da $0.
-          </span>
-        </div>
-      )}
-
-      <div className="dg-quickviews" style={{ marginBottom: 14 }}>
-        <button className={`dg-quickview-btn ${!verPagadas ? "dg-quickview-on" : ""}`} onClick={() => setVerPagadas(false)}>A liquidar ({pendientes.length})</button>
-        <button className={`dg-quickview-btn ${verPagadas ? "dg-quickview-on" : ""}`} onClick={() => setVerPagadas(true)}>Ya pagadas ({pagadas.length})</button>
-      </div>
-
-      <div className="dg-totales">
-        <div className="dg-total-card" style={{ "--c": verPagadas ? "var(--dg-success)" : "var(--dg-warning)" }}>
-          <span>{verPagadas ? "Total pagado en comisiones" : "Total a pagar en comisiones"}</span>
-          <strong>{money(totalGeneral)}</strong>
-        </div>
-        <div className="dg-total-card" style={{ "--c": "var(--dg-accent)" }}><span>Pedidos involucrados</span><strong>{lista.length}</strong></div>
-      </div>
-
-      {grupos.length === 0 && (
-        <div className="dg-empty">{verPagadas ? "Todavía no liquidaste ninguna comisión." : "No hay comisiones pendientes. Un pedido aparece acá cuando queda cobrado o se entrega."}</div>
-      )}
-
-      {grupos.map((g) => (
-        <div className="dg-section-card" key={g.vendedor}>
-          <div className="dg-comision-head">
-            <button className="dg-comision-toggle" onClick={() => setVendedorAbierto(vendedorAbierto === g.vendedor ? null : g.vendedor)}>
-              <ChevronRight size={15} className={vendedorAbierto === g.vendedor ? "dg-chev-open" : ""} />
-              <span className="dg-comision-nombre">{g.vendedor}</span>
-              <span className="dg-badge" style={{ "--bc": g.pct > 0 ? "var(--dg-accent)" : "var(--dg-danger)" }}>{g.pct}%</span>
-              <span className="dg-pago-meta">{g.items.length} pedido(s) · {money(g.totalVendido)} vendido</span>
-            </button>
-            <div className="dg-comision-total">
-              <strong>{money(g.totalComision)}</strong>
-              {!verPagadas && g.totalComision > 0 && (
-                <button className="dg-btn-primary" onClick={() => liquidar(g)}><CircleDollarSign size={14} /> Liquidar</button>
-              )}
-            </div>
-          </div>
-
-          {vendedorAbierto === g.vendedor && (
-            <div className="dg-task-list" style={{ marginTop: 12, marginBottom: 0 }}>
-              {g.items.map((p) => (
-                <div className="dg-task" key={p.id}>
-                  <span className="dg-pedido-orden">#{p.orden}</span>
-                  <div className="dg-pago-info">
-                    <span>{p.cliente}</span>
-                    <span className="dg-pago-meta">
-                      {money(p.monto)}{Number(p.costoEnvio) > 0 ? ` − ${money(p.costoEnvio)} envío` : ""} = {money(comisionBase(p))} base · {p.fecha}
-                    </span>
-                  </div>
-                  <span className="dg-pago-monto" style={{ color: "var(--dg-warning)" }}>
-                    {money(verPagadas ? p.comisionLiquidadaMonto : comisionMonto(p, empleados))}
-                  </span>
-                  {verPagadas
-                    ? <button className="dg-icon-btn" title="Marcar como no pagada" onClick={() => revertir(p.id)}><RotateCcw size={14} /></button>
-                    : <button className="dg-icon-btn dg-task-del" title="Este pedido no lleva comisión" onClick={() => excluir(p.id)}><XCircle size={14} /></button>}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      ))}
+      {sacando && <SacarComisionModal ventas={sacando} onCerrar={() => setSacando(null)} onGuardar={guardarMotivo} />}
     </div>
   );
 }
@@ -12022,32 +12168,35 @@ function VentasPorVendedorPanel({ pedidos, empleados, onChangePedidos, onCreateI
   const [tipo, setTipo] = useState("mes");
   const [periodo, setPeriodo] = useState(mesActual);
   const [vista, setVista] = useState("vendedores");
-  const [abierto, setAbierto] = useState(null);
   const [soloVendedor, setSoloVendedor] = useState("");
   const periodos = periodosDeVentas(pedidos, tipo, mesActual);
   const filas = ventasPorVendedor(pedidos, periodo, empleados);
   const deben = ventasConSaldo(pedidos, periodo, empleados);
   const debenFiltradas = soloVendedor ? ventasConSaldo(pedidos, periodo, empleados, soloVendedor) : deben;
   const totalDeben = debenFiltradas.reduce((t, v) => t + v.falta, 0);
-  const total = filas.reduce((t, f) => {
-    ["vendido", "cobrado", "falta", "comisionPagada", "comisionALiquidar", "comisionPorCobrar", "comisionPendiente"].forEach((k) => { t[k] += f[k]; });
-    f.items.forEach((p) => t.ventas.add(p.grupoId || p.id));
-    return t;
-  }, { vendido: 0, cobrado: 0, falta: 0, comisionPagada: 0, comisionALiquidar: 0, comisionPorCobrar: 0, comisionPendiente: 0, ventas: new Set() });
-  const sinPorcentaje = filas.filter((f) => !f.sinVendedor && f.pct === 0);
+  // Una línea por persona con tres números (24/12/2026): lo que vendió, lo que
+  // ya pagaron sus clientes y lo que cobró de comisión. El detalle de las
+  // comisiones vive en su pestaña, con las sacadas incluidas.
+  const resumen = [
+    ...filas.map((f) => ({ clave: f.clave, vendedor: f.vendedor, sinVendedor: f.sinVendedor, cuantas: f.ventas.length, vendido: f.vendido, cobrado: f.cobrado, comision: f.sinVendedor ? 0 : comisionCobradaEn(pedidos, f.clave, periodo) })),
+    // Quien no vendió en el período pero cobró comisiones de antes.
+    ...[...new Map(pedidos.filter((p) => p.comisionPagada && claveVendedor(p.vendedor)).map((p) => [claveVendedor(p.vendedor), String(p.vendedor).trim()]))]
+      .filter(([clave]) => !filas.some((f) => f.clave === clave))
+      .map(([clave, vendedor]) => ({ clave, vendedor, sinVendedor: false, cuantas: 0, vendido: 0, cobrado: 0, comision: comisionCobradaEn(pedidos, clave, periodo) }))
+      .filter((f) => f.comision > 0),
+  ];
+  const total = {
+    vendido: resumen.reduce((t, f) => t + f.vendido, 0), cobrado: resumen.reduce((t, f) => t + f.cobrado, 0), comision: resumen.reduce((t, f) => t + f.comision, 0),
+  };
   const i = periodos.indexOf(periodo);
-  const pctCobrado = (f) => (f.vendido > 0 ? Math.round((f.cobrado / f.vendido) * 100) : 0);
-  const textoPendiente = (f) => [f.comisionALiquidar > 0 ? `${money(f.comisionALiquidar)} ya se puede liquidar` : "", f.comisionPorCobrar > 0 ? `${money(f.comisionPorCobrar)} cuando se cobre el resto` : ""].filter(Boolean).join(" · ");
   const etiqueta = (x) => (!x ? "Todos los meses" : x.length === 4 ? `Año ${x}` : nombreMesLargo(x));
   const anterior = tipo === "anio" ? "Año anterior" : "Mes anterior";
   const siguiente = tipo === "anio" ? "Año siguiente" : "Mes siguiente";
   function elegirTipo(t) {
     setTipo(t);
     setPeriodo(t === "anio" ? mesActual.slice(0, 4) : t === "todo" ? "" : mesActual);
-    setAbierto(null);
   }
-  function irA(p) { setPeriodo(p); setAbierto(null); }
-  function verLoQueFalta(f) { setSoloVendedor(f.clave); setVista("cobrar"); }
+  function irA(p) { setPeriodo(p); }
 
   return (
     <div className="dg-page dg-vxv">
@@ -12069,82 +12218,35 @@ function VentasPorVendedorPanel({ pedidos, empleados, onChangePedidos, onCreateI
         )}
       </div>
 
-      <div className="dg-totales">
-        <div className="dg-total-card" style={{ "--c": "var(--dg-accent)" }}><span>Vendido</span><strong>{money(total.vendido)}</strong><small className="dg-vxv-sub">{total.ventas.size} venta(s)</small></div>
-        <div className="dg-total-card" style={{ "--c": "var(--dg-success)" }}><span>Cobrado</span><strong>{money(total.cobrado)}</strong><small className="dg-vxv-sub">{pctCobrado(total)}% de lo vendido</small></div>
-        <div className="dg-total-card" style={{ "--c": "var(--dg-danger)" }}><span>Falta cobrar</span><strong>{money(total.falta)}</strong><small className="dg-vxv-sub">{deben.length} venta(s) deben</small></div>
-        <div className="dg-total-card" style={{ "--c": "var(--dg-warning)" }}><span>Comisión pagada</span><strong>{money(total.comisionPagada)}</strong>{total.comisionPendiente > 0 && <small className="dg-vxv-sub">+ {money(total.comisionPendiente)} pendiente</small>}</div>
-      </div>
-
       <div className="dg-quickviews" style={{ marginBottom: 14 }}>
         <button type="button" className={`dg-quickview-btn ${vista === "vendedores" ? "dg-quickview-on" : ""}`} onClick={() => setVista("vendedores")}>Por vendedor</button>
         <button type="button" className={`dg-quickview-btn ${vista === "cobrar" ? "dg-quickview-on" : ""}`} onClick={() => setVista("cobrar")}>Falta cobrar ({deben.length})</button>
       </div>
 
-      {vista === "vendedores" && sinPorcentaje.length > 0 && (
-        <div className="dg-comision-banner">
-          <AlertTriangle size={15} />
-          <span>{sinPorcentaje.map((f) => f.vendedor).join(", ")} no tiene % de comisión cargado en <strong>Sueldos → Empleados</strong>, así que su comisión da $0.</span>
-        </div>
-      )}
-
-      {vista === "vendedores" && (filas.length === 0 ? (
+      {vista === "vendedores" && (resumen.length === 0 ? (
         <div className="dg-empty">No hay ventas cargadas en {nombrePeriodo(periodo)}.</div>
       ) : (
         <div className="dg-section-card">
           <div className="dg-flete-scroll">
-            <table className="dg-flete-tabla dg-vxv-tabla">
-              <thead><tr><th>Vendedor</th><th className="dg-num">Vendido</th><th className="dg-num">Cobrado</th><th className="dg-num">Falta cobrar</th><th className="dg-num">Comisión pagada</th><th className="dg-num">Comisión pendiente</th>{puedeEditar && <th />}</tr></thead>
+            <table className="dg-flete-tabla dg-vxv-tabla dg-vxv-resumen">
+              <thead><tr><th>Vendedor</th><th className="dg-num">Vendió</th><th className="dg-num">Pagaron los clientes</th><th className="dg-num">Cobró de comisión</th></tr></thead>
               <tbody>
-                {filas.map((f) => (
-                  <Fragment key={f.clave}>
-                    <tr className={abierto === f.clave ? "dg-vxv-fila dg-vxv-abierta" : "dg-vxv-fila"}>
-                      <td>
-                        <button type="button" className="dg-vxv-nombre" aria-expanded={abierto === f.clave} onClick={() => setAbierto(abierto === f.clave ? null : f.clave)}>
-                          <ChevronRight size={14} className={abierto === f.clave ? "dg-chev-open" : ""} />
-                          <span><strong>{f.vendedor}</strong><small className="dg-vxv-sub">{f.ventas.length} venta(s){f.sinVendedor ? " · cargale el vendedor al pedido" : ` · ${f.pct}% de comisión`}</small></span>
-                        </button>
-                      </td>
-                      <td className="dg-num" data-label="Vendido"><strong>{money(f.vendido)}</strong></td>
-                      <td className="dg-num" data-label="Cobrado">{money(f.cobrado)}<small className="dg-vxv-sub">{pctCobrado(f)}%</small></td>
-                      <td className="dg-num" data-label="Falta cobrar">{f.falta > 0 ? <button type="button" className="dg-vxv-link dg-vxv-falta" title="Ver qué ventas faltan cobrar" onClick={() => verLoQueFalta(f)}>{money(f.falta)}</button> : "—"}</td>
-                      <td className="dg-num" data-label="Comisión pagada">{f.comisionPagada > 0 ? money(f.comisionPagada) : "—"}</td>
-                      <td className="dg-num" data-label="Comisión pendiente">{f.comisionPendiente > 0 ? money(f.comisionPendiente) : "—"}{f.comisionPendiente > 0 && <small className="dg-vxv-sub">{textoPendiente(f)}</small>}</td>
-                      {puedeEditar && <td className="dg-vxv-acciones dg-vxv-vacia" />}
-                    </tr>
-                    {abierto === f.clave && f.ventas.map((v) => {
-                      const p = v.items[0];
-                      const ordenes = [...new Set(v.items.map((x) => x.orden).filter(Boolean))];
-                      return (
-                        <tr className="dg-vxv-venta" key={v.clave}>
-                          <td>
-                            <div className="dg-vxv-venta-quien">
-                              <span>{ordenes.length ? `#${ordenes.join(", #")}` : "Sin número"} {p.cliente || "Sin nombre"}</span>
-                              <small className="dg-vxv-sub">{fechaLargaCorta(p.fecha)}{v.items.length > 1 ? ` · ${v.items.length} espejos` : ""}</small>
-                            </div>
-                          </td>
-                          <td className="dg-num" data-label="Vendido">{money(v.vendido)}</td>
-                          <td className="dg-num" data-label="Cobrado">{money(v.cobrado)}</td>
-                          <td className="dg-num" data-label="Falta cobrar">{v.falta > 0 ? <span className="dg-vxv-falta">{money(v.falta)}</span> : "—"}</td>
-                          <td className="dg-num" data-label="Comisión pagada">{v.comisionPagada > 0 ? money(v.comisionPagada) : "—"}</td>
-                          <td className="dg-num" data-label="Comisión pendiente">{v.comisionPendiente > 0 ? money(v.comisionPendiente) : "—"}{v.comisionPendiente > 0 && <small className="dg-vxv-sub">{v.comisionALiquidar > 0 ? "ya se puede liquidar" : "cuando se cobre el resto"}</small>}</td>
-                          {puedeEditar && <td className="dg-vxv-acciones">{acciones(v.clave)}</td>}
-                        </tr>
-                      );
-                    })}
-                  </Fragment>
+                {resumen.map((f) => (
+                  <tr key={f.clave}>
+                    <td><strong>{f.vendedor}</strong><small className="dg-vxv-sub">{f.cuantas} {f.cuantas === 1 ? "venta" : "ventas"}{f.sinVendedor ? " · cargale el vendedor al pedido" : ""}</small></td>
+                    <td className="dg-num" data-label="Vendió">{money(f.vendido)}</td>
+                    <td className="dg-num" data-label="Pagaron los clientes">{money(f.cobrado)}</td>
+                    <td className="dg-num" data-label="Cobró de comisión">{f.comision > 0 ? money(f.comision) : "—"}</td>
+                  </tr>
                 ))}
               </tbody>
-              {filas.length > 1 && (
+              {resumen.length > 1 && (
                 <tfoot>
                   <tr className="dg-vxv-total">
                     <td><strong>Total</strong></td>
-                    <td className="dg-num" data-label="Vendido"><strong>{money(total.vendido)}</strong></td>
-                    <td className="dg-num" data-label="Cobrado">{money(total.cobrado)}</td>
-                    <td className="dg-num" data-label="Falta cobrar">{money(total.falta)}</td>
-                    <td className="dg-num" data-label="Comisión pagada">{money(total.comisionPagada)}</td>
-                    <td className="dg-num" data-label="Comisión pendiente">{money(total.comisionPendiente)}</td>
-                    {puedeEditar && <td className="dg-vxv-acciones dg-vxv-vacia" />}
+                    <td className="dg-num" data-label="Vendió">{money(total.vendido)}</td>
+                    <td className="dg-num" data-label="Pagaron los clientes">{money(total.cobrado)}</td>
+                    <td className="dg-num" data-label="Cobró de comisión">{total.comision > 0 ? money(total.comision) : "—"}</td>
                   </tr>
                 </tfoot>
               )}
@@ -12196,7 +12298,9 @@ function VentasPorVendedorPanel({ pedidos, empleados, onChangePedidos, onCreateI
           )}
         </>
       )}
-      <p className="dg-hint">Vendido es el total de cada pedido (con el envío), contado por la fecha del pedido. Un pedido entregado cuenta como cobrado: el saldo se cobra en la puerta. La comisión se paga desde <strong>Comisiones</strong>.</p>
+      <p className="dg-hint">{vista === "vendedores"
+        ? "Lo vendido y lo que pagaron los clientes va por la fecha del pedido, con el envío incluido. Un pedido entregado cuenta como pagado. La comisión va por el día en que se le pagó."
+        : "Las ventas de la fecha elegida que todavía deben plata. Un pedido entregado cuenta como pagado: el saldo se cobra en la puerta."}</p>
 
       {entregando && <EntregarVentaModal grupo={entregando} onCerrar={() => setEntregando(null)} onConfirmar={confirmarEntrega} />}
       {editando && editando.length === 1 && (
@@ -14062,6 +14166,8 @@ function PedidoModal({ pedido, vendedores, canEditFull, canEditEstadoOnly, onClo
               <div className="dg-comision-info">
                 {draft.comisionPagada
                   ? <><CheckCircle2 size={13} /> Ya liquidada</>
+                  : draft.comisionExcluida
+                  ? <><X size={13} /> Sacada de comisiones{datosDeSacada(draft).motivo ? ` · ${datosDeSacada(draft).motivo}` : ""}</>
                   : comisionElegible(draft)
                   ? <><CircleDollarSign size={13} /> Lista para liquidar</>
                   : <>Se habilita al cobrar todo o al entregarlo</>}
@@ -28123,7 +28229,7 @@ function SectorPage({
       )}
 
       {subpage === "comisiones" && (
-        isAdmin ? <ComisionesPanel pedidos={pedidos} onChangePedidos={onChangePedidos} empleados={empleadosSueldo} onCreatePurchase={onCreatePurchase} />
+        isAdmin ? <ComisionesPanel pedidos={pedidos} onChangePedidos={onChangePedidos} empleados={empleadosSueldo} onCreatePurchase={onCreatePurchase} onRegistrar={onRegistrar} />
           : <LockedPage label="Comisiones" onLogin={onRequestLogin} />
       )}
 
@@ -28522,6 +28628,51 @@ function Style() {
       .dg-rendicion-falta { color:var(--dg-danger); background:rgba(var(--dg-line-rgb),.06); }
       .dg-rendicion-sobra { color:var(--dg-warning); background:rgba(var(--dg-line-rgb),.06); }
       /* Ventas por vendedor */
+      /* ---- Comisiones: los cuatro lugares de cada venta (24/12/2026) ---- */
+      .dg-com-pagina > .dg-comision-banner { justify-content:flex-start; }
+      .dg-com-resumen { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; margin:0 0 14px; color:var(--dg-text-dim); font-size:15px; }
+      .dg-com-resumen strong { color:var(--dg-text); font-size:20px; font-weight:600; }
+      .dg-com-cab { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; min-height:44px; margin-bottom:12px; }
+      .dg-com-cab h3 { margin:0; font-family:'Jost',sans-serif; font-size:19px; font-weight:600; }
+      .dg-com-cab h3 small { margin-left:6px; font-size:13px; font-weight:500; color:var(--dg-text-dim); }
+      .dg-com-cab .dg-btn-primary { display:inline-flex; align-items:center; gap:7px; }
+      .dg-com-lugares { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:9px; }
+      .dg-com-lugar { --tono:var(--dg-text-dim); display:flex; flex-direction:column; align-items:flex-start; gap:3px; padding:11px 13px; border:1px solid rgba(var(--dg-line-rgb),.16); border-radius:var(--dg-r-bloque); background:rgba(var(--dg-line-rgb),.03); color:var(--dg-text); font-family:'Jost',sans-serif; text-align:left; cursor:pointer; }
+      .dg-com-liquidar { --tono:var(--dg-accent); } .dg-com-espera { --tono:var(--dg-warning); } .dg-com-pagada { --tono:var(--dg-success); }
+      .dg-com-lugar span { font-size:13px; line-height:1.25; color:var(--dg-text-dim); }
+      .dg-com-lugar strong { margin-top:auto; font-size:19px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--tono); }
+      .dg-com-lugar small { font-size:12px; color:var(--dg-text-dim); }
+      .dg-com-lugar:hover { background:rgba(var(--dg-line-rgb),.07); }
+      .dg-com-lugar:focus-visible { outline:2px solid var(--dg-accent); outline-offset:2px; }
+      .dg-com-on { border-color:var(--tono); background:color-mix(in srgb, var(--tono) 11%, transparent); }
+      .dg-com-detalle { margin-top:14px; }
+      .dg-com-detalle > .dg-btn-ghost { margin-top:10px; }
+      .dg-com .dg-empty { margin-top:12px; }
+      .dg-vxv .dg-com-tabla { min-width:620px; }
+      .dg-com-pago td { padding-top:14px; font-size:13px; color:var(--dg-text-dim); background:none; }
+      .dg-com-pago strong { color:var(--dg-text); }
+      .dg-com-porque { white-space:normal; max-width:240px; font-size:13px; }
+      .dg-com-porque .dg-vxv-link { color:var(--dg-text); text-align:left; }
+      .dg-com-nota { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:0 0 10px; font-size:13px; color:var(--dg-text-dim); }
+      .dg-com-nota .dg-btn-ghost { display:inline-flex; align-items:center; gap:5px; }
+      .dg-com-sin { margin-top:6px; }
+      .dg-com-sin > summary { display:flex; align-items:center; gap:5px; min-height:40px; list-style:none; font-size:14px; color:var(--dg-text-dim); cursor:pointer; }
+      .dg-com-sin > summary::-webkit-details-marker { display:none; }
+      .dg-com-sin > summary svg { flex:none; transition:transform .15s ease; }
+      .dg-com-sin[open] > summary svg { transform:rotate(90deg); }
+      .dg-form .dg-com-motivos label, .dg-com-motivos label { display:flex; align-items:center; gap:9px; min-height:46px; margin:0 0 7px; padding:8px 13px; border:1px solid rgba(var(--dg-line-rgb),.25); border-radius:var(--dg-r-bloque); font-size:15px; font-weight:500; letter-spacing:0; text-transform:none; cursor:pointer; }
+      .dg-com-motivos input { width:18px !important; height:18px !important; min-height:0 !important; margin:0; flex:none; }
+      .dg-com-motivos .dg-com-motivo-on { border-color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),.14); }
+      .dg-vxv .dg-vxv-resumen { min-width:520px; }
+      .dg-vxv-resumen td { padding-top:13px; padding-bottom:13px; font-size:15px; }
+      .dg-vxv-resumen td.dg-num { font-size:16px; }
+      @media (max-width:680px) {
+        .dg-com-lugares { grid-template-columns:1fr 1fr; }
+        .dg-com-cab .dg-btn-primary { width:100%; justify-content:center; min-height:46px; }
+        .dg-com-porque { max-width:none; grid-column:1 / -1; }
+        .dg-vxv .dg-com-tabla .dg-com-pago { display:block; padding:14px 0 6px; }
+        .dg-vxv .dg-com-tabla, .dg-vxv .dg-vxv-resumen { min-width:0; }
+      }
       .dg-vxv-mes { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; margin-bottom:14px; }
       .dg-vxv-elegir { display:flex; align-items:center; gap:8px; }
       .dg-vxv-mes select, .dg-vxv-cobrar-filtro select { width:auto; min-width:180px; font-weight:600; }
@@ -28538,15 +28689,9 @@ function Style() {
       .dg-vxv-acciones-btns .dg-mini-btn { display:inline-flex; align-items:center; gap:4px; }
       .dg-vxv-entregar { color:var(--dg-success); border-color:rgba(var(--dg-success-rgb),.35); }
       .dg-vxv-sub { display:block; font-size:11px; font-weight:500; color:var(--dg-text-dim); font-family:'Jost', sans-serif; white-space:normal; }
-      .dg-total-card .dg-vxv-sub { margin-top:-2px; }
       .dg-vxv .dg-vxv-tabla { min-width:720px; }
-      .dg-vxv-nombre { display:flex; align-items:flex-start; gap:6px; background:transparent; border:0; padding:0; color:var(--dg-text); cursor:pointer; text-align:left; font:inherit; }
-      .dg-vxv-nombre svg { margin-top:3px; flex:none; }
-      .dg-vxv-nombre:focus-visible { outline:2px solid var(--dg-accent); outline-offset:3px; border-radius:4px; }
-      .dg-vxv-abierta td { background:rgba(var(--dg-line-rgb),.04); }
       .dg-vxv-falta { color:var(--dg-danger); font-weight:600; }
       .dg-vxv-total td { border-top:2px solid rgba(var(--dg-line-rgb),.18); font-weight:600; }
-      .dg-vxv-venta td { font-size:12px; background:rgba(var(--dg-line-rgb),.04); color:var(--dg-text-dim); }
       .dg-vxv-venta-quien { padding-left:20px; white-space:normal; color:var(--dg-text); }
       @media (max-width: 600px) {
         .dg-vxv-elegir { flex:1 1 100%; }
@@ -28563,7 +28708,6 @@ function Style() {
         .dg-vxv-acciones-btns { display:flex; width:100%; }
         .dg-vxv-acciones-btns .dg-mini-btn { flex:1; justify-content:center; min-height:38px; }
         .dg-vxv .dg-vxv-tabla td[data-label]::before { content:attr(data-label); display:block; margin-bottom:2px; font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--dg-text-dim); }
-        .dg-vxv .dg-vxv-tabla tr.dg-vxv-venta { margin-left:12px; padding:10px 0 10px 10px; border-top:1px dashed rgba(var(--dg-line-rgb),.14); border-left:2px solid rgba(var(--dg-line-rgb),.14); }
         .dg-vxv-venta-quien { padding-left:0; }
         .dg-vxv-total { border-top:2px solid rgba(var(--dg-line-rgb),.18) !important; }
         .dg-vxv-total td { border-top:0; }
@@ -30869,11 +31013,6 @@ function Style() {
       .dg-empleado-config-actions { display:flex; align-items:center; gap:4px; }
       .dg-modal-sticky-actions { margin:13px -20px -20px; padding:12px 20px; border-top:1px solid rgba(var(--dg-line-rgb),.1); background:var(--dg-surface-2); }
 
-      .dg-comision-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
-      .dg-comision-toggle { display:flex; align-items:center; gap:8px; background:transparent; border:none; color:var(--dg-text); cursor:pointer; padding:0; flex:1; min-width:0; text-align:left; font-family:'Jost',sans-serif; flex-wrap:wrap; }
-      .dg-comision-nombre { font-family:'Jost', sans-serif; font-weight:700; font-size:15px; }
-      .dg-comision-total { display:flex; align-items:center; gap:10px; }
-      .dg-comision-total strong { font-family:'JetBrains Mono', monospace; font-size:18px; color:var(--dg-warning); }
       .dg-chev-open { transform: rotate(90deg); }
       /* Confirmación de que el espejo anterior se guardó. Entra con una
          animación corta para que se note aunque el modal ya estuviera abierto. */
