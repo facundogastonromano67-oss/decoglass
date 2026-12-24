@@ -11510,19 +11510,41 @@ function FacturarEcomAppBtn({ pedido }) {
 function BotonArchivo({ bucket, valor, children, className = "dg-factura-actual" }) {
   const [abriendo, setAbriendo] = useState(false);
   const [error, setError] = useState("");
+  const [link, setLink] = useState("");
   if (!valor) return null;
+  // La pestaña se abre en el mismo toque y después se le pone la dirección
+  // (24/12/2026). Antes se abría recién cuando llegaba el link firmado, y
+  // Chrome en la compu la frenaba como ventana emergente: «no se pueden
+  // abrir las imágenes». Si igual la frena, queda un link para tocar.
   async function abrir() {
-    setAbriendo(true); setError("");
+    setAbriendo(true); setError(""); setLink("");
+    let pestana = null;
+    try { pestana = window.open("about:blank", "_blank"); } catch (e) { pestana = null; }
+    if (pestana) {
+      try {
+        pestana.document.title = "Abriendo…";
+        pestana.document.body.innerHTML = '<p style="font:16px system-ui,sans-serif;padding:24px;color:#555">Abriendo…</p>';
+      } catch (e) {}
+    }
     const url = await urlFirmada(bucket, valor);
     setAbriendo(false);
-    if (url) window.open(url, "_blank", "noopener,noreferrer");
-    else setError("No se pudo abrir el archivo.");
+    if (!url) {
+      try { if (pestana) pestana.close(); } catch (e) {}
+      setError("No se pudo abrir el archivo.");
+      return;
+    }
+    if (pestana && !pestana.closed) {
+      try { pestana.opener = null; } catch (e) {}
+      try { pestana.location.replace(url); return; } catch (e) {}
+    }
+    setLink(url);
   }
   return (
     <>
       <button type="button" className={className} onClick={abrir} disabled={abriendo}>
         {abriendo ? <Loader2 size={13} className="dg-spin" /> : null} {children}
       </button>
+      {link && <a className="dg-btn-ghost dg-mini-btn" href={link} target="_blank" rel="noopener noreferrer" onClick={() => setLink("")} style={{ marginLeft: 6 }}>Tocá acá para abrirla</a>}
       {error && <span className="dg-error" style={{ marginLeft: 6 }}>{error}</span>}
     </>
   );
