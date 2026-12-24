@@ -5,11 +5,11 @@ import { supabase } from "./lib/supabaseClient";
 import {
   Megaphone, ShoppingCart, Calculator, Factory, Truck, Headphones,
   Lock, Unlock, Zap, Plus, Trash2, X, ShieldCheck, User, LogOut, Loader2, Wallet,
-  Pencil, RotateCcw, Sparkles, Building2, TrendingUp, TrendingDown,
+  Pencil, RotateCcw, Sparkles, Building2, Home, TrendingUp, TrendingDown,
   FileText, Printer, Copy, Settings2, AlertTriangle, Save, ClipboardList, Check,
   Instagram, MessageCircle, UserPlus, Users, Filter, ExternalLink, BarChart3,
   Wrench, Package, CheckCircle2, XCircle, CircleDollarSign, ArrowLeft, Download, PackagePlus, ChevronRight, CalendarDays, MoreVertical, Sun, Moon, Phone, MapPin, Bell, BellOff, Bluetooth, AlertCircle, Camera, Search, Send, MessageSquare,
-  Mic, NotebookPen, CalendarClock, Undo2, Scissors, Ruler, ImageDown,
+  Mic, NotebookPen, CalendarClock, Clock, Undo2, Scissors, Ruler, ImageDown,
   Landmark, Receipt, PiggyBank, CalendarRange, LayoutList, ChevronUp, ChevronDown, ChevronLeft, GripVertical, Eye, WifiOff
 } from "lucide-react";
 import {
@@ -17,6 +17,7 @@ import {
   PieChart, Pie, Cell
 } from "recharts";
 import sectorScenes from "./assets/sector-scenes.webp";
+import CasaInicio from "./CasaInicio.jsx";
 import sectorScenesJpg from "./assets/sector-scenes.jpg";
 
 // Safari muestra WebP recién desde iOS 14. Se prueba una vez con una imagen
@@ -103,7 +104,6 @@ const SUBPAGE_ICONS = {
 };
 
 const SECTOR_DESCRIPTIONS = {
-  marketing: "Marca, campañas y contenidos",
   ventas: "Presupuestos, clientes y pedidos",
   administracion: "Finanzas, equipo y control",
   fabrica: "Producción, materiales y stock",
@@ -112,7 +112,6 @@ const SECTOR_DESCRIPTIONS = {
 };
 
 const SECTOR_VISUAL = {
-  marketing:      { accent: "var(--dg-sec-marketing-foto)",      position: "0% 0%" },
   ventas:         { accent: "var(--dg-sec-ventas-foto)",         position: "50% 0%" },
   administracion: { accent: "var(--dg-sec-administracion-foto)", position: "100% 0%" },
   fabrica:        { accent: "var(--dg-sec-fabrica-foto)",        position: "0% 100%" },
@@ -151,7 +150,6 @@ function RoomScene({ sector }) {
 const CHART_PALETTE = ["var(--dg-accent)", "var(--dg-warning)", "var(--dg-danger)", "var(--dg-success)", "var(--dg-estado-bisel)", "var(--dg-estado-grabado)"];
 
 const DEFAULT_SECTORS = [
-  { id: "marketing",      name: "Marketing y Publicidad",  icon: "Megaphone",    tipo: "oficina",  encargado: "", clave: null, operarios: [], tasks: [] },
   { id: "ventas",         name: "Ventas",                   icon: "ShoppingCart", tipo: "oficina",  encargado: "", clave: null, operarios: [], tasks: [] },
   { id: "administracion", name: "Administración",           icon: "Calculator",   tipo: "oficina",  encargado: "", clave: null, operarios: [], tasks: [] },
   { id: "fabrica",        name: "Fábrica",                  icon: "Factory",      tipo: "fabrica",  encargado: "", clave: null, operarios: [], tasks: [] },
@@ -159,15 +157,11 @@ const DEFAULT_SECTORS = [
   { id: "logistica",      name: "Logística y Distribución", icon: "Truck",        tipo: "despacho", encargado: "", clave: null, operarios: [], tasks: [] },
 ];
 
+// Sectores que ya no se muestran (Marketing, 24/12/2026, lo pidió Facundo).
+// Lo que tenían guardado sigue en la base: no se muestra ni se borra.
+const SECTORES_SACADOS = ["marketing"];
+
 const SUGGESTED_TASKS = {
-  marketing: [
-    "Definir identidad de marca (logo, colores, tono)",
-    "Organizar catálogo de productos con fotos profesionales",
-    "Armar calendario de contenido para redes sociales",
-    "Configurar campañas de Meta Ads / Google Ads",
-    "Reportar resultados de campañas cada mes",
-    "Recolectar testimonios y reseñas de clientes",
-  ],
   ventas: [
     "Definir lista de precios mayorista y minorista actualizada",
     "Armar script de atención y seguimiento de consultas",
@@ -1092,7 +1086,6 @@ function pasosProduccionCompletados(pedido) {
 }
 
 const SECTOR_SUBPAGES = {
-  marketing: [{ id: "biblioteca", label: "Biblioteca" }, { id: "calendario", label: "Calendario de contenido" }, { id: "tareas", label: "Avisos del sector", soloAdmin: true }],
   ventas: [
     { id: "presupuestador", label: "Presupuestador" },
     { id: "pedidos", label: "Pedidos" },
@@ -2115,7 +2108,7 @@ function accionesDeLaPersona(auditoria, persona, desdeIso, hastaIso) {
 // para migrar (pedidos, reclamos, stock-*, admin-key) quedan afuera a propósito.
 const CLAVES_DEL_ARRANQUE = [
   "sectors", "last-reset-date", "payments", "incomes", "quote-config", "quotes", "leads", "vendedores",
-  "proveedores", "gastos-fijos-plantillas", "marketing-biblioteca", "marketing-contenido", "deudas-v2", "deudas",
+  "proveedores", "gastos-fijos-plantillas", "deudas-v2", "deudas",
   "anotador-notas", "recursos-venta", "guias-trabajo", "misiones", "tareas-sector", "turnos-postventa",
   "facturas-manuales", "envios-logistica", "trabas-taller", "orden-salidas", "accesos-sectores", "orden-fabrica",
   "empleados-sueldo", "liquidaciones-sueldo", "auditoria", "admins", "integraciones",
@@ -2146,12 +2139,13 @@ const SHARED_SYNC_KEYS = [
   "vendedores", "recursos-venta", "guias-trabajo", "turnos-postventa", "facturas-manuales", "envios-logistica",
   "empleados-sueldo", "liquidaciones-sueldo",
   "auditoria", "admins", "integraciones", "proveedores", "gastos-fijos-plantillas",
-  "marketing-biblioteca", "marketing-contenido", "deudas-v2", "anotador-notas", "misiones",
+  "deudas-v2", "anotador-notas", "misiones",
   "tareas-sector", "trabas-taller", "orden-salidas", "orden-fabrica", "accesos-sectores",
 ];
 
 function App() {
-  const [sectors, setSectors] = useState(null);
+  const [sectoresGuardados, setSectors] = useState(null);
+  const sectors = useMemo(() => (sectoresGuardados ? sectoresGuardados.filter((x) => !SECTORES_SACADOS.includes(x.id)) : null), [sectoresGuardados]);
   const [purchases, setPurchases] = useState(null);
   const [incomes, setIncomes] = useState(null);
   const [quoteConfig, setQuoteConfig] = useState(null);
@@ -2174,8 +2168,6 @@ function App() {
   }, []);
   const [proveedores, setProveedores] = useState(null);
   const [gastosFijosPlantillas, setGastosFijosPlantillas] = useState(null);
-  const [bibliotecaMarketing, setBibliotecaMarketing] = useState(null);
-  const [contenidoMarketing, setContenidoMarketing] = useState(null);
   const [deudas, setDeudas] = useState(null);
   const [notasAnotador, setNotasAnotador] = useState(null);
   const [pedidos, setPedidos] = useState(null);
@@ -2528,8 +2520,6 @@ function App() {
       integraciones: setIntegraciones,
       proveedores: setProveedores,
       "gastos-fijos-plantillas": setGastosFijosPlantillas,
-      "marketing-biblioteca": setBibliotecaMarketing,
-      "marketing-contenido": setContenidoMarketing,
       "deudas-v2": setDeudas,
       "anotador-notas": setNotasAnotador,
     };
@@ -2933,14 +2923,6 @@ function App() {
       setGastosFijosPlantillas(gf ? JSON.parse(gf.value) : []);
     } catch (e) { setGastosFijosPlantillas([]); }
     try {
-      const bm = await storage.get("marketing-biblioteca", true);
-      setBibliotecaMarketing(bm ? JSON.parse(bm.value) : []);
-    } catch (e) { setBibliotecaMarketing([]); }
-    try {
-      const cm = await storage.get("marketing-contenido", true);
-      setContenidoMarketing(cm ? JSON.parse(cm.value) : []);
-    } catch (e) { setContenidoMarketing([]); }
-    try {
       const de2 = await storage.get("deudas-v2", true);
       let listaDeudas = de2 ? JSON.parse(de2.value) : [];
       // Lo cargado con la versión anterior («deudas», lista plana) pasa a
@@ -3151,7 +3133,11 @@ function App() {
     }
   }
 
-  async function persistSectors(next) { guardar("sectors", next, () => setSectors(next)); }
+  async function persistSectors(visibles) {
+    // Los sectores sacados viajan igual, para no borrar lo que tenían.
+    const next = [...(sectoresGuardados || []).filter((x) => SECTORES_SACADOS.includes(x.id)), ...visibles];
+    guardar("sectors", next, () => setSectors(next));
+  }
   async function persistPurchases(next) { guardar("payments", next, () => setPurchases(next)); }
   async function persistIncomes(next) { guardar("incomes", next, () => setIncomes(next)); }
   async function persistQuoteConfig(next) { guardar("quote-config", next, () => setQuoteConfig(next)); }
@@ -3252,8 +3238,6 @@ function App() {
   async function persistIntegraciones(next) { guardar("integraciones", next, () => setIntegraciones(next)); }
   async function persistProveedores(next) { guardar("proveedores", next, () => setProveedores(next)); }
   async function persistGastosFijosPlantillas(next) { guardar("gastos-fijos-plantillas", next, () => setGastosFijosPlantillas(next)); }
-  async function persistBibliotecaMarketing(next) { guardar("marketing-biblioteca", next, () => setBibliotecaMarketing(next)); }
-  async function persistContenidoMarketing(next) { guardar("marketing-contenido", next, () => setContenidoMarketing(next)); }
   async function persistDeudas(next) { guardar("deudas-v2", next, () => setDeudas(next)); }
   async function persistNotasAnotador(next) { guardar("anotador-notas", next, () => setNotasAnotador(next)); }
   async function persistEmpleadosSueldo(next) { guardar("empleados-sueldo", next, () => setEmpleadosSueldo(next)); }
@@ -3362,7 +3346,6 @@ function App() {
 
   function updateSector(id, patch) { persistSectors(sectors.map((s) => (s.id === id ? { ...s, ...patch } : s))); }
 
-  const counts = sectors ? sectors.reduce((acc, s) => { const { key } = getStatus(s.tasks); acc[key] = (acc[key] || 0) + 1; return acc; }, {}) : {};
   const isAdmin = session?.role === "admin";
   const isVentas = session?.role === "sector" && session.sectorId === "ventas";
   const canQuote = isAdmin || isVentas;
@@ -3410,46 +3393,23 @@ function App() {
     );
   }
   if (loading || !sectors || !purchases || !incomes || !quoteConfig || !quotes || !leads || !vendedores || !pedidos || !recursos || !guias || !facturas || !enviosLogistica || !reclamos || !stockEspejos || !stockMateriales || !empleadosSueldo || !liquidaciones) {
-    return (<div style={wrap}><Style /><div className="dg-app dg-loading" data-theme={theme}><Loader2 className="dg-spin" size={28} /><span>Cargando DECOGLASS...</span></div></div>);
+    return (<div style={wrap}><Style /><div className="dg-app dg-loading" data-theme={theme}><Loader2 className="dg-spin" size={28} /><span>Preparando el día…</span></div></div>);
   }
 
   const activeSector = sectors.find((s) => s.id === activeSectorId) || null;
   const rawDateLabel = new Intl.DateTimeFormat("es-AR", { weekday: "long", day: "numeric", month: "long" }).format(new Date());
   const dateLabel = rawDateLabel.charAt(0).toUpperCase() + rawDateLabel.slice(1);
 
-  function renderSectorRoom(sector, i) {
-    const { key, pct } = getStatus(sector.tasks);
-    const glow = STATUS[key].glow;
-    const Icon = ICONS[sector.icon];
-    const sinPermiso = session?.role === "sector" && !puedeEntrarSector(session, accesosSectores, sector.id);
-    return (
-      <button
-        key={sector.id}
-        className={`dg-room-tile dg-room-tile-${sector.tipo}${sinPermiso ? " dg-room-sin-permiso" : ""}`}
-        title={sinPermiso ? "No tenés permiso para entrar a este sector" : undefined}
-        style={{ "--glow": glow, "--sc": colorSector(sector.id), "--scf": colorSectorFoto(sector.id) }}
-        onClick={() => { setActiveSectorId(sector.id); setVistaPanel(false); setVistaPendientes(false); setVistaConsultas(false); }}
-        aria-label={`Abrir sector ${sector.name}`}
-      >
-        <RoomScene sector={sector} />
-        <div className="dg-room-plate">
-          <span className="dg-room-plate-num">{String(i + 1).padStart(2, "0")}</span>
-          <div className="dg-room-plate-icon">{Icon && <Icon size={16} />}</div>
-          <div className="dg-room-plate-text">
-            <span className="dg-room-plate-name">{sector.name}</span>
-            <span className="dg-room-plate-sub">{SECTOR_DESCRIPTIONS[sector.id]}</span>
-          </div>
-          <span className="dg-room-plate-pct" style={{ color: glow }}>{pct === null ? "—" : `${pct}%`}</span>
-        </div>
-        <div className="dg-room-enter" aria-hidden="true"><ChevronRight size={16} /></div>
-      </button>
-    );
+  function abrirSector(id) {
+    setActiveSectorId(id); setVistaPanel(false); setVistaPendientes(false); setVistaConsultas(false);
   }
+  const enInicio = !activeSector && !vistaPanel && !vistaPendientes && !vistaConsultas;
+  const inicio = enInicio ? datosDelInicio({ session, pedidos, reclamos, stockMateriales, turnos }) : null;
 
   return (
     <div style={wrap}>
       <Style />
-      <div className={`dg-app ${hayVersionNueva ? "dg-con-aviso-version" : ""}${modoCopia ? (modoCopia.error ? " dg-en-copia dg-copia-sin-red" : " dg-en-copia") : ""}`} data-theme={theme}>
+      <div className={`dg-app ${enInicio ? "dg-en-inicio " : ""}${hayVersionNueva ? "dg-con-aviso-version" : ""}${modoCopia ? (modoCopia.error ? " dg-en-copia dg-copia-sin-red" : " dg-en-copia") : ""}`} data-theme={theme}>
         {modoCopia && (
           <div className={`dg-copia-aviso${modoCopia.error ? " dg-copia-aviso-error" : ""}`} role="status">
             {modoCopia.error ? (
@@ -3473,7 +3433,7 @@ function App() {
         <header className="dg-header">
           <div className="dg-brand">
             <div className="dg-brand-mark"><LogoMark /></div>
-            <div><div className="dg-brand-title">DECOGLASS</div><div className="dg-brand-sub">Gestión de sectores · Espejos LED</div></div>
+            <div><div className="dg-brand-title">DECOGLASS</div><div className="dg-brand-sub">Espejos LED</div></div>
           </div>
           <div className="dg-header-context" aria-label="Estado de la plataforma">
             <span className="dg-live-label"><span className="dg-live-dot" /> {syncState === "live" ? "Sincronización en vivo" : syncState === "fallback" ? "Actualización automática" : "Conectando..."}</span>
@@ -3519,7 +3479,7 @@ function App() {
         </header>
 
         <nav className="dg-nav dg-nav-breadcrumb">
-          <button className={`dg-nav-btn ${!activeSectorId && !vistaPanel && !vistaPendientes && !vistaConsultas ? "dg-nav-on" : ""}`} onClick={() => { setActiveSectorId(null); setVistaPanel(false); setVistaPendientes(false); setVistaConsultas(false); }} aria-current={!activeSectorId && !vistaPanel && !vistaPendientes && !vistaConsultas ? "page" : undefined}><Building2 size={14} /> Edificio</button>
+          <button className={`dg-nav-btn ${!activeSectorId && !vistaPanel && !vistaPendientes && !vistaConsultas ? "dg-nav-on" : ""}`} onClick={() => { setActiveSectorId(null); setVistaPanel(false); setVistaPendientes(false); setVistaConsultas(false); }} aria-current={!activeSectorId && !vistaPanel && !vistaPendientes && !vistaConsultas ? "page" : undefined}><Home size={14} /> Inicio</button>
           {session && (
             <button className={`dg-nav-btn ${vistaPendientes ? "dg-nav-on" : ""}`} onClick={() => { setVistaPendientes(true); setActiveSectorId(null); setVistaPanel(false); setVistaConsultas(false); }} aria-current={vistaPendientes ? "page" : undefined}><ClipboardList size={14} /> Pendientes</button>
           )}
@@ -3552,45 +3512,25 @@ function App() {
           <PanelControlAdmin pedidos={pedidos} incomes={incomes} purchases={purchases || []} reclamos={reclamos} stockMateriales={stockMateriales} sectors={sectors} quoteConfig={quoteConfig} />
         )}
 
-        {!activeSector && !vistaPanel && !vistaPendientes && !vistaConsultas && (
+        {enInicio && (
           <>
-            <section className="dg-overview-head">
-              <div className="dg-overview-copy">
-                <span className="dg-eyebrow">Centro de operaciones</span>
-                <h1>Tu empresa, sector por sector</h1>
-                <p>Una vista simple de la operación. Elegí un ambiente para entrar a sus tareas y herramientas.</p>
-              </div>
-              <div className="dg-summary" aria-label="Resumen de estados">
-                {["green", "yellow", "red", "gray"].map((k) => (
-                  <div className="dg-chip" key={k} style={{ "--c": STATUS[k].glow }}><span className="dg-chip-dot" />{counts[k] || 0} {STATUS[k].label}</div>
-                ))}
-              </div>
+            <section className="dg-saludo">
+              <span className="dg-saludo-fecha">{dateLabel}</span>
+              <h1>{inicio.saludo}</h1>
+              <p>{inicio.frase}</p>
             </section>
-            <div className="dg-plant-outer">
-              <div className="dg-building-shell">
-                <div className="dg-building-head">
-                  <div>
-                    <span className="dg-building-kicker">Mapa de trabajo</span>
-                    <strong>Edificio operativo</strong>
-                  </div>
-                  <span className="dg-building-count"><Building2 size={14} /> 6 sectores conectados</span>
-                </div>
-                <div className="dg-building-floor">
-                  <div className="dg-floor-label"><strong>02</strong><span>Planta alta</span></div>
-                  <div className="dg-plant-grid">{sectors.slice(0, 3).map((sector, i) => renderSectorRoom(sector, i))}</div>
-                </div>
-                <div className="dg-building-floor dg-building-ground">
-                  <div className="dg-floor-label"><strong>01</strong><span>Planta baja</span></div>
-                  <div className="dg-plant-grid">{sectors.slice(3).map((sector, i) => renderSectorRoom(sector, i + 3))}</div>
-                </div>
-                <div className="dg-building-foot"><span className="dg-live-dot" /> Seleccioná un ambiente para ver su operación</div>
-              </div>
-            </div>
+            <CasaInicio
+              sectores={sectors}
+              onAbrir={abrirSector}
+              bloqueado={(id) => session?.role === "sector" && !puedeEntrarSector(session, accesosSectores, id)}
+              detalle={(id) => (inicio.pendientes[id] ? `${inicio.pendientes[id]} ${inicio.pendientes[id] === 1 ? "pendiente" : "pendientes"}` : session ? "Al día" : "")}
+              gente={inicio.gente}
+            />
           </>
         )}
 
         {activeSector && !vistaPanel && (
-          <button className="dg-mobile-back-fab" onClick={() => setActiveSectorId(null)} aria-label="Volver al edificio" title="Volver al edificio">
+          <button className="dg-mobile-back-fab" onClick={() => setActiveSectorId(null)} aria-label="Volver al inicio" title="Volver al inicio">
             <ArrowLeft size={19} />
           </button>
         )}
@@ -3642,20 +3582,18 @@ function App() {
             liquidaciones={liquidaciones} onChangeLiquidaciones={persistLiquidaciones}
             proveedores={proveedores} onChangeProveedores={persistProveedores}
             gastosFijosPlantillas={gastosFijosPlantillas} onChangeGastosFijosPlantillas={persistGastosFijosPlantillas}
-            bibliotecaMarketing={bibliotecaMarketing} onChangeBibliotecaMarketing={persistBibliotecaMarketing}
-            contenidoMarketing={contenidoMarketing} onChangeContenidoMarketing={persistContenidoMarketing}
             deudas={deudas || []} onChangeDeudas={persistDeudas}
             notasAnotador={notasAnotador || []} onChangeNotasAnotador={persistNotasAnotador}
           />
         )}
 
         {isAdmin && session && (
-          <button className="dg-fab-money" onClick={() => setMovMoneyOpen(true)} title="Cargar movimiento de dinero" aria-label="Cargar movimiento de dinero">
-            <CircleDollarSign size={24} />
+          <button className={`dg-fab-money${enInicio ? " dg-fab-money-texto" : ""}`} onClick={() => setMovMoneyOpen(true)} title="Cargar una factura, un gasto o un ingreso" aria-label="Cargar una factura, un gasto o un ingreso">
+            <CircleDollarSign size={24} /><span>Cargar factura</span>
           </button>
         )}
         {movMoneyOpen && isAdmin && (
-          <MovimientoRapidoModal onClose={() => setMovMoneyOpen(false)} onGuardar={guardarMovimientoRapido} driveUrl={integraciones?.driveFacturasUrl || ""} />
+          <MovimientoRapidoModal onClose={() => setMovMoneyOpen(false)} onGuardar={guardarMovimientoRapido} driveUrl={integraciones?.driveFacturasUrl || ""} gastos={purchases || []} />
         )}
 
         {/* El botón de tareas: con el turno propio abierto es para tildar; al
@@ -5845,7 +5783,7 @@ function UsuariosPanel({ usuarios, onChange, session, sectors, accesos = {}, onC
   const pendientes = usuarios.filter((u) => u.aprobado === false);
   const aprobados = usuarios.filter((u) => u.aprobado !== false);
 
-  const sectorNombre = (id) => sectors.find((s) => s.id === id)?.name || "—";
+  const sectorNombre = (id) => sectors.find((s) => s.id === id)?.name || (id === "marketing" ? "Marketing" : "—");
   const rolLabel = (r) => ROLES_USUARIO.find((x) => x.id === r)?.label || r;
   const rolColor = (r) => (r === "admin" ? "var(--dg-accent)" : r === "encargado" ? "var(--dg-warning)" : "var(--dg-text-dim)");
 
@@ -7412,85 +7350,143 @@ function ProveedorPicker({ proveedores, value, onChange, onCrearRapido }) {
   );
 }
 
-// Foto de factura de compra: subir/sacar foto -> comprime -> guarda en
-// Supabase por mes -> lee el texto -> (opcional) manda a Drive. Reutilizable.
-function useFacturaFoto({ fecha, concepto, driveUrl }) {
-  const ref = useRef({ fecha, concepto, driveUrl });
-  ref.current = { fecha, concepto, driveUrl };
-  const [url, setUrl] = useState("");
-  const [archivo, setArchivo] = useState(null);
-  const [subiendo, setSubiendo] = useState(false);
-  const [error, setError] = useState("");
-  const [leyendo, setLeyendo] = useState(false);
-  const [progreso, setProgreso] = useState(0);
-  const [texto, setTexto] = useState("");
-  const [driveFileUrl, setDriveFileUrl] = useState("");
-  const [driveInfo, setDriveInfo] = useState("");
+// La factura de una compra o un gasto (rehecho el 24/12/2026). La usan el botón
+// $ y Finanzas › Egresos: se elige o se saca la foto, se guarda en Supabase y
+// se lee sola. A Drive va recién al guardar, con la fecha definitiva: antes se
+// mandaba apenas se elegía y había que confirmar la carpeta a mano.
+function useFacturaFoto({ driveUrl }) {
+  const vacio = { archivo: null, nombre: "", mini: "", url: "", subiendo: false, error: "", leyendo: false, progreso: 0, texto: "", leida: false };
+  const [f, setF] = useState(vacio);
+  const vuelta = useRef(0); // para no mezclar una factura quitada con la nueva
+  const subida = useRef(null);
+  const miniRef = useRef("");
+  const poner = (n, cambio) => { if (vuelta.current === n) setF((x) => ({ ...x, ...cambio })); };
+  const soltarMini = () => { if (miniRef.current) { try { URL.revokeObjectURL(miniRef.current); } catch (e) {} miniRef.current = ""; } };
+  useEffect(() => () => { vuelta.current += 1; soltarMini(); }, []);
 
-  async function subirADrive(blob, fechaForzada, saltearConfirm) {
-    const d = ref.current;
-    if (!d.driveUrl || !String(d.driveUrl).trim()) { setDriveInfo("noconfig"); return; }
-    const fechaUsar = fechaForzada || d.fecha || "";
-    const ym = String(fechaUsar).slice(0, 7);
-    const etiqueta = /^\d{4}-\d{2}$/.test(ym) ? periodoLabel(ym) : "este mes";
-    if (!saltearConfirm && typeof window !== "undefined" &&
-        !window.confirm(`La factura se va a guardar en la carpeta de ${etiqueta}.\n\n¿Es correcto? Si no, cancelá, corregí la fecha y tocá "Reenviar a Drive".`)) {
-      setDriveInfo("cancelado"); return;
-    }
-    setDriveInfo("subiendo");
+  function subir(n, comp, fecha) {
+    poner(n, { subiendo: true, error: "" });
+    subida.current = documentosStore.subirFacturaCompra(comp, fecha)
+      .then((url) => { poner(n, { url, subiendo: false }); return url; })
+      .catch((err) => { console.error("subir factura:", err); poner(n, { subiendo: false, error: "La factura no se pudo subir. Revisá la conexión." }); return ""; });
+    return subida.current;
+  }
+  async function leer(n, comp, onDatos) {
+    poner(n, { leyendo: true, progreso: 0 });
     try {
-      const base64 = await blobABase64(blob);
+      const texto = await leerTextoImagen(comp, (p) => poner(n, { progreso: p }));
+      if (vuelta.current !== n) return;
+      poner(n, { texto, leida: true });
+      if (onDatos) onDatos({ ...parseFacturaTexto(texto), categoria: categorizarEgreso(texto) });
+    } catch (e) { poner(n, { leida: true }); } finally { poner(n, { leyendo: false }); }
+  }
+  async function cargar(archivo, fecha, onDatos) {
+    if (!archivo) return;
+    const esPdf = /pdf/i.test(archivo.type || "") || /\.pdf$/i.test(archivo.name || "");
+    if (!esPdf && !/^image\//.test(archivo.type || "")) { setF({ ...vacio, error: "Tiene que ser una foto o un PDF." }); return; }
+    const n = ++vuelta.current;
+    soltarMini();
+    setF({ ...vacio, nombre: archivo.name || "", subiendo: true });
+    const comp = await comprimirImagen(archivo);
+    if (vuelta.current !== n) return;
+    if (!esPdf) miniRef.current = URL.createObjectURL(comp);
+    poner(n, { archivo: comp, mini: miniRef.current });
+    subir(n, comp, fecha);
+    if (!esPdf) leer(n, comp, onDatos);
+  }
+  function quitar() { vuelta.current += 1; subida.current = null; soltarMini(); setF(vacio); }
+  // Al guardar: espera a que termine de subir y la manda a Drive (si está
+  // configurado). Devuelve los links, o el problema para mostrar.
+  async function alGuardar({ fecha, concepto, saltearDrive }) {
+    if (!f.archivo) return { facturaUrl: "", facturaDriveUrl: "" };
+    const url = f.url || (await subida.current) || "";
+    if (!url) return { problema: "subida" };
+    if (saltearDrive || !String(driveUrl || "").trim()) return { facturaUrl: url, facturaDriveUrl: "" };
+    try {
+      const base64 = await blobABase64(f.archivo);
       const ctrl = new AbortController();
       const tmo = setTimeout(() => ctrl.abort(), 25000);
+      // Pasa por una función del servidor: el navegador no puede hablar
+      // directo con Apps Script.
+      const mime = f.archivo.type || "image/jpeg";
       const r = await fetch("/api/subir-factura-drive", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          scriptUrl: String(d.driveUrl).trim(), base64, fecha: fechaUsar, mime: blob.type || "image/jpeg",
-          nombre: `factura-${(d.concepto || "compra").slice(0, 30).replace(/[^\w-]+/g, "_")}-${Date.now()}.jpg`,
+          scriptUrl: String(driveUrl).trim(), base64, fecha: fecha || "", mime,
+          nombre: `factura-${(concepto || "compra").slice(0, 30).replace(/[^\w-]+/g, "_")}-${Date.now()}.${/pdf/.test(mime) ? "pdf" : "jpg"}`,
         }),
         signal: ctrl.signal,
       }).finally(() => clearTimeout(tmo));
       let datos = null; try { datos = await r.json(); } catch (e) { datos = null; }
-      if (r.ok && datos && datos.ok) { setDriveFileUrl(datos.url || ""); setDriveInfo(`ok:${datos.carpeta || ""}`); }
-      else setDriveInfo(`error:${(datos && datos.error) || ("HTTP " + r.status)}`);
-    } catch (e) { setDriveInfo(`error:${e && e.message ? e.message : "no se pudo conectar"}`); }
+      if (r.ok && datos && datos.ok) return { facturaUrl: url, facturaDriveUrl: datos.url || "" };
+      return { problema: "drive", detalle: (datos && datos.error) || `HTTP ${r.status}` };
+    } catch (e) { return { problema: "drive", detalle: "no se pudo conectar" }; }
   }
-  function reenviarDrive() { if (archivo) subirADrive(archivo, ref.current.fecha, true); }
-  async function leer(imagen) {
-    const src = imagen || archivo || url;
-    if (!src) return null;
-    setLeyendo(true); setProgreso(0);
-    try {
-      const txt = await leerTextoImagen(src, setProgreso);
-      setTexto(txt);
-      return { ...parseFacturaTexto(txt), categoria: categorizarEgreso(txt) };
-    } catch (e) { setTexto(""); return null; }
-    finally { setLeyendo(false); }
-  }
-  async function tomar(e, onDatos) {
-    const f = e.target.files && e.target.files[0];
-    e.target.value = "";
-    if (!f) return;
-    setError(""); setSubiendo(true); setTexto(""); setDriveInfo(""); setDriveFileUrl("");
-    try {
-      const comp = await comprimirImagen(f);
-      setArchivo(comp);
-      const u = await documentosStore.subirFacturaCompra(comp, ref.current.fecha);
-      setUrl(u);
-      let datos = null;
-      try { datos = await leer(comp); } catch (e2) { datos = null; }
-      if (datos && onDatos) onDatos(datos);
-      await subirADrive(comp, (datos && datos.fecha) || ref.current.fecha);
-    } catch (err) {
-      console.error("subir factura:", err);
-      setError("No se pudo subir la foto: " + (err && err.message ? err.message : "error desconocido"));
-    } finally {
-      setSubiendo(false);
-    }
-  }
-  function quitar() { setUrl(""); setArchivo(null); setTexto(""); setDriveFileUrl(""); setDriveInfo(""); setError(""); }
+  return {
+    ...f, cargar, quitar, alGuardar,
+    reintentar: (fecha) => { if (f.archivo) subir(vuelta.current, f.archivo, fecha); },
+    leerDeNuevo: (onDatos) => { if (f.archivo) leer(vuelta.current, f.archivo, onDatos); },
+  };
+}
 
-  return { url, archivo, subiendo, error, leyendo, progreso, texto, driveInfo, driveFileUrl, tomar, leer, quitar, reenviarDrive };
+// El lugar para cargar la factura: botones grandes en el teléfono; en la compu
+// además se puede arrastrar el archivo o pegarlo con Ctrl+V.
+function CargarFactura({ foto, fecha, onDatos, resumen, pegar = false }) {
+  const [encima, setEncima] = useState(false);
+  const elegir = (e) => { const a = e.target.files && e.target.files[0]; e.target.value = ""; if (a) foto.cargar(a, fecha, onDatos); };
+  const pegarRef = useRef(null);
+  pegarRef.current = (e) => {
+    const a = [...((e.clipboardData && e.clipboardData.files) || [])][0];
+    if (a) { e.preventDefault(); foto.cargar(a, fecha, onDatos); }
+  };
+  useEffect(() => {
+    if (!pegar) return undefined;
+    const alPegar = (e) => pegarRef.current(e);
+    document.addEventListener("paste", alPegar);
+    return () => document.removeEventListener("paste", alPegar);
+  }, [pegar]);
+  const hay = !!foto.archivo || foto.subiendo;
+  const alSoltar = (e) => { e.preventDefault(); setEncima(false); const a = e.dataTransfer.files && e.dataTransfer.files[0]; if (a) foto.cargar(a, fecha, onDatos); };
+  if (!hay) {
+    return (
+      <div className={`dg-cargafac${encima ? " dg-cargafac-encima" : ""}`} onDragOver={(e) => { e.preventDefault(); setEncima(true); }} onDragLeave={() => setEncima(false)} onDrop={alSoltar}>
+        <div className="dg-cargafac-btns">
+          <label className="dg-cargafac-btn dg-cargafac-camara"><Camera size={22} /> Sacar foto<input type="file" accept="image/*" capture="environment" onChange={elegir} /></label>
+          <label className="dg-cargafac-btn"><FileText size={22} /> Elegir foto o PDF<input type="file" accept="image/*,application/pdf" onChange={elegir} /></label>
+        </div>
+        <p>{pegar ? "También podés arrastrar la factura acá o pegarla con Ctrl+V." : "También podés arrastrar la factura acá."}</p>
+        {foto.error && <div className="dg-error" role="alert">{foto.error}</div>}
+      </div>
+    );
+  }
+  const esPdf = foto.archivo && !foto.mini;
+  return (
+    <div className="dg-cargafac dg-cargafac-lista" role="status">
+      {foto.mini ? <a className="dg-cargafac-mini" href={foto.mini} target="_blank" rel="noopener noreferrer" aria-label="Ver la factura"><img src={foto.mini} alt="" /></a> : <span className="dg-cargafac-mini"><FileText size={24} /></span>}
+      <div className="dg-cargafac-txt">
+        {foto.error ? <strong className="dg-cargafac-mal">{foto.error}</strong>
+          : foto.leyendo ? <strong><Loader2 size={14} className="dg-spin" /> Leyendo la factura{foto.progreso ? ` · ${foto.progreso}%` : "…"}</strong>
+          : foto.subiendo ? <strong><Loader2 size={14} className="dg-spin" /> Subiendo la factura…</strong>
+          : <strong className="dg-cargafac-ok"><CheckCircle2 size={15} /> Factura cargada</strong>}
+        <small>
+          {foto.leyendo ? "Podés ir completando mientras tanto."
+            : esPdf ? "Los PDF no se leen solos: completá el monto y la fecha."
+            : resumen || (foto.leida ? "No se pudo sacar ningún dato: completalo a mano." : foto.nombre)}
+        </small>
+        <div className="dg-cargafac-acc">
+          {foto.error && <button type="button" onClick={() => foto.reintentar(fecha)}>Reintentar</button>}
+          {!foto.leyendo && !esPdf && foto.leida && !resumen && <button type="button" onClick={() => foto.leerDeNuevo(onDatos)}>Leer de nuevo</button>}
+          <button type="button" onClick={foto.quitar}>Quitar</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+// Un gasto igual ya cargado: mismo monto y misma fecha.
+function gastoRepetido(gastos, monto, fecha) {
+  const m = Number(monto);
+  if (!(m > 0) || !fecha) return null;
+  return (gastos || []).find((g) => Number(g.monto) === m && String(g.fecha || "").slice(0, 10) === fecha) || null;
 }
 
 function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProveedores, driveFacturasUrl }) {
@@ -7512,13 +7508,18 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
   const [conIva, setConIva] = useState(false);
   const [gastoFijo, setGastoFijo] = useState(false);
   const [filtro, setFiltro] = useState("todos");
+  // Subir la factura tarda: al terminar se suma sobre la lista de ese momento.
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
   // Editar el monto y la fecha de un movimiento ya cargado (09/12/2026).
   const [editando, setEditando] = useState(null);
   const [montoTocado, setMontoTocado] = useState(false);
   const [fechaTocada, setFechaTocada] = useState(false);
   const [tipoTocado, setTipoTocado] = useState(false);
   const [autoResumen, setAutoResumen] = useState("");
-  const foto = useFacturaFoto({ fecha, concepto, driveUrl: driveFacturasUrl });
+  const foto = useFacturaFoto({ driveUrl: driveFacturasUrl });
+  const [guardando, setGuardando] = useState(false);
+  const [problema, setProblema] = useState(null);
 
   function aplicarDatosFactura(p) {
     const puestos = [];
@@ -7526,7 +7527,7 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
     if (p.fecha && !fechaTocada) { setFecha(p.fecha); puestos.push("fecha"); }
     if (p.categoria && !tipoTocado) { setTipo(p.categoria); setMasDetalles(true); puestos.push(`tipo ${TYPES[p.categoria] || p.categoria}`); }
     if (p.concepto && !concepto.trim()) { setConcepto(p.concepto); puestos.push("concepto"); }
-    setAutoResumen(puestos.length ? `De la factura: ${puestos.join(" · ")}. Revisá que esté bien.` : "");
+    setAutoResumen(puestos.length ? `Completé ${puestos.join(", ").replace(/, ([^,]*)$/, " y $1")}. Revisá que esté bien.` : "");
   }
 
   const totalPendiente = entries.filter((e) => e.estado === "pendiente").reduce((a, e) => a + Number(e.monto || 0), 0);
@@ -7546,12 +7547,19 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
     return id;
   }
 
-  function addEntry() {
-    if (!concepto.trim() || !monto) return;
-    const next = [...entries, {
+  async function addEntry(saltearDrive) {
+    if (!concepto.trim() || !monto || guardando) return;
+    let links = {};
+    if (!isIncome) {
+      setGuardando(true); setProblema(null);
+      links = await foto.alGuardar({ fecha, concepto, saltearDrive: saltearDrive === true });
+      setGuardando(false);
+      if (links.problema) { setProblema(links); return; }
+    }
+    const next = [...entriesRef.current, {
       id: uid(), concepto: concepto.trim(), monto: Number(monto), [typeField]: tipo,
       [partyField]: isIncome ? party.trim() : (party || ""), ...(isIncome ? { metodo, cuenta } : { conIva, gastoFijo }),
-      ...(isIncome ? {} : { facturaUrl: foto.url || "", facturaDriveUrl: foto.driveFileUrl || "" }),
+      ...(isIncome ? {} : { facturaUrl: links.facturaUrl || "", facturaDriveUrl: links.facturaDriveUrl || "" }),
       sectorId, fecha, estado: "pendiente",
     }];
     onChange(next);
@@ -7612,7 +7620,7 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
         </div>
       </div>
 
-      <EnterFlow className="dg-form dg-pago-form" onSubmit={addEntry} autoFocus={false}>
+      <EnterFlow className="dg-form dg-pago-form" onSubmit={() => addEntry()} autoFocus={false}>
         <div className="dg-form-row">
           <div style={{ flex: 2 }}><label>Concepto</label><input value={concepto} onChange={(e) => setConcepto(e.target.value)} placeholder={isIncome ? "Ej: Venta 4 espejos LED redondos" : "Ej: Vidrio importado - contenedor"} /></div>
           <div style={{ flex: 1 }}><label>Monto</label><input type="number" value={monto} onChange={(e) => { setMonto(e.target.value); setMontoTocado(true); }} placeholder="0" /></div>
@@ -7620,42 +7628,9 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
         </div>
 
         {!isIncome && (
-          <div className="dg-mov-factura" style={{ marginTop: 8 }}>
-            <label>Foto de la factura (opcional)</label>
-            {foto.url ? (
-              <>
-                <div className="dg-mov-factura-ok">
-                  <a href={foto.url} target="_blank" rel="noopener noreferrer"><FileText size={13} /> Ver la factura</a>
-                  <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={foto.quitar}>Quitar</button>
-                </div>
-                {foto.driveInfo === "subiendo" && <p className="dg-hint" style={{ marginTop: 4 }}>Subiendo a tu Drive…</p>}
-                {foto.driveInfo.startsWith("ok") && <p className="dg-hint" style={{ marginTop: 4, color: "var(--dg-success)" }}>✓ También en tu Drive{foto.driveInfo.slice(3) ? ` (carpeta ${foto.driveInfo.slice(3)})` : ""}.</p>}
-                {foto.driveInfo === "noconfig" && <p className="dg-hint" style={{ marginTop: 4 }}>Para mandarla también a tu Drive, configurá el script en Ajustes → Integraciones.</p>}
-                {foto.driveInfo.startsWith("error") && <p className="dg-hint" style={{ marginTop: 4, color: "var(--dg-warning)" }}>No se pudo subir a Drive ({foto.driveInfo.slice(6) || "error"}).</p>}
-                {foto.driveInfo === "cancelado" && <p className="dg-hint" style={{ marginTop: 4, color: "var(--dg-warning)" }}>No se guardó en Drive. Corregí la fecha de arriba si hace falta y tocá "Reenviar a Drive".</p>}
-                {(foto.driveInfo === "cancelado" || foto.driveInfo.startsWith("error")) && (
-                  <button type="button" className="dg-btn-ghost dg-mini-btn" style={{ marginTop: 4 }} onClick={foto.reenviarDrive}>
-                    <Sparkles size={13} /> Reenviar a Drive (carpeta {/^\d{4}-\d{2}/.test(fecha) ? periodoLabel(fecha.slice(0, 7)) : "de este mes"})
-                  </button>
-                )}
-              </>
-            ) : (
-              <div className="dg-mov-factura-btns">
-                <label className="dg-btn-ghost dg-mini-btn">
-                  {foto.subiendo ? <Loader2 size={13} className="dg-spin" /> : <Camera size={13} />} Sacar foto
-                  <input type="file" accept="image/*" capture="environment" onChange={(e) => foto.tomar(e, aplicarDatosFactura)} disabled={foto.subiendo} style={{ position: "absolute", width: 1, height: 1, opacity: 0, overflow: "hidden", padding: 0, margin: 0, border: 0 }} />
-                </label>
-                <label className="dg-btn-ghost dg-mini-btn">
-                  {foto.subiendo ? <Loader2 size={13} className="dg-spin" /> : <PackagePlus size={13} />} Subir archivo
-                  <input type="file" accept="image/*,application/pdf" onChange={(e) => foto.tomar(e, aplicarDatosFactura)} disabled={foto.subiendo} style={{ position: "absolute", width: 1, height: 1, opacity: 0, overflow: "hidden", padding: 0, margin: 0, border: 0 }} />
-                </label>
-              </div>
-            )}
-            {foto.subiendo && <p className="dg-hint" style={{ marginTop: 4, color: "var(--dg-accent)" }}>Subiendo la foto…</p>}
-            {foto.error && <div className="dg-error" style={{ marginTop: 4, fontWeight: 600 }}>{foto.error}</div>}
-            {foto.leyendo && <p className="dg-hint" style={{ marginTop: 4 }}>Leyendo la factura… {foto.progreso}% (la primera vez tarda un poco).</p>}
-            {!foto.leyendo && foto.archivo && <button type="button" className="dg-btn-ghost dg-mini-btn" style={{ marginTop: 4 }} onClick={() => foto.leer().then((p) => p && aplicarDatosFactura(p))}><Sparkles size={13} /> {foto.texto ? "Volver a leer" : "Leer la factura"}</button>}
-            {autoResumen && <p className="dg-hint" style={{ marginTop: 4, color: "var(--dg-success)" }}>✨ {autoResumen}</p>}
+          <div style={{ marginTop: 8 }}>
+            <CargarFactura foto={foto} fecha={fecha} onDatos={aplicarDatosFactura} resumen={autoResumen} />
+            {problema && <ProblemaFactura problema={problema} onReintentar={() => addEntry()} onIgual={() => addEntry(true)} />}
           </div>
         )}
 
@@ -7700,7 +7675,7 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
         )}
 
         <div className="dg-form-actions" style={{ marginTop: 8 }}>
-          <button className="dg-btn-primary" onClick={addEntry}><Plus size={16} /> Registrar</button>
+          <button className="dg-btn-primary" onClick={() => addEntry()} disabled={guardando}>{guardando ? <Loader2 size={15} className="dg-spin" /> : <Plus size={16} />} {guardando ? "Guardando…" : "Registrar"}</button>
         </div>
       </EnterFlow>
 
@@ -7730,7 +7705,7 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
                 {visibles.map((e) => {
                   const parte = isIncome ? e.cliente : (e.proveedorId ? nombreProveedor(e.proveedorId) : "");
                   const cuentaTxt = [isIncome && e.cuenta ? CUENTA_INGRESO[e.cuenta] : "", e.cuentaBanco ? PAYMENT_METHODS[e.cuentaBanco] : "", isIncome && !e.cuentaBanco && e.metodo ? PAYMENT_METHODS[e.metodo] : ""].filter(Boolean).join(" · ");
-                  const marcas = [!isIncome && e.conIva ? "con IVA" : "", !isIncome && e.gastoFijo ? "gasto fijo" : "", sectors.find((x) => x.id === e.sectorId)?.name].filter(Boolean);
+                  const marcas = [!isIncome && e.conIva ? "con IVA" : "", !isIncome && e.gastoFijo ? "gasto fijo" : "", sectors.find((x) => x.id === e.sectorId)?.name || (e.sectorId === "marketing" ? "Marketing" : "")].filter(Boolean);
                   const hecho = e.estado === "pagado";
                   const edit = editando && editando.id === e.id ? editando : null;
                   const teclas = (ev) => { if (ev.key === "Enter") guardarEdicion(); if (ev.key === "Escape") setEditando(null); };
@@ -11165,6 +11140,38 @@ function calcularPendientes(pedidos, reclamos, stockMateriales) {
   });
 
   return rows;
+}
+
+// El saludo del inicio (24/12/2026): la hora, el nombre y cómo viene el día.
+function saludoSegunHora(h) { return h >= 5 && h < 13 ? "Buen día" : h >= 13 && h < 20 ? "Buenas tardes" : "Buenas noches"; }
+function fraseDelDia(pedidos, ahora = new Date()) {
+  const hoy = isoLocal(ahora);
+  const vivos = (pedidos || []).filter((p) => p.estado !== "Cancelado" && p.estado !== "Entregado" && p.estado !== "Despachado");
+  const taller = totalUnidades(vivos.filter((p) => pedidoFueVerificado(p) && !pedidoEstaListo(p)));
+  // Los mismos que muestra Logística: listos y confirmados. Uno solo aunque el
+  // pedido lleve varios espejos.
+  const envios = new Set(vivos.filter((p) => METODOS_ENVIO_GENERAL.includes(p.metodo) && p.clienteAvisado && p.envioConfirmado && p.estado === "Espejo listo" && p.fechaEnvio === hoy).map((p) => p.envioJunto && p.envioJunto !== "no" ? p.envioJunto : p.grupoId || p.id)).size;
+  const partes = [];
+  if (taller) partes.push(`${taller} ${taller === 1 ? "espejo" : "espejos"} en el taller`);
+  if (envios) partes.push(`${envios} ${envios === 1 ? "envío confirmado" : "envíos confirmados"} para hoy`);
+  const h = ahora.getHours();
+  if (!partes.length) return h < 13 ? "El día arranca tranquilo: no hay nada en el taller ni envíos para hoy." : "Está todo tranquilo: no hay nada en el taller ni envíos para hoy.";
+  return `${h >= 5 && h < 13 ? "Arrancamos el día con" : h >= 13 && h < 20 ? "Seguimos con" : "Quedan"} ${partes.join(" y ")}.`;
+}
+function datosDelInicio({ session, pedidos, reclamos, stockMateriales, turnos }) {
+  const ahora = new Date();
+  const saludo = saludoSegunHora(ahora.getHours());
+  if (!session) return { saludo, frase: "Iniciá sesión para empezar el día.", pendientes: {}, gente: {} };
+  const nombre = String(session.nombre || "").trim();
+  const pendientes = {};
+  calcularPendientes(pedidos, reclamos, stockMateriales).forEach((r) => { pendientes[r.sector] = (pendientes[r.sector] || 0) + 1; });
+  // Quién está con el turno abierto: aparece parado en su ambiente.
+  const gente = {};
+  (turnos || []).filter((t) => !t.fin && t.persona).forEach((t) => {
+    const sid = sectorDelTurno(t);
+    gente[sid] = [...new Set([...(gente[sid] || []), t.persona])];
+  });
+  return { saludo: nombre ? `${saludo}, ${nombre.charAt(0).toUpperCase()}${nombre.slice(1)}` : saludo, frase: fraseDelDia(pedidos, ahora), pendientes, gente };
 }
 
 function TableroPendientes({ pedidos, reclamos, stockMateriales, session, onIrASector }) {
@@ -18751,7 +18758,7 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
   const miCodigo = codigoFlete();
   const soyElQueInicio = trackingRows.some((t) => t.fletero_token === miCodigo);
   const [form, setForm] = useState(null);
-  function nuevoForm(tipo) { setForm({ tipo, cliente: "", telefono: "", direccion: "", barrio: "", fecha: new Date().toISOString().slice(0, 10), motivo: "", notas: "" }); }
+  function nuevoForm(tipo) { setForm({ tipo, cliente: "", telefono: "", direccion: "", barrio: "", fecha: new Date().toISOString().slice(0, 10), motivo: "", cobrar: "", notas: "" }); }
   function guardarExtra() {
     if (!form || (!form.cliente.trim() && !form.direccion.trim() && !form.motivo.trim())) return;
     onChangeExtra([{ id: uid(), ...form, cliente: form.cliente.trim(), hecho: false, creado: new Date().toISOString() }, ...listaExtra]);
@@ -18761,10 +18768,7 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
     onChangeExtra(listaExtra.map((e) => (e.id === id ? { ...e, hecho: !e.hecho, hechoFecha: !e.hecho ? new Date().toISOString().slice(0, 10) : "" } : e)));
   }
   function borrarExtra(id) { onChangeExtra(listaExtra.filter((e) => e.id !== id)); }
-  // En el orden de la tabla de PostVenta: por día y, en el día, entregas,
-  // arreglos, retiros, devoluciones y material.
-  const extraPend = listaExtra.filter((e) => !e.hecho)
-    .sort((a, b) => (a.fecha || "9999").localeCompare(b.fecha || "9999") || tipoDeSalida(a).grupo - tipoDeSalida(b).grupo);
+  const extraPend = listaExtra.filter((e) => !e.hecho);
   const extraHechos = listaExtra.filter((e) => e.hecho);
 
   const hoyIso = isoLocal(new Date());
@@ -18781,33 +18785,57 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
     if (f && f > mananaIso) return "proximos"; // tiene fecha, pero más adelante
     return "pendientes"; // se pasó de fecha o todavía no tiene
   };
-  const cuentaCuando = listosParaSalir.reduce((acc, p) => {
-    const k = cuandoSale(p);
-    acc[k] = (acc[k] || 0) + Math.max(1, Number(p.cant) || 1);
-    return acc;
-  }, {});
-  const confirmados = cuando === "todos" ? listosParaSalir : listosParaSalir.filter((p) => cuandoSale(p) === cuando);
-
-  const grupoIdCounts = confirmados.reduce((acc, p) => {
+  const grupoIdCounts = listosParaSalir.reduce((acc, p) => {
     if (p.grupoId) acc[p.grupoId] = (acc[p.grupoId] || 0) + 1;
     return acc;
   }, {});
-  const gruposMap = confirmados.reduce((acc, p) => {
+  const gruposMap = listosParaSalir.reduce((acc, p) => {
     const normal = (valor) => String(valor || "").trim().toLowerCase();
     const comparteGrupo = p.grupoId && grupoIdCounts[p.grupoId] > 1;
     // Pedidos que PostVenta juntó en un solo envío (29/10/2026).
     const key = p.envioJunto && p.envioJunto !== "no"
       ? `junto:${p.envioJunto}`
       : comparteGrupo
-      ? `grupo:${p.grupoId}`
+      ? `grupo:${p.grupoId}|${p.fechaEnvio || ""}`
       : `entrega:${normal(p.cliente)}|${normal(p.celular)}|${normal(p.detalleEntrega)}|${fechaEnvioOListo(p)}`;
     if (!acc[key]) acc[key] = { key, pedidos: [] };
     acc[key].pedidos.push(p);
     return acc;
   }, {});
-  const entregas = Object.values(gruposMap)
-    .map((grupo) => ({ ...grupo, pedidos: grupo.pedidos.sort((a, b) => (a.orden || 0) - (b.orden || 0)) }))
-    .sort((a, b) => (fechaEnvioOListo(a.pedidos[0]) || "9999").localeCompare(fechaEnvioOListo(b.pedidos[0]) || "9999"));
+  // Una sola lista de paradas (24/12/2026, «más sencillo de usar y de ver»):
+  // las entregas y lo cargado a mano, mezclados por día y en el orden que dejó
+  // PostVenta en Envíos. Lo que nadie ordenó: entregas primero y después
+  // arreglos, retiros, devoluciones y material.
+  const lugarEnElDia = (clave, fecha) => {
+    const lista = (ordenSalidas || {})[`listo|${fecha || "sin-fecha"}`];
+    const k = Array.isArray(lista) ? lista.indexOf(clave) : -1;
+    return k < 0 ? Number.MAX_SAFE_INTEGER : k;
+  };
+  const todasLasParadas = [
+    ...Object.values(gruposMap).map((g) => {
+      const items = g.pedidos.sort((x, y) => (x.orden || 0) - (y.orden || 0));
+      return { key: g.key, items, fecha: items[0].fechaEnvio || "", cuando: cuandoSale(items[0]), lugar: Math.min(...items.map((p) => posicionEnSalidas(ordenSalidas, p))), grupo: items.some((p) => p.metodo === "Envío flex") ? 0 : 1 };
+    }),
+    ...extraPend.map((e) => ({ key: `extra:${e.id}`, extra: e, fecha: e.fecha || "", cuando: cuandoSale({ fechaEnvio: e.fecha || "" }), lugar: lugarEnElDia(`salida-${e.id}`, e.fecha), grupo: tipoDeSalida(e).grupo })),
+  ].sort((x, y) => (x.fecha || "9999").localeCompare(y.fecha || "9999") || x.lugar - y.lugar || x.grupo - y.grupo);
+  const paradas = cuando === "todos" ? todasLasParadas : todasLasParadas.filter((x) => x.cuando === cuando);
+  const plataDe = (x) => (x.extra
+    ? { saldo: Number(x.extra.cobrar) || 0, envio: 0, total: Number(x.extra.cobrar) || 0 }
+    : (() => {
+        const saldo = x.items.reduce((t, p) => t + Math.max(0, pedidoSaldo(p)), 0);
+        const envio = envioPendienteDeVarios(x.items);
+        return { saldo, envio, total: saldo + envio };
+      })());
+  const totalACobrar = paradas.reduce((t, x) => t + plataDe(x).total, 0);
+  const espejosALlevar = paradas.reduce((t, x) => t + (x.items ? totalUnidades(x.items) : 0), 0);
+  const nombreDelDia = (iso) => {
+    if (!iso) return "Sin fecha";
+    if (iso === hoyIso) return "Hoy";
+    if (iso === mananaIso) return "Mañana";
+    const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+    const t = new Date(y, m - 1, d).toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" });
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  };
 
   function setEnvioPagadoGrupo(items, pagado) {
     const ids = new Set(items.map((p) => p.id));
@@ -18840,28 +18868,160 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
     const ids = [pedido.id, pedido.grupoId ? `grupo:${pedido.grupoId}` : null].filter(Boolean);
     if (trackingRows.some((t) => ids.includes(t.id))) terminarRecorrido(ids);
   }
+  // La parada entera de una vez (todos sus espejos), con la misma cuenta que
+  // usa PostVenta al entregar un pedido.
+  function entregarParada(items) {
+    const prep = prepararEntregaDelGrupo(items);
+    if (prep.error) { if (!prep.silencioso) window.alert(prep.error); return; }
+    if (!window.confirm(preguntaDeEntrega(prep))) return;
+    if (prep.ingresos.length && onCreateIncome) onCreateIncome(prep.ingresos);
+    onChange(aplicarEntregaDelGrupo(pedidos, prep.ids));
+    if (onRegistrar) onRegistrar("Marcó entregado", `${ordenesDe(items)} — ${datoEntrega(items, "cliente", "Sin nombre")} — ${prep.cuantos} espejo(s)${prep.saldoTotal > 0 ? ` — cobró ${money(prep.saldoTotal)}` : ""}`);
+    const ids = idsTrackingEntrega(items);
+    if (trackingRows.some((t) => ids.includes(t.id))) terminarRecorrido(ids);
+  }
   function datoEntrega(items, field, fallback) {
     const pedido = items.find((p) => String(p[field] || "").trim());
     return pedido ? pedido[field] : fallback;
   }
-  function controlesEspejo(p, items) {
+  const PESTANAS = [
+    { id: "hoy", label: "Hoy" },
+    { id: "manana", label: "Mañana" },
+    { id: "proximos", label: "Más adelante" },
+    { id: "pendientes", label: "Atrasados o sin fecha" },
+    { id: "todos", label: "Todos" },
+  ];
+
+  // Lo mismo para una entrega que para una salida cargada a mano.
+  function tarjetaParada(x, n) {
+    const { extra, items } = x;
+    const plata = plataDe(x);
+    const tipo = extra ? tipoDeSalida(extra) : null;
+    const nombre = extra ? (extra.cliente || "Sin nombre") : datoEntrega(items, "cliente", "Sin nombre");
+    const telefono = extra ? extra.telefono : datoEntrega(items, "celular", "");
+    const telefono2 = extra ? "" : datoEntrega(items, "celular2", "");
+    const direccion = (extra
+      ? [extra.direccion, extra.piso, extra.barrio]
+      : [datoEntrega(items, "detalleEntrega", ""), datoEntrega(items, "piso", ""), datoEntrega(items, "barrio", "")]).filter(Boolean).join(" · ");
+    const horario = extra ? extra.horario : datoEntrega(items, "horarioEntrega", "");
+    const lugar = lugarParaMapa(extra || items.find((p) => lugarParaMapa(p)));
+    const lleva = extra ? extra.motivo : `${totalUnidades(items)} ${totalUnidades(items) === 1 ? "espejo" : "espejos"} · ${items.map((p) => `${cantU(p)}${medidaEspejo(p)}${formaAparte(p) ? ` ${formaAparte(p)}` : ""}`).join(" · ")}`;
+    const aclaracion = extra ? extra.notas : aclaracionEntregaDe(items);
+    const cobro = extra ? null : estadoCobroSaldo(items);
+    const wa = waLink(telefono);
+    const costoEnvio = extra ? 0 : costoEnvioDeVarios(items);
+    const envioPagado = costoEnvio > 0 && plata.envio === 0;
     return (
-      <FlujoPedido pedido={p} grupo={items} canEdit={canEdit} onEntregar={marcarEntregado} />
+      <article className={`dg-parada${tipo && tipo.clase ? ` dg-parada-${tipo.clase}` : ""}`} key={x.key}>
+        <span className="dg-parada-num" aria-label={`Parada ${n}`}>{n}</span>
+        <div className="dg-parada-cuerpo">
+          <div className="dg-parada-cab">
+            <h3>{nombre}</h3>
+            {tipo && tipo !== TIPOS_SALIDA.envio && <span className="dg-parada-tipo">{tipo.label}</span>}
+            {horario && <span className="dg-parada-hora"><Clock size={14} /> {horario}</span>}
+          </div>
+          <p className="dg-parada-dir">{direccion || "Sin dirección cargada"}</p>
+          {lleva && <p className="dg-parada-lleva">{lleva}</p>}
+          {aclaracion && <div className="dg-aclaracion dg-aclaracion-entrega"><span>Aclaración</span>{aclaracion}</div>}
+
+          {plata.total > 0 ? (
+            <div className="dg-parada-plata">
+              <span>A cobrar</span><strong>{money(plata.total)}</strong>
+              {plata.saldo > 0 && plata.envio > 0 && <small>{money(plata.saldo)} de saldo + {money(plata.envio)} de envío</small>}
+              {plata.saldo === 0 && plata.envio > 0 && <small>es el envío</small>}
+              {plata.saldo > 0 && !extra && medioSaldoDe(items) === "efectivo" && <small>el saldo, en efectivo</small>}
+            </div>
+          ) : <p className="dg-parada-nada"><Check size={14} /> No hay nada para cobrar</p>}
+          {cobro && <p className={`dg-logistics-cobro ${cobro.tipo === "transferencia" ? "dg-logistics-cobro-no" : "dg-logistics-cobro-falta"}`}>{cobro.texto}</p>}
+
+          <div className="dg-parada-botones">
+            {lugar && <a className="dg-btn-ghost" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(lugar)}&travelmode=driving`} target="_blank" rel="noopener noreferrer"><MapPin size={16} /> <span className="dg-largo">Cómo llegar</span><span className="dg-corto">Mapa</span></a>}
+            {soloDigitos(telefono).length >= 6 && <a className="dg-btn-ghost" href={`tel:${soloDigitos(telefono)}`}><Phone size={16} /> Llamar</a>}
+            {wa && <a className="dg-btn-ghost" href={wa} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} /> WhatsApp</a>}
+            {canEdit && (
+              <button type="button" className="dg-btn-primary dg-parada-listo" disabled={cobro?.tipo === "transferencia"} onClick={() => {
+                if (!extra) { entregarParada(items); return; }
+                if (plata.total > 0 && !window.confirm(`¿Cobraste ${money(plata.total)} a ${nombre}?\n\nEl cobro de esta salida no se anota solo en Finanzas: cargalo aparte.`)) return;
+                toggleHechoExtra(extra.id);
+              }}>
+                <CheckCircle2 size={17} /> {tipo ? tipo.verbo.charAt(0).toUpperCase() + tipo.verbo.slice(1) : "Entregado"}
+              </button>
+            )}
+          </div>
+
+          <details className="dg-parada-mas">
+            <summary>{extra ? "Más" : "Foto, flete y más"} <ChevronRight size={15} /></summary>
+            <div className="dg-parada-mas-in">
+              <p className="dg-parada-datos">
+                {!extra && <span>Pedido {ordenesDe(items)}</span>}
+                <span>{telefono ? `Tel. ${telefono}` : "Sin teléfono"}</span>
+                {telefono2 && <a href={`tel:${soloDigitos(telefono2)}`}>Otro tel. {telefono2}</a>}
+              </p>
+              {!extra && <BotonCompartirSeguimiento pedido={items[0]} />}
+              {extra ? (
+                canEdit && <button type="button" className="dg-btn-ghost dg-mini-btn dg-btn-danger-ghost" onClick={() => { if (window.confirm(`¿Borrar esta salida de ${nombre}?`)) borrarExtra(extra.id); }}><Trash2 size={13} /> Borrar esta salida</button>
+              ) : (
+                <>
+                  {/* La prueba de entrega (27/10/2026): una foto del espejo ya
+                      entregado, sano. Es lo que se mira cuando alguien dice
+                      «llegó roto». Va con el pedido entero. */}
+                  <div className="dg-entrega-foto">
+                    <span>Foto de la entrega</span>
+                    <FotosCampo lista={items[0].fotosEntrega} carpeta={items[0].id} prefijo="entrega" canEdit={canEdit}
+                      onCambiar={(l) => setCampoGrupo(items, { fotosEntrega: l })} textoSubir="Sacar foto del espejo entregado" />
+                  </div>
+                  <div className="dg-flete-cobro">
+                    <label>
+                      <span>Lo lleva</span>
+                      <input list="dg-fleteros" disabled={!canEdit} placeholder="Nombre del flete"
+                        value={items[0].fletero || ""}
+                        onChange={(e) => setCampoGrupo(items, { fletero: e.target.value })} />
+                    </label>
+                    <label>
+                      <span>El envío lo cobra</span>
+                      <select disabled={!canEdit} value={items[0].envioCobro || ""}
+                        onChange={(e) => setCampoGrupo(items, { envioCobro: e.target.value, envioPagado: e.target.value === "anticipado" })}>
+                        <option value="">— sin definir —</option>
+                        <option value="anticipado">Ya lo cobramos nosotros</option>
+                        <option value="entrega">Lo cobra el flete en la entrega</option>
+                      </select>
+                    </label>
+                  </div>
+                  {canEdit && costoEnvio > 0 && (
+                    <button type="button" className={`dg-fabrica-btn dg-logistics-plata-btn ${envioPagado ? "dg-logistics-plata-btn-ok" : ""}`} onClick={() => setEnvioPagadoGrupo(items, !envioPagado)}>
+                      <CircleDollarSign size={14} /> {envioPagado ? `Envío pagado · ${money(costoEnvio)}` : `Marcar pagado el envío · ${money(costoEnvio)}`}
+                    </button>
+                  )}
+                  {canEdit && items.length > 1 && (
+                    <div className="dg-parada-espejos">
+                      <span>Si no baja todo, marcá solo lo que entregaste</span>
+                      {items.map((p) => (
+                        <button type="button" key={p.id} className="dg-btn-ghost dg-mini-btn" onClick={() => marcarEntregado(p)}><Check size={13} /> {cantU(p)}{medidaEspejo(p)} · #{p.orden}</button>
+                      ))}
+                    </div>
+                  )}
+                  {GPS_FLETE_ACTIVO && canEdit && (
+                    trackingRows.some((t) => idsTrackingEntrega(items).includes(t.id))
+                      ? <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => terminarRecorrido(idsTrackingEntrega(items))}>En recorrido · terminar este</button>
+                      : <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => comenzarRecorrido(items)}><Truck size={13} /> Comenzar recorrido</button>
+                  )}
+                </>
+              )}
+            </div>
+          </details>
+        </div>
+      </article>
     );
   }
 
+  const lugares = paradas.map((x) => lugarParaMapa(x.extra || x.items.find((p) => lugarParaMapa(p))));
+  const variosDias = new Set(paradas.map((x) => x.fecha)).size > 1 || cuando === "proximos" || cuando === "pendientes";
   return (
-    <div className="dg-page">
-      <Ayuda titulo="Qué entra en esta lista" style={{ marginBottom: 14 }}>Solo lo que lleva nuestro flete. Los envíos al interior van por Vía Cargo y se manejan desde PostVenta.</Ayuda>
+    <div className="dg-page dg-logi">
+      <datalist id="dg-fleteros">{fleterosUsados(pedidos).map((f) => <option key={f} value={f} />)}</datalist>
       <div className="dg-cuando-filtro">
-        {[
-          { id: "manana", label: "Mañana" },
-          { id: "hoy", label: "Hoy" },
-          { id: "proximos", label: "Más adelante" },
-          { id: "pendientes", label: "Atrasados o sin fecha" },
-          { id: "todos", label: "Todos" },
-        ].map((f) => {
-          const cuantos = f.id === "todos" ? listosParaSalir.length : (cuentaCuando[f.id] || 0);
+        {PESTANAS.map((f) => {
+          const cuantos = f.id === "todos" ? todasLasParadas.length : todasLasParadas.filter((x) => x.cuando === f.id).length;
           return (
             <button type="button" key={f.id}
               className={`${cuando === f.id ? "dg-cuando-on" : ""} ${f.id === "pendientes" && cuantos > 0 ? "dg-cuando-alerta" : ""}`}
@@ -18871,19 +19031,45 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
           );
         })}
       </div>
-      <datalist id="dg-fleteros">{fleterosUsados(pedidos).map((f) => <option key={f} value={f} />)}</datalist>
-      {(() => {
-        // El recorrido de lo que se está mirando (hoy, mañana…): las
-        // entregas y las salidas cargadas a mano de esos mismos días.
-        const extras = extraPend.filter((e) => cuando === "todos" || cuandoSale({ fechaEnvio: e.fecha || "" }) === cuando);
-        const lugares = [...entregas.map((g) => lugarParaMapa(g.pedidos[0])), ...extras.map(lugarParaMapa)];
-        if (!lugares.length) return null;
-        return (
-          <div className="dg-recorrido-barra">
-            <BotonesRecorrido lugares={lugares} sinDireccion={lugares.filter((x) => !x).length} />
-          </div>
-        );
-      })()}
+
+      <div className="dg-logi-resumen">
+        <p>
+          <strong>{paradas.length} {paradas.length === 1 ? "parada" : "paradas"}</strong>
+          {espejosALlevar > 0 && <span>{espejosALlevar} {espejosALlevar === 1 ? "espejo" : "espejos"}</span>}
+          {totalACobrar > 0 && <span>{money(totalACobrar)} a cobrar</span>}
+        </p>
+        <div>
+          <BotonesRecorrido lugares={lugares} sinDireccion={lugares.filter((x) => !x).length} />
+          {canEdit && !form && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => nuevoForm("envio")}><Plus size={14} /> Agregar salida</button>}
+        </div>
+      </div>
+
+      {form && canEdit && (
+        <div className="dg-section-card">
+          <div className="dg-section-header"><Truck size={14} /> Agregar una salida</div>
+          <EnterFlow onSubmit={guardarExtra} autoFocus={false}>
+            <div className="dg-field-grid">
+              <Field label="Qué es">
+                <select value={form.tipo === "colecta" ? "retiro_espejo" : form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value })}>
+                  {Object.entries(TIPOS_SALIDA).map(([id, x]) => <option key={id} value={id}>{x.label}</option>)}
+                </select>
+              </Field>
+              <Field label="Fecha"><input type="date" value={form.fecha} onChange={(e) => setForm({ ...form, fecha: e.target.value })} /></Field>
+              <Field label="Nombre"><input value={form.cliente} onChange={(e) => setForm({ ...form, cliente: e.target.value })} /></Field>
+              <Field label="Teléfono"><input value={form.telefono} onChange={(e) => setForm({ ...form, telefono: e.target.value })} placeholder="Ej: 1122334455" /></Field>
+              <Field label="Dirección (calle y número)"><input value={form.direccion} onChange={(e) => setForm({ ...form, direccion: e.target.value })} /></Field>
+              <Field label="Barrio"><input value={form.barrio} onChange={(e) => setForm({ ...form, barrio: e.target.value })} /></Field>
+              <Field label="Qué hay que llevar o traer"><input value={form.motivo} onChange={(e) => setForm({ ...form, motivo: e.target.value })} /></Field>
+              <Field label="A cobrar ($)"><input type="number" inputMode="decimal" value={form.cobrar || ""} onChange={(e) => setForm({ ...form, cobrar: e.target.value })} placeholder="0" /></Field>
+              <Field label="Notas"><input value={form.notas} onChange={(e) => setForm({ ...form, notas: e.target.value })} /></Field>
+            </div>
+            <div className="dg-form-actions" style={{ marginTop: 10 }}>
+              <button type="button" className="dg-btn-ghost" onClick={() => setForm(null)}>Cancelar</button>
+              <button className="dg-btn-primary" onClick={guardarExtra}><Check size={14} /> Agregar a la lista</button>
+            </div>
+          </EnterFlow>
+        </div>
+      )}
 
       {(() => {
         const miRecorrido = trackingRows.find((t) => String(t.fletero_token || "").toUpperCase() === miCodigo);
@@ -18941,216 +19127,29 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
         </div>
       )}
 
-      {canEdit && (
-        <div className="dg-section-card">
-          <div className="dg-section-header"><Truck size={14} /> Agregar una salida (envío, cambio, retiro, devolución, material)</div>
-          {!form ? (
-            <div className="dg-form-actions">
-              <button className="dg-btn-ghost" onClick={() => nuevoForm("envio")}><Plus size={14} /> Envío particular</button>
-              <button className="dg-btn-ghost" onClick={() => nuevoForm("retiro_espejo")}><Plus size={14} /> Retiro, devolución o material</button>
-            </div>
-          ) : (
-            <EnterFlow onSubmit={guardarExtra} autoFocus={false}>
-              <div className="dg-field-grid">
-                <Field label="Tipo">
-                  <select value={form.tipo === "colecta" ? "retiro_espejo" : form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value })}>
-                    {Object.entries(TIPOS_SALIDA).map(([id, x]) => <option key={id} value={id}>{x.label}</option>)}
-                  </select>
-                </Field>
-                <Field label="Cliente"><input value={form.cliente} onChange={(e) => setForm({ ...form, cliente: e.target.value })} /></Field>
-                <Field label="Teléfono"><input value={form.telefono} onChange={(e) => setForm({ ...form, telefono: e.target.value })} placeholder="Ej: 1122334455" /></Field>
-                <Field label="Fecha"><input type="date" value={form.fecha} onChange={(e) => setForm({ ...form, fecha: e.target.value })} /></Field>
-                <Field label="Barrio"><input value={form.barrio} onChange={(e) => setForm({ ...form, barrio: e.target.value })} /></Field>
-                <Field label="Dirección (calle y número)"><input value={form.direccion} onChange={(e) => setForm({ ...form, direccion: e.target.value })} /></Field>
-                <Field label="Qué hay que llevar o traer"><input value={form.motivo} onChange={(e) => setForm({ ...form, motivo: e.target.value })} /></Field>
-                <Field label="Notas"><input value={form.notas} onChange={(e) => setForm({ ...form, notas: e.target.value })} /></Field>
-              </div>
-              <div className="dg-form-actions" style={{ marginTop: 10 }}>
-                <button type="button" className="dg-btn-ghost" onClick={() => setForm(null)}>Cancelar</button>
-                <button className="dg-btn-primary" onClick={guardarExtra}><Check size={14} /> Agregar a la lista</button>
-              </div>
-            </EnterFlow>
-          )}
+      {paradas.length === 0 && (
+        <div className="dg-empty">
+          {todasLasParadas.length === 0 ? "No hay salidas pendientes." : `No hay salidas para «${PESTANAS.find((f) => f.id === cuando)?.label}».`}
         </div>
       )}
-
-      {extraPend.length > 0 && (
-        <div className="dg-task-list dg-logistics-list" style={{ marginTop: 14 }}>
-          {extraPend.map((e) => (
-            <article className="dg-section-card dg-logistics-card dg-logistics-extra" key={e.id}>
-              <div className="dg-logistics-head">
-                <span className={`dg-logistics-tipo ${tipoDeSalida(e).clase ? `dg-chip-${tipoDeSalida(e).clase}` : ""}`}><Truck size={15} /> {tipoDeSalida(e).label}</span>
-                <time>{e.fecha || ""}</time>
-              </div>
-              <div className="dg-logistics-data">
-                <div className="dg-logistics-ident">
-                  <span className="dg-logistics-nombre"><User size={18} /> {e.cliente || "—"}</span>
-                  {soloDigitos(e.telefono).length >= 6 && (
-                    <a className="dg-logistics-tel" href={`tel:${soloDigitos(e.telefono)}`}><Phone size={16} /> {e.telefono}</a>
-                  )}
-                  <span className="dg-logistics-direccion"><MapPin size={18} /> {[e.direccion || "—", e.barrio].filter(Boolean).join(" · ")}</span>
-                  {e.motivo && <span className="dg-logistics-meta">{e.motivo}</span>}
-                </div>
-              </div>
-              {e.notas && <p className="dg-pago-meta" style={{ marginTop: 6 }}>{e.notas}</p>}
-              {canEdit && (
-                <div className="dg-form-actions" style={{ marginTop: 8 }}>
-                  {soloDigitos(e.telefono).length >= 6 && <a className="dg-btn-ghost dg-mini-btn" href={`tel:${soloDigitos(e.telefono)}`}><Phone size={13} /> Llamar</a>}
-                  {waLink(e.telefono) && <a className="dg-btn-ghost dg-mini-btn" href={waLink(e.telefono)} target="_blank" rel="noopener noreferrer"><MessageCircle size={13} /> WhatsApp</a>}
-                  <button className="dg-btn-primary dg-mini-btn" onClick={() => toggleHechoExtra(e.id)}><CheckCircle2 size={13} /> Marcar {tipoDeSalida(e).verbo}</button>
-                  <button className="dg-icon-btn dg-task-del" onClick={() => borrarExtra(e.id)}><Trash2 size={14} /></button>
-                </div>
-              )}
-            </article>
-          ))}
-        </div>
-      )}
-
-      <div className="dg-task-list dg-logistics-list">
-        {entregas.length === 0 && extraPend.length === 0 && <div className="dg-empty">No hay envíos ni colectas pendientes.</div>}
-        {entregas.map((grupo) => {
-          const items = grupo.pedidos;
-          const principal = items[0];
-          const nombre = datoEntrega(items, "cliente", "Sin nombre");
-          const telefono = datoEntrega(items, "celular", "Sin teléfono");
-          const direccion = datoEntrega(items, "detalleEntrega", "Sin dirección");
-          const barrio = datoEntrega(items, "barrio", "");
-          const piso = datoEntrega(items, "piso", "");
-          const fecha = items.map(fechaEnvioOListo).find(Boolean) || "Sin fecha";
-          const saldo = items.reduce((total, p) => total + Math.max(0, pedidoSaldo(p)), 0);
-          // El envío de cada pedido se suma aparte (si van juntos, cada uno
-          // conserva el suyo); dentro de un pedido vale uno solo.
-          const costoEnvio = costoEnvioDeVarios(items);
-          const pedidosConCosto = items.filter((p) => costoEnvioPedido(p) > 0);
-          const envioPendiente = envioPendienteDeVarios(items);
-          const envioPagado = costoEnvio > 0 && envioPendiente === 0;
-          const totalACobrar = saldo + envioPendiente;
-          const medidas = items.map((p) => `${cantU(p)}${medidaEspejo(p)}`).join(" · ");
-          const ordenes = [...new Set(items.map((p) => p.orden))].map((orden) => `#${orden}`).join(" · ");
-          return (
-            <article className="dg-section-card dg-logistics-card" key={grupo.key}>
-              <div className="dg-logistics-head">
-                <span><Truck size={15} /> Entrega confirmada</span>
-                <strong>{ordenes}</strong>
-                <time>{fecha}</time>
-              </div>
-
-              <div className="dg-logistics-data">
-                <div className="dg-logistics-ident">
-                  <span className="dg-logistics-nombre"><User size={18} /> {nombre}</span>
-                  {soloDigitos(telefono).length >= 6
-                    ? <a className="dg-logistics-tel" href={`tel:${soloDigitos(telefono)}`}><Phone size={16} /> {telefono}</a>
-                    : <span className="dg-logistics-tel"><Phone size={16} /> {telefono}</span>}
-                  <span className="dg-logistics-direccion"><MapPin size={18} /> {[direccion, barrio, piso].filter(Boolean).join(" · ")}</span>
-                  <span className="dg-logistics-meta">{totalUnidades(items)} {totalUnidades(items) === 1 ? "espejo" : "espejos"} · {medidas}</span>
-                  {aclaracionEntregaDe(items) && <div className="dg-aclaracion dg-aclaracion-entrega"><span>Aclaración</span>{aclaracionEntregaDe(items)}</div>}
-                </div>
-
-                <div className="dg-logistics-plata">
-                  <span className={`dg-logistics-plata-item ${saldo > 0 ? "dg-plata-debe" : "dg-plata-ok"}`}>
-                    Saldo <strong>{saldo > 0 ? money(saldo) : "Saldado"}</strong>
-                  </span>
-                  <span className={`dg-logistics-plata-item ${costoEnvio <= 0 ? "dg-plata-falta" : envioPagado ? "dg-plata-ok" : "dg-plata-debe"}`}>
-                    Envío <strong>{costoEnvio > 0 ? money(costoEnvio) : "Sin cargar"}</strong>
-                  </span>
-                  <span className={`dg-logistics-plata-item dg-logistics-plata-total ${totalACobrar > 0 ? "dg-plata-debe" : "dg-plata-ok"}`}>
-                    A cobrar <strong>{totalACobrar > 0 ? money(totalACobrar) : "Saldado"}</strong>
-                  </span>
-                  {(() => {
-                    const cs = estadoCobroSaldo(items);
-                    if (cs) return <span className={`dg-logistics-cobro ${cs.tipo === "transferencia" ? "dg-logistics-cobro-no" : "dg-logistics-cobro-falta"}`}>{cs.texto}</span>;
-                    if (saldo > 0 && medioSaldoDe(items) === "efectivo") return <span className="dg-logistics-cobro dg-logistics-cobro-ok">Cobra el saldo en efectivo</span>;
-                    return null;
-                  })()}
-                  {canEdit && costoEnvio > 0 && (
-                    <button className={`dg-fabrica-btn dg-logistics-plata-btn ${envioPagado ? "dg-logistics-plata-btn-ok" : ""}`} onClick={() => setEnvioPagadoGrupo(items, !envioPagado)}>
-                      <CircleDollarSign size={14} /> {envioPagado ? "Envío pagado" : `Cobrar envío · ${money(costoEnvio)}`}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {items.length > 1 ? (
-                <div className="dg-logistics-mirrors">
-                  {items.map((p, index) => (
-                    <details className="dg-logistics-mirror" key={p.id}>
-                      <summary>
-                        <span>Espejo {index + 1}</span>
-                        <strong>{cantU(p)}{medidaEspejo(p)}{formaAparte(p) ? ` · ${formaAparte(p)}` : ""}</strong>
-                        <small>#{p.orden}</small>
-                        <ChevronRight size={16} />
-                      </summary>
-                      <div className="dg-logistics-mirror-body">{controlesEspejo(p, items)}</div>
-                    </details>
-                  ))}
-                </div>
-              ) : (
-                <div className="dg-logistics-single">
-                  <div className="dg-logistics-single-head"><span>Espejo</span><strong>{cantU(principal)}{medidaEspejo(principal)}{formaAparte(principal) ? ` · ${formaAparte(principal)}` : ""}</strong></div>
-                  {controlesEspejo(principal, items)}
-                </div>
-              )}
-
-              {canEdit && (() => {
-                const ids = idsTrackingEntrega(items);
-                const enRecorrido = trackingRows.some((t) => ids.includes(t.id));
-                const telDigits = soloDigitos(telefono);
-                return (
-                  <>
-                  <div className="dg-flete-cobro">
-                    <label>
-                      <span>Lo lleva</span>
-                      <input list="dg-fleteros" disabled={!canEdit} placeholder="Nombre del flete"
-                        value={items[0].fletero || ""}
-                        onChange={(e) => setCampoGrupo(items, { fletero: e.target.value })} />
-                    </label>
-                    <label>
-                      <span>El flete lo cobra</span>
-                      <select disabled={!canEdit} value={items[0].envioCobro || ""}
-                        onChange={(e) => setCampoGrupo(items, { envioCobro: e.target.value, envioPagado: e.target.value === "anticipado" })}>
-                        <option value="">— sin definir —</option>
-                        <option value="anticipado">Ya lo cobramos nosotros</option>
-                        <option value="entrega">Lo cobra el flete en la entrega</option>
-                      </select>
-                    </label>
-                  </div>
-                  <div className="dg-recorrido-zona">
-                    {telDigits.length >= 6 && (
-                      <a className="dg-btn-ghost dg-mini-btn" href={`tel:${telDigits}`}><Phone size={13} /> Llamar al cliente</a>
-                    )}
-                    {enRecorrido ? (
-                      <>
-                        <span className="dg-recorrido-activo"><MapPin size={13} /> En recorrido — el cliente ve el mapa</span>
-                        <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => terminarRecorrido(ids)}>Terminar este</button>
-                      </>
-                    ) : GPS_FLETE_ACTIVO ? (
-                      <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => comenzarRecorrido(items)}><Truck size={13} /> Comenzar recorrido <small style={{ opacity: 0.7 }}>· desde este celular</small></button>
-                    ) : null}
-                  </div>
-                  {/* La prueba de entrega (27/10/2026): una foto del espejo ya
-                      entregado, sano. Es lo que se mira cuando alguien dice
-                      «llegó roto». Va con el pedido entero. */}
-                  <div className="dg-entrega-foto">
-                    <span>Foto de la entrega</span>
-                    <FotosCampo lista={items[0].fotosEntrega} carpeta={items[0].id} prefijo="entrega" canEdit={canEdit}
-                      onCambiar={(l) => setCampoGrupo(items, { fotosEntrega: l })} textoSubir="Sacar foto del espejo entregado" />
-                  </div>
-                  </>
-                );
-              })()}
-            </article>
-          );
+      <div className="dg-paradas">
+        {paradas.map((x, i) => {
+          const nuevoDia = variosDias && (i === 0 || paradas[i - 1].fecha !== x.fecha);
+          // El número arranca de nuevo en cada día.
+          const n = variosDias ? paradas.slice(0, i + 1).filter((y) => y.fecha === x.fecha).length : i + 1;
+          return <Fragment key={x.key}>{nuevoDia && <h2 className="dg-paradas-dia">{nombreDelDia(x.fecha)}</h2>}{tarjetaParada(x, n)}</Fragment>;
         })}
       </div>
 
       {extraHechos.length > 0 && (
         <details className="dg-reclamo-editar" style={{ marginTop: 14 }}>
-          <summary>Envíos / colectas ya hechos ({extraHechos.length})</summary>
+          <summary>Salidas a mano ya hechas ({extraHechos.length})</summary>
           <div style={{ marginTop: 6 }}>
             {extraHechos.map((e) => (
               <div className="dg-pago-meta" key={e.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0" }}>
-                <span style={{ flex: 1 }}>✓ {tipoDeSalida(e).label} — {e.cliente || "—"}{e.direccion ? ` · ${e.direccion}` : ""}{e.hechoFecha ? ` · ${e.hechoFecha}` : ""}</span>
-                {canEdit && <button className="dg-icon-btn dg-task-del" onClick={() => borrarExtra(e.id)}><Trash2 size={13} /></button>}
+                <span style={{ flex: 1 }}>✓ {tipoDeSalida(e).label} — {e.cliente || "—"}{e.direccion ? ` · ${e.direccion}` : ""}{e.hechoFecha ? ` · ${fechaEntregaCorta(e.hechoFecha)}` : ""}</span>
+                {canEdit && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => toggleHechoExtra(e.id)}><RotateCcw size={13} /> Volver a la lista</button>}
+                {canEdit && <button className="dg-icon-btn dg-task-del" onClick={() => borrarExtra(e.id)} aria-label="Borrar"><Trash2 size={13} /></button>}
               </div>
             ))}
           </div>
@@ -23728,650 +23727,6 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
   );
 }
 
-function BibliotecaMarketingPanel({ biblioteca, onChange }) {
-  const [subiendo, setSubiendo] = useState(false);
-  const [error, setError] = useState("");
-
-  async function handleFiles(e) {
-    const archivos = Array.from(e.target.files || []);
-    if (archivos.length === 0) return;
-    setError(""); setSubiendo(true);
-    try {
-      const nuevos = [];
-      for (const archivo of archivos) {
-        const url = await documentosStore.subirArchivoMarketing(archivo);
-        nuevos.push({ id: uid(), url, nombre: archivo.name, fecha: new Date().toISOString().slice(0, 10) });
-      }
-      onChange([...nuevos, ...(biblioteca || [])]);
-    } catch (err) {
-      setError("No se pudo subir. Revisá la conexión e intentá de nuevo.");
-    } finally {
-      setSubiendo(false);
-      e.target.value = "";
-    }
-  }
-
-  async function borrar(item) {
-    if (!window.confirm("¿Borrar este archivo de la biblioteca?")) return;
-    try { await documentosStore.borrarArchivoMarketing(item.url); } catch (e) { /* si ya no existe, seguimos igual */ }
-    onChange((biblioteca || []).filter((b) => b.id !== item.id));
-  }
-
-  return (
-    <div className="dg-page">
-      <Ayuda titulo="Para qué sirve la biblioteca" style={{ marginBottom: 14 }}>
-        Subí fotos reales de tus espejos acá. Cuando generás ideas del mes en el Calendario de contenido, se las asigna automáticamente rotando entre ellas — sin costo.
-      </Ayuda>
-      <div className="dg-form-actions" style={{ justifyContent: "flex-start", marginBottom: 16 }}>
-        <label className="dg-btn-primary" style={{ cursor: "pointer" }}>
-          {subiendo ? <Loader2 size={14} className="dg-spin" /> : <PackagePlus size={14} />} {subiendo ? "Subiendo..." : "Subir fotos"}
-          <input type="file" accept="image/*" multiple onChange={handleFiles} disabled={subiendo} style={{ display: "none" }} />
-        </label>
-      </div>
-      {error && <div className="dg-error" style={{ marginBottom: 12 }}>{error}</div>}
-      {(biblioteca || []).length === 0 && <div className="dg-empty">Todavía no subiste ninguna foto.</div>}
-      <div className="dg-marketing-grid">
-        {(biblioteca || []).map((item) => (
-          <div className="dg-marketing-thumb" key={item.id}>
-            <img src={item.url} alt={item.nombre} />
-            <button type="button" className="dg-marketing-thumb-del" onClick={() => borrar(item)}><Trash2 size={13} /></button>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-const CONTENIDO_TIPOS = ["Historia", "Post", "Reel/Video", "Carrusel"];
-const CONTENIDO_ESTADOS = ["Idea", "En progreso", "Listo", "Publicado"];
-const CALENDARIO_DIAS_NOM = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
-
-// ---- Motor interno de ideas de contenido: nada de esto sale a internet, es
-// una biblioteca de frases con huecos que se completan al azar. Gratis y
-// funciona sin conexión. No es "inteligente" — es plantillas bien armadas. ----
-const CAL_FORMAS = ["redondo", "ovalado", "rectangular", "de cuerpo entero", "con marco negro", "sin marco, biselado"];
-const CAL_TEMPS = ["cálida", "fría", "regulable, cálida y fría"];
-const CAL_AMBIENTES = ["el baño", "el vestidor", "el living", "una peluquería", "un gimnasio", "una recepción"];
-const CAL_MEDIDAS = ["60×80 cm", "70×90 cm", "80×100 cm", "a la medida exacta que necesites"];
-const CAL_EXTRAS = ["antivaho", "con sensor táctil", "con memoria de última posición", "con marco de aluminio"];
-
-const CALENDARIO_BANCO = [
-  { pilar: "Producto", tipo: "Post", variantes: [
-    "Espejo {forma}, con luz {temp} — {medida}. Fabricado en nuestro taller, a tu medida. ¿Para qué ambiente lo estás pensando?",
-    "¿{ambienteCap} sin espejo con luz todavía? Este modelo {forma} con luz {temp} cambia la escena por completo.",
-    "Hoy en el taller: espejo {forma}, {extra}. Se hace en el tamaño que necesites, no solo en los estándar.",
-    "El detalle que transforma {ambiente}: un espejo con luz {temp}. Simple, elegante, hecho para durar.",
-  ]},
-  { pilar: "Detrás de escena", tipo: "Reel/Video", variantes: [
-    "Así se corta un espejo {forma} en nuestro taller — del vidrio en bruto a la pieza lista para armar.",
-    "Un espejo con luz LED no es solo vidrio: te mostramos cómo integramos la luz {temp} paso a paso.",
-    "De la medida que nos pasa el cliente al espejo terminado: así es un día en Decoglass.",
-  ]},
-  { pilar: "Antes y después", tipo: "Carrusel", variantes: [
-    "Antes: una pared vacía en {ambiente}. Después: un espejo {forma} con luz {temp} que cambia todo el ambiente.",
-    "Mirá cómo quedó este espejo {forma} instalado en {ambiente} — de la medida al resultado final.",
-  ]},
-  { pilar: "Testimonio", tipo: "Post", variantes: [
-    "\"Quedó mejor de lo que imaginé\" — así nos lo contó un cliente después de instalar su espejo {forma} en {ambiente}.",
-    "Nos encanta cuando un cliente nos manda la foto del espejo ya instalado. Esto pasó esta semana en {ambiente}.",
-  ]},
-  { pilar: "Tip de decoración", tipo: "Historia", variantes: [
-    "Tip rápido: un espejo grande en {ambiente} hace que el espacio se vea el doble de grande.",
-    "¿Cómo elegir el tamaño del espejo? Que ocupe al menos 2/3 del ancho del mueble o la pared.",
-    "La luz {temp} cambia totalmente cómo se ve tu piel y tu maquillaje frente al espejo.",
-  ]},
-  { pilar: "Pregunta / interacción", tipo: "Historia", variantes: [
-    "Encuesta: ¿preferís un espejo {forma} o uno {forma2}?",
-    "¿Para qué ambiente comprarías un espejo con luz? Baño, vestidor o living — preguntale a tu gente.",
-  ]},
-  { pilar: "Promoción", tipo: "Post", variantes: [
-    "Esta semana: consultanos por tu espejo a medida, {extra} incluido. Escribinos y te asesoramos sin compromiso.",
-    "¿Estás remodelando {ambiente}? Es el momento de sumar un espejo con luz LED hecho a tu medida.",
-  ]},
-  { pilar: "Dato curioso", tipo: "Post", variantes: [
-    "Dato: la función antivaho evita que el espejo se empañe con el agua caliente de la ducha.",
-    "¿Sabías que la luz cálida y la fría cambian cómo se ve el maquillaje? Por eso ofrecemos luz regulable.",
-    "Un espejo con marco no es solo estético: también protege los bordes del vidrio.",
-  ]},
-  { pilar: "Institucional", tipo: "Post", variantes: [
-    "En Decoglass hacemos cada espejo a medida — no vendemos solo lo que entra en un catálogo, hacemos lo que vos necesitás.",
-    "Atención personalizada, medida exacta, fabricación propia. Así trabajamos en Decoglass.",
-  ]},
-];
-
-function barajar(arr) {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-function elegirRelleno() {
-  const forma = CAL_FORMAS[Math.floor(Math.random() * CAL_FORMAS.length)];
-  let forma2 = CAL_FORMAS[Math.floor(Math.random() * CAL_FORMAS.length)];
-  if (forma2 === forma) forma2 = CAL_FORMAS[(CAL_FORMAS.indexOf(forma) + 1) % CAL_FORMAS.length];
-  const temp = CAL_TEMPS[Math.floor(Math.random() * CAL_TEMPS.length)];
-  const ambiente = CAL_AMBIENTES[Math.floor(Math.random() * CAL_AMBIENTES.length)];
-  const medida = CAL_MEDIDAS[Math.floor(Math.random() * CAL_MEDIDAS.length)];
-  const extra = CAL_EXTRAS[Math.floor(Math.random() * CAL_EXTRAS.length)];
-  return { forma, forma2, temp, ambiente, medida, extra, ambienteCap: ambiente.charAt(0).toUpperCase() + ambiente.slice(1) };
-}
-function rellenarPlantilla(plantilla, r) {
-  return plantilla
-    .replace(/\{forma2\}/g, r.forma2).replace(/\{forma\}/g, r.forma)
-    .replace(/\{temp\}/g, r.temp).replace(/\{ambienteCap\}/g, r.ambienteCap)
-    .replace(/\{ambiente\}/g, r.ambiente).replace(/\{medida\}/g, r.medida)
-    .replace(/\{extra\}/g, r.extra);
-}
-// Arma una idea por cada fecha, rotando los pilares de contenido (no repite
-// uno hasta usar todos) y variando las frases dentro de cada pilar. Si hay
-// fotos reales en la Biblioteca, les asigna una rotando entre ellas — es
-// gratis y más creíble que una imagen inventada.
-function generarIdeasLocal(fechas, notas, biblioteca) {
-  let cola = barajar(CALENDARIO_BANCO);
-  const usadas = new Set();
-  const fotos = (biblioteca || []).map((b) => b.url).filter(Boolean);
-  const ideas = fechas.map((fecha, i) => {
-    if (cola.length === 0) cola = barajar(CALENDARIO_BANCO);
-    const pilar = cola.shift();
-    let opciones = pilar.variantes.filter((v) => !usadas.has(pilar.pilar + "|" + v));
-    if (opciones.length === 0) { opciones = pilar.variantes; usadas.clear(); }
-    const plantilla = opciones[Math.floor(Math.random() * opciones.length)];
-    usadas.add(pilar.pilar + "|" + plantilla);
-    const r = elegirRelleno();
-    const texto = rellenarPlantilla(plantilla, r);
-    const promptImagen = `Espejo ${r.forma}, luz ${r.temp}, en ${r.ambiente}, estilo fotográfico realista y cálido`;
-    const imagenUrl = fotos.length ? fotos[i % fotos.length] : "";
-    return { fecha, tipo: pilar.tipo, texto, promptImagen, imagenUrl };
-  });
-  if (notas && notas.trim() && ideas.length > 0) {
-    ideas[ideas.length - 1] = { ...ideas[ideas.length - 1], texto: `${notas.trim()}. Contactanos para más info sobre nuestros espejos a medida.` };
-  }
-  return ideas;
-}
-
-// Tarjeta gráfica simple (texto sobre fondo de marca) hecha en el navegador
-// con Canvas — sin ninguna llamada externa, sin costo. No es una foto real,
-// es una placa de texto: sirve para Historias, frases y promos.
-function wrapCanvasText(ctx, texto, x, y, maxWidth, lineHeight, maxLineas) {
-  const palabras = String(texto || "").split(" ");
-  let linea = "", cy = y, lineas = 0;
-  for (const palabra of palabras) {
-    const prueba = linea ? `${linea} ${palabra}` : palabra;
-    if (ctx.measureText(prueba).width > maxWidth && linea) {
-      ctx.fillText(linea, x, cy);
-      linea = palabra; cy += lineHeight; lineas++;
-      if (maxLineas && lineas >= maxLineas - 1) { linea += "…"; break; }
-    } else {
-      linea = prueba;
-    }
-  }
-  if (linea) ctx.fillText(linea, x, cy);
-}
-// Fondo generativo tipo "faceta de vidrio cortado": un degradé de marca más
-// líneas y manchas semitransparentes al azar. Nunca sale igual dos veces.
-function dibujarFondoProcedural(ctx, w, h) {
-  const paletas = [["#141315", "#26221E"], ["#1A1210", "#2B1A12"], ["#141315", "#241812"]];
-  const [c1, c2] = paletas[Math.floor(Math.random() * paletas.length)];
-  const ang = Math.random() * Math.PI * 2;
-  const grad = ctx.createLinearGradient(
-    w / 2 + Math.cos(ang) * w, h / 2 + Math.sin(ang) * h,
-    w / 2 - Math.cos(ang) * w, h / 2 - Math.sin(ang) * h
-  );
-  grad.addColorStop(0, c1); grad.addColorStop(1, c2);
-  ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
-  ctx.save();
-  ctx.globalAlpha = 0.09; ctx.strokeStyle = "#F2622F";
-  for (let i = 0; i < 5; i++) {
-    ctx.lineWidth = 1 + Math.random() * 2;
-    ctx.beginPath();
-    ctx.moveTo(Math.random() * w, Math.random() * h);
-    ctx.lineTo(Math.random() * w, Math.random() * h);
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 0.05; ctx.fillStyle = "#EDEBE7";
-  for (let i = 0; i < 4; i++) {
-    ctx.beginPath();
-    ctx.arc(Math.random() * w, Math.random() * h, 60 + Math.random() * 160, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-function cargarImagen(url) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = url;
-  });
-}
-// Dibuja la imagen "a cubrir" el lienzo (como background-size:cover), recortando lo que sobre.
-function dibujarCover(ctx, img, w, h) {
-  const ir = img.width / img.height, r = w / h;
-  let sw, sh, sx, sy;
-  if (ir > r) { sh = img.height; sw = sh * r; sx = (img.width - sw) / 2; sy = 0; }
-  else { sw = img.width; sh = sw / r; sx = 0; sy = (img.height - sh) / 2; }
-  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
-}
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-// El motor interno de imagen: si hay una foto real (de la Biblioteca) la usa
-// de fondo; si no, genera un fondo procedural tipo vidrio cortado. Encima
-// arma una de tres composiciones al azar, con el texto de la idea. Nada de
-// esto sale a internet ni tiene costo — todo se dibuja en el navegador.
-async function generarImagenLocal(texto, fotoUrl) {
-  const W = 1080, H = 1080;
-  const canvas = document.createElement("canvas");
-  canvas.width = W; canvas.height = H;
-  const ctx = canvas.getContext("2d");
-  let tieneFoto = false;
-  if (fotoUrl) {
-    try { dibujarCover(ctx, await cargarImagen(fotoUrl), W, H); tieneFoto = true; }
-    catch (e) { /* si falla (ej. CORS) seguimos con el fondo procedural */ }
-  }
-  if (!tieneFoto) dibujarFondoProcedural(ctx, W, H);
-
-  const layout = tieneFoto ? "franja" : ["franja", "centro", "diagonal"][Math.floor(Math.random() * 3)];
-  if (layout === "franja") {
-    const grad = ctx.createLinearGradient(0, H * 0.45, 0, H);
-    grad.addColorStop(0, "rgba(10,9,8,0)"); grad.addColorStop(1, "rgba(10,9,8,0.92)");
-    ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = "#F2622F"; ctx.fillRect(0, 0, W, 10);
-    ctx.font = "700 30px Arial, sans-serif"; ctx.fillStyle = "#F2622F";
-    ctx.fillText("DECOGLASS", 60, 90);
-    ctx.font = "600 50px Arial, sans-serif"; ctx.fillStyle = "#F5F3F0";
-    wrapCanvasText(ctx, texto || "Espejos a medida", 60, H - 260, 950, 62, 5);
-  } else if (layout === "centro") {
-    const pad = 70, cardY = 300, cardH = 500;
-    ctx.fillStyle = "rgba(20,19,21,0.72)";
-    roundRect(ctx, pad, cardY, W - pad * 2, cardH, 22); ctx.fill();
-    ctx.strokeStyle = "rgba(242,98,47,0.5)"; ctx.lineWidth = 2;
-    roundRect(ctx, pad, cardY, W - pad * 2, cardH, 22); ctx.stroke();
-    ctx.font = "700 28px Arial, sans-serif"; ctx.fillStyle = "#F2622F";
-    ctx.fillText("DECOGLASS", pad + 36, cardY + 66);
-    ctx.font = "600 46px Arial, sans-serif"; ctx.fillStyle = "#F5F3F0";
-    wrapCanvasText(ctx, texto || "Espejos a medida", pad + 36, cardY + 150, W - pad * 2 - 72, 58, 6);
-  } else {
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(0, H); ctx.lineTo(W * 0.62, H); ctx.lineTo(W * 0.38, 0); ctx.lineTo(0, 0);
-    ctx.closePath(); ctx.clip();
-    ctx.fillStyle = "rgba(10,9,8,0.86)"; ctx.fillRect(0, 0, W, H);
-    ctx.restore();
-    ctx.font = "700 30px Arial, sans-serif"; ctx.fillStyle = "#F2622F";
-    ctx.fillText("DECOGLASS", 60, 100);
-    ctx.font = "600 48px Arial, sans-serif"; ctx.fillStyle = "#F5F3F0";
-    wrapCanvasText(ctx, texto || "Espejos a medida", 60, 260, 480, 58, 7);
-  }
-  ctx.font = "500 24px Arial, sans-serif"; ctx.fillStyle = "rgba(237,235,231,0.7)";
-  ctx.fillText("Espejos a medida · decoglass.com.ar", 60, H - 50);
-  return canvas.toDataURL("image/png");
-}
-
-function diasDelMes(anio, mes) {
-  const ultimo = new Date(anio, mes, 0).getDate();
-  return Array.from({ length: ultimo }, (_, i) => `${anio}-${String(mes).padStart(2, "0")}-${String(i + 1).padStart(2, "0")}`);
-}
-// Parte el mes en semanas de lunes a domingo, sin salirse del mes (la primera
-// y la última semana pueden quedar cortas).
-function semanasDelMes(anio, mes) {
-  const dias = diasDelMes(anio, mes);
-  const semanas = [];
-  let actual = [];
-  dias.forEach((f) => {
-    const dow = (new Date(f + "T00:00:00").getDay() + 6) % 7; // 0 = lunes
-    if (dow === 0 && actual.length) { semanas.push(actual); actual = []; }
-    actual.push(f);
-  });
-  if (actual.length) semanas.push(actual);
-  return semanas;
-}
-// Elige, dentro de cada semana del mes, "porSemana" días bien distribuidos.
-function elegirDiasDelMes(anio, mes, porSemana) {
-  const elegidos = [];
-  semanasDelMes(anio, mes).forEach((semana) => {
-    if (porSemana >= semana.length) { elegidos.push(...semana); return; }
-    const paso = semana.length / porSemana;
-    for (let i = 0; i < porSemana; i++) {
-      const idx = Math.min(semana.length - 1, Math.round(i * paso));
-      elegidos.push(semana[idx]);
-    }
-  });
-  return [...new Set(elegidos)].sort();
-}
-// Celdas para la vista grilla: null = relleno antes del día 1 o después del
-// último, para que cada semana ocupe siempre 7 columnas exactas (Lun a Dom).
-function celdasGrilla(anio, mes) {
-  const dias = diasDelMes(anio, mes);
-  const primerDow = (new Date(dias[0] + "T00:00:00").getDay() + 6) % 7;
-  const celdas = [...Array(primerDow).fill(null), ...dias];
-  while (celdas.length % 7 !== 0) celdas.push(null);
-  return celdas;
-}
-
-function emptyContenido() {
-  return { id: uid(), fecha: new Date().toISOString().slice(0, 10), tipo: "Post", estado: "Idea", texto: "", imagenUrl: "", promptImagen: "" };
-}
-
-function CalendarioContenidoPanel({ contenido, onChange, biblioteca }) {
-  const [editando, setEditando] = useState(null);
-  const [generandoImagen, setGenerandoImagen] = useState(false);
-  const [generandoTarjeta, setGenerandoTarjeta] = useState(false);
-  const [errorImagen, setErrorImagen] = useState("");
-
-  const hoy = new Date();
-  const hoyISO = hoy.toISOString().slice(0, 10);
-  const [vistaMes, setVistaMes] = useState({ anio: hoy.getFullYear(), mes: hoy.getMonth() + 1 });
-  const [vistaTipo, setVistaTipo] = useState("agenda"); // "agenda" | "grilla"
-  const [generarAbierto, setGenerarAbierto] = useState(false);
-  const [porSemana, setPorSemana] = useState(4);
-  const [notasGenerar, setNotasGenerar] = useState("");
-  const [generandoMes, setGenerandoMes] = useState(false);
-  const [errorGenerar, setErrorGenerar] = useState("");
-  const [revision, setRevision] = useState(null);
-
-  function cambiarMes(delta) {
-    setVistaMes((v) => {
-      let mes = v.mes + delta, anio = v.anio;
-      if (mes < 1) { mes = 12; anio -= 1; }
-      if (mes > 12) { mes = 1; anio += 1; }
-      return { anio, mes };
-    });
-  }
-
-  function generarMes() {
-    setErrorGenerar(""); setGenerandoMes(true);
-    try {
-      const fechas = elegirDiasDelMes(vistaMes.anio, vistaMes.mes, porSemana);
-      const ideas = generarIdeasLocal(fechas, notasGenerar, biblioteca);
-      setRevision(ideas.map((it) => ({ ...it, id: uid(), seleccionado: true })));
-      setGenerarAbierto(false);
-    } catch (err) {
-      setErrorGenerar("No se pudieron generar las ideas. Probá de nuevo.");
-    } finally {
-      setGenerandoMes(false);
-    }
-  }
-  function toggleRevision(id) {
-    setRevision((prev) => prev.map((r) => (r.id === id ? { ...r, seleccionado: !r.seleccionado } : r)));
-  }
-  function confirmarRevision() {
-    const elegidas = (revision || []).filter((r) => r.seleccionado);
-    const nuevos = elegidas.map((r) => ({ id: uid(), fecha: r.fecha, tipo: r.tipo, estado: "Idea", texto: r.texto, imagenUrl: r.imagenUrl || "", promptImagen: r.promptImagen }));
-    onChange([...nuevos, ...(contenido || [])]);
-    setRevision(null);
-  }
-
-  function guardar(item) {
-    const existe = (contenido || []).some((c) => c.id === item.id);
-    onChange(existe ? contenido.map((c) => (c.id === item.id ? item : c)) : [item, ...(contenido || [])]);
-    setEditando(null);
-  }
-  function borrar(id) {
-    if (!window.confirm("¿Borrar esta idea de contenido?")) return;
-    onChange((contenido || []).filter((c) => c.id !== id));
-  }
-
-  // Genera la tarjeta local (Canvas, gratis) y la sube al mismo storage que
-  // las imágenes generadas por IA, para no guardar 1 MB de base64 adentro
-  // del documento del calendario — queda una URL liviana, como las demás.
-  async function generarTarjeta() {
-    if (!editando) return;
-    setErrorImagen(""); setGenerandoTarjeta(true);
-    try {
-      // si la idea ya tiene una foto real asignada la usa de base; si no,
-      // toma una al azar de la Biblioteca; si no hay ninguna, el motor
-      // genera un fondo propio (no hace falta ninguna foto).
-      const fotoBase = (editando.imagenUrl && !editando.imagenUrl.startsWith("data:"))
-        ? editando.imagenUrl
-        : ((biblioteca || []).length ? biblioteca[Math.floor(Math.random() * biblioteca.length)].url : null);
-      const dataUrl = await generarImagenLocal(editando.texto, fotoBase);
-      const base64 = dataUrl.split(",")[1];
-      const url = await documentosStore.subirImagenGenerada(base64);
-      setEditando((d) => ({ ...d, imagenUrl: url }));
-    } catch (e) {
-      setErrorImagen("No se pudo armar la imagen. Probá de nuevo.");
-    } finally {
-      setGenerandoTarjeta(false);
-    }
-  }
-
-  async function generarImagen() {
-    if (!editando?.promptImagen?.trim()) return;
-    setErrorImagen(""); setGenerandoImagen(true);
-    try {
-      const resp = await fetch("/api/generar-imagen-marketing", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: editando.promptImagen.trim() }),
-      });
-      const datos = await resp.json();
-      if (!resp.ok) throw new Error(datos?.error || "Falló la generación.");
-      const url = await documentosStore.subirImagenGenerada(datos.base64);
-      setEditando((d) => ({ ...d, imagenUrl: url }));
-    } catch (err) {
-      setErrorImagen(err.message || "No se pudo generar la imagen.");
-    } finally {
-      setGenerandoImagen(false);
-    }
-  }
-
-  const semanas = semanasDelMes(vistaMes.anio, vistaMes.mes);
-  const porFecha = new Map();
-  (contenido || []).forEach((c) => {
-    if (!porFecha.has(c.fecha)) porFecha.set(c.fecha, []);
-    porFecha.get(c.fecha).push(c);
-  });
-
-  return (
-    <div className="dg-page">
-      <div className="dg-calendario-topbar">
-        <div className="dg-calendario-mes">
-          <button type="button" className="dg-icon-btn" onClick={() => cambiarMes(-1)} aria-label="Mes anterior"><ChevronRight size={16} style={{ transform: "rotate(180deg)" }} /></button>
-          <strong>{MESES_NOM[vistaMes.mes - 1]} {vistaMes.anio}</strong>
-          <button type="button" className="dg-icon-btn" onClick={() => cambiarMes(1)} aria-label="Mes siguiente"><ChevronRight size={16} /></button>
-        </div>
-        <div className="dg-calendario-vista-toggle">
-          <button type="button" className={vistaTipo === "grilla" ? "dg-pf-on" : ""} onClick={() => setVistaTipo("grilla")}><CalendarDays size={13} /> Grilla</button>
-          <button type="button" className={vistaTipo === "agenda" ? "dg-pf-on" : ""} onClick={() => setVistaTipo("agenda")}><ClipboardList size={13} /> Agenda</button>
-        </div>
-        <div className="dg-form-actions" style={{ marginLeft: "auto", marginTop: 0 }}>
-          <button className="dg-btn-ghost" onClick={() => setGenerarAbierto(true)}><Sparkles size={14} /> Generar ideas del mes</button>
-          <button className="dg-btn-primary" onClick={() => setEditando({ ...emptyContenido(), fecha: `${vistaMes.anio}-${String(vistaMes.mes).padStart(2, "0")}-01` })}><Plus size={14} /> Nueva idea</button>
-        </div>
-      </div>
-
-      {vistaTipo === "grilla" ? (
-        <div className="dg-calendario-grilla">
-          <div className="dg-calendario-grilla-cab">
-            {CALENDARIO_DIAS_NOM.map((d) => (<span key={d}>{d}</span>))}
-          </div>
-          <div className="dg-calendario-grilla-cuerpo">
-            {celdasGrilla(vistaMes.anio, vistaMes.mes).map((fecha, i) => {
-              if (!fecha) return <div className="dg-calendario-celda dg-calendario-celda-vacia" key={`v${i}`} />;
-              const items = porFecha.get(fecha) || [];
-              return (
-                <button
-                  type="button"
-                  key={fecha}
-                  className={`dg-calendario-celda ${items.length ? "dg-calendario-celda-con" : ""} ${fecha === hoyISO ? "dg-calendario-celda-hoy" : ""}`}
-                  onClick={() => setEditando(items[0] || { ...emptyContenido(), fecha })}
-                >
-                  <span className="dg-calendario-celda-num">{Number(fecha.slice(8))}</span>
-                  {items.length > 0 && (
-                    <span className="dg-calendario-celda-dots">
-                      {items.slice(0, 3).map((it) => (
-                        <i key={it.id} className={`dg-calendario-dot dg-calendario-dot-${it.estado === "Publicado" ? "pub" : it.estado === "Listo" ? "listo" : "idea"}`} />
-                      ))}
-                      {items.length > 3 && <span className="dg-calendario-celda-mas">+{items.length - 3}</span>}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ) : (
-        <div className="dg-calendario-semanas">
-          {semanas.map((semana, i) => (
-            <div className="dg-calendario-semana" key={i}>
-              <div className="dg-calendario-semana-titulo">Semana del {Number(semana[0].slice(8))} al {Number(semana[semana.length - 1].slice(8))}</div>
-              {semana.map((fecha) => {
-                const items = porFecha.get(fecha) || [];
-                const dow = (new Date(fecha + "T00:00:00").getDay() + 6) % 7;
-                return (
-                  <div className="dg-calendario-dia" key={fecha}>
-                    <div className="dg-calendario-dia-fecha"><span>{CALENDARIO_DIAS_NOM[dow]}</span><strong>{Number(fecha.slice(8))}</strong></div>
-                    <div className="dg-calendario-dia-items">
-                      {items.length === 0 && <span className="dg-calendario-vacio">sin contenido</span>}
-                      {items.map((c) => (
-                        <button type="button" className={`dg-calendario-item dg-calendario-item-${c.estado === "Publicado" ? "pub" : c.estado === "Listo" ? "listo" : "idea"}`} key={c.id} onClick={() => setEditando(c)}>
-                          {c.imagenUrl && <img src={c.imagenUrl} alt="" />}
-                          <span className="dg-calendario-item-tipo">{c.tipo}</span>
-                          <span className="dg-calendario-item-txt">{c.texto ? c.texto.slice(0, 70) : "Sin texto todavía"}{c.texto?.length > 70 ? "…" : ""}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {generarAbierto && (
-        <div className="dg-overlay" onClick={() => !generandoMes && setGenerarAbierto(false)}>
-          <div className="dg-modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
-            <div className="dg-modal-head">
-              <div className="dg-modal-title">Generar ideas para {MESES_NOM[vistaMes.mes - 1]}</div>
-              <button className="dg-icon-btn" onClick={() => setGenerarAbierto(false)}><X size={18} /></button>
-            </div>
-            <div className="dg-form">
-              <label>Publicaciones por semana</label>
-              <select value={porSemana} onChange={(e) => setPorSemana(Number(e.target.value))}>
-                <option value={2}>2 por semana</option>
-                <option value={3}>3 por semana</option>
-                <option value={4}>4 por semana</option>
-                <option value={5}>5 por semana</option>
-                <option value={7}>Todos los días</option>
-              </select>
-              <label>Algo para tener en cuenta (opcional)</label>
-              <textarea rows={2} value={notasGenerar} onChange={(e) => setNotasGenerar(e.target.value)} placeholder="Ej: esta semana lanzamos la línea de espejos redondos" />
-              {errorGenerar && <div className="dg-error" style={{ marginTop: 6 }}>{errorGenerar}</div>}
-              <p className="dg-hint" style={{ marginTop: 10 }}>Arma un texto para cada fecha con un banco de frases propio de Decoglass — sin conexión, sin costo. Si tenés fotos en la Biblioteca, les asigna una rotando entre ellas. Después vas a poder revisar y elegir cuáles agregar.</p>
-            </div>
-            <div className="dg-form-actions">
-              <button className="dg-btn-ghost" onClick={() => setGenerarAbierto(false)} disabled={generandoMes}>Cancelar</button>
-              <button className="dg-btn-primary" onClick={generarMes} disabled={generandoMes}>
-                {generandoMes ? <Loader2 size={14} className="dg-spin" /> : <Sparkles size={14} />} {generandoMes ? "Generando..." : "Generar"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {revision && (
-        <div className="dg-overlay" onClick={() => setRevision(null)}>
-          <div className="dg-modal dg-modal-lg" onClick={(e) => e.stopPropagation()}>
-            <div className="dg-modal-head">
-              <div className="dg-modal-title">Revisá las ideas antes de agregarlas</div>
-              <button className="dg-icon-btn" onClick={() => setRevision(null)}><X size={18} /></button>
-            </div>
-            <p className="dg-hint">Desmarcá las que no te sirvan. Las vas a poder editar después de agregarlas.</p>
-            <div className="dg-calendario-revision">
-              {semanas.map((semana, i) => {
-                const items = revision.filter((r) => semana.includes(r.fecha));
-                if (items.length === 0) return null;
-                return (
-                  <div key={i} className="dg-calendario-revision-semana">
-                    <div className="dg-calendario-semana-titulo">Semana del {Number(semana[0].slice(8))} al {Number(semana[semana.length - 1].slice(8))}</div>
-                    {items.map((r) => (
-                      <label className="dg-calendario-revision-item" key={r.id}>
-                        <input type="checkbox" checked={r.seleccionado} onChange={() => toggleRevision(r.id)} />
-                        {r.imagenUrl && <img src={r.imagenUrl} alt="" className="dg-marketing-mini-thumb" />}
-                        <div>
-                          <div className="dg-calendario-revision-head"><strong>{CALENDARIO_DIAS_NOM[(new Date(r.fecha + "T00:00:00").getDay() + 6) % 7]} {Number(r.fecha.slice(8))}</strong><span className="dg-badge" style={{ "--bc": "var(--dg-accent)" }}>{r.tipo}</span></div>
-                          <p>{r.texto}</p>
-                        </div>
-                      </label>
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="dg-form-actions">
-              <button className="dg-btn-ghost" onClick={() => setRevision(null)}>Descartar todo</button>
-              <button className="dg-btn-primary" onClick={confirmarRevision}><Check size={14} /> Agregar {revision.filter((r) => r.seleccionado).length} al calendario</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {editando && (
-        <div className="dg-overlay" onClick={() => setEditando(null)}>
-          <div className="dg-modal" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
-            <div className="dg-modal-head">
-              <div className="dg-modal-title">{(contenido || []).some((c) => c.id === editando.id) ? "Editar contenido" : "Nueva idea de contenido"}</div>
-              <button className="dg-icon-btn" onClick={() => setEditando(null)}><X size={18} /></button>
-            </div>
-            <div className="dg-form">
-              <div className="dg-form-row">
-                <div style={{ flex: 1 }}><label>Fecha</label><input type="date" value={editando.fecha} onChange={(e) => setEditando({ ...editando, fecha: e.target.value })} /></div>
-                <div style={{ flex: 1 }}><label>Tipo</label>
-                  <select value={editando.tipo} onChange={(e) => setEditando({ ...editando, tipo: e.target.value })}>
-                    {CONTENIDO_TIPOS.map((t) => (<option key={t}>{t}</option>))}
-                  </select>
-                </div>
-                <div style={{ flex: 1 }}><label>Estado</label>
-                  <select value={editando.estado} onChange={(e) => setEditando({ ...editando, estado: e.target.value })}>
-                    {CONTENIDO_ESTADOS.map((s) => (<option key={s}>{s}</option>))}
-                  </select>
-                </div>
-              </div>
-              <label>Texto / caption</label>
-              <textarea rows={3} value={editando.texto} onChange={(e) => setEditando({ ...editando, texto: e.target.value })} placeholder="El texto que va a acompañar la publicación" />
-
-              <label>Describí la imagen (solo hace falta para la opción paga de abajo)</label>
-              <input value={editando.promptImagen} onChange={(e) => setEditando({ ...editando, promptImagen: e.target.value })} placeholder="Ej: espejo redondo con luz cálida en un baño moderno minimalista" />
-              <div className="dg-form-actions" style={{ justifyContent: "flex-start", marginTop: 6, flexWrap: "wrap" }}>
-                <button type="button" className="dg-btn-ghost dg-mini-btn" disabled={generandoTarjeta} onClick={generarTarjeta}>
-                  {generandoTarjeta ? <Loader2 size={13} className="dg-spin" /> : <Sparkles size={13} />} {generandoTarjeta ? "Armando..." : "Generar imagen (motor interno, sin costo)"}
-                </button>
-                <button type="button" className="dg-btn-ghost dg-mini-btn" disabled={generandoImagen || !editando.promptImagen?.trim()} onClick={generarImagen}>
-                  {generandoImagen ? <Loader2 size={13} className="dg-spin" /> : <Sparkles size={13} />} {generandoImagen ? "Generando..." : "Generar imagen con OpenAI (tiene costo)"}
-                </button>
-              </div>
-              {errorImagen && <div className="dg-error" style={{ marginTop: 6 }}>{errorImagen}</div>}
-              {editando.imagenUrl && (
-                <div style={{ marginTop: 10 }}>
-                  <img src={editando.imagenUrl} alt="Generada" style={{ width: "100%", borderRadius: 12, maxHeight: 260, objectFit: "cover" }} />
-                </div>
-              )}
-              {biblioteca && biblioteca.length > 0 && (
-                <p className="dg-hint" style={{ marginTop: 8 }}>Tip: describí tu espejo real con detalle (forma, luz, ambiente) para que la imagen generada se le parezca lo más posible — no es una foto real, es una ilustración creada por IA.</p>
-              )}
-            </div>
-            <div className="dg-form-actions">
-              <button className="dg-btn-ghost" onClick={() => setEditando(null)}>Cancelar</button>
-              <button className="dg-btn-primary" onClick={() => guardar(editando)}><Save size={14} /> Guardar</button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 function AccesoKommoPanel({ kommoSubdominio, isAdmin }) {
   const configurado = kommoSubdominio?.trim();
   const link = configurado ? `https://${kommoSubdominio.trim()}.kommo.com` : null;
@@ -27443,225 +26798,133 @@ function GastosEmpresaPanel({ purchases, deudas, proveedores, onIrACompras }) {
 }
 
 
-function MovimientoRapidoModal({ onClose, onGuardar, driveUrl }) {
+function ProblemaFactura({ problema, onReintentar, onIgual }) {
+  return (
+    <div className="dg-cargafac-problema" role="alert">
+      <span>{problema.problema === "subida" ? "La factura no terminó de subir. Tocá «Reintentar» o quitala para guardar sin ella." : `La factura quedó guardada en la app, pero no llegó a tu Drive (${problema.detalle}).`}</span>
+      {problema.problema === "drive" && (
+        <div>
+          <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={onReintentar}><RotateCcw size={13} /> Probar de nuevo</button>
+          <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={onIgual}>Guardar sin Drive</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MovimientoRapidoModal({ onClose, onGuardar, driveUrl, gastos = [] }) {
   const [tipo, setTipo] = useState("egreso");
   const [monto, setMonto] = useState("");
   const [cuenta, setCuenta] = useState(Object.keys(PAYMENT_METHODS)[0]);
-  const [motivo, setMotivo] = useState(Object.keys(PURCHASE_TYPES)[0]);
-  const [motivoTocado, setMotivoTocado] = useState(false);
+  const [motivo, setMotivo] = useState("");
   const [concepto, setConcepto] = useState("");
   const [detalle, setDetalle] = useState("");
-  const [fecha, setFecha] = useState(() => new Date().toISOString().slice(0, 10));
+  const [conDetalle, setConDetalle] = useState(false);
+  const [fecha, setFecha] = useState(() => isoLocal(new Date()));
   const [esVentaFacturada, setEsVentaFacturada] = useState(false);
   const [error, setError] = useState("");
-  const [facturaUrl, setFacturaUrl] = useState("");
-  const [facturaArchivo, setFacturaArchivo] = useState(null);
-  const [subiendoFoto, setSubiendoFoto] = useState(false);
-  const [errorFoto, setErrorFoto] = useState("");
-  const [leyendoOcr, setLeyendoOcr] = useState(false);
-  const [progresoOcr, setProgresoOcr] = useState(0);
-  const [textoOcr, setTextoOcr] = useState("");
-  const [facturaDriveUrl, setFacturaDriveUrl] = useState("");
-  const [driveInfo, setDriveInfo] = useState(""); // "" | "subiendo" | "ok:MES" | "error"
-  const [montoTocado, setMontoTocado] = useState(false);
-  const [fechaTocada, setFechaTocada] = useState(false);
-  const [conceptoTocado, setConceptoTocado] = useState(false);
-  const [autoResumen, setAutoResumen] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  const [problema, setProblema] = useState(null);
+  const [resumen, setResumen] = useState("");
+  const [guardado, setGuardado] = useState("");
+  const foto = useFacturaFoto({ driveUrl });
+  // Guardar tarda (sube la factura): se usa el onGuardar de ese momento, para
+  // no pisar un gasto que otro cargó mientras tanto.
+  const onGuardarRef = useRef(onGuardar);
+  onGuardarRef.current = onGuardar;
+  // Lo que la persona ya escribió no lo pisa la lectura de la factura.
+  const tocado = useRef({});
   const esIngreso = tipo === "ingreso";
   const motivos = esIngreso ? INCOME_CHANNELS : PURCHASE_TYPES;
 
+  function cambiarTipo(t) {
+    if (t === tipo) return;
+    setTipo(t); setProblema(null); setError("");
+    setMotivo("");
+    tocado.current.motivo = false;
+  }
+  const catAuto = !esIngreso ? categorizarEgreso(`${concepto} ${detalle} ${foto.texto}`) : null;
   useEffect(() => {
-    setMotivo(Object.keys(tipo === "ingreso" ? INCOME_CHANNELS : PURCHASE_TYPES)[0]);
-    setMotivoTocado(false);
-  }, [tipo]);
+    if (!esIngreso && !tocado.current.motivo && catAuto) setMotivo(catAuto);
+  }, [catAuto, esIngreso]);
 
-  const catAuto = !esIngreso ? categorizarEgreso(`${concepto} ${detalle} ${textoOcr}`) : null;
-  useEffect(() => {
-    if (!esIngreso && !motivoTocado && catAuto) setMotivo(catAuto);
-  }, [catAuto, esIngreso, motivoTocado]);
+  function datosDeLaFactura(p) {
+    const puestos = [];
+    if (p.monto && !tocado.current.monto) { setMonto(String(p.monto)); puestos.push("el monto"); }
+    if (p.fecha && !tocado.current.fecha) { setFecha(p.fecha); puestos.push("la fecha"); }
+    if (p.concepto && !tocado.current.concepto) { setConcepto(p.concepto); puestos.push("la descripción"); }
+    if (p.categoria && !tocado.current.motivo) puestos.push("el motivo");
+    setResumen(puestos.length ? `Completé ${puestos.join(", ").replace(/, ([^,]*)$/, " y $1")}. Revisá que esté bien.` : "");
+  }
+  const repetido = esIngreso ? null : gastoRepetido(gastos, monto, fecha);
 
-  async function leerFactura(imagen) {
-    const src = imagen || facturaArchivo || facturaUrl;
-    if (!src) return null;
-    setLeyendoOcr(true); setProgresoOcr(0);
-    try {
-      const texto = await leerTextoImagen(src, setProgresoOcr);
-      setTextoOcr(texto);
-      const p = parseFacturaTexto(texto);
-      const puestos = [];
-      if (p.monto && !montoTocado) { setMonto(String(p.monto)); puestos.push(`monto ${money(p.monto)}`); }
-      if (p.fecha && !fechaTocada) { setFecha(p.fecha); puestos.push(`fecha ${p.fecha.split("-").reverse().join("/")}`); }
-      if (p.concepto && !conceptoTocado && !concepto.trim()) { setConcepto(p.concepto); puestos.push("descripción"); }
-      setAutoResumen(puestos.length ? `De la factura: ${puestos.join(" · ")}. Revisá que esté bien.` : "");
-      return p;
-    } catch (e) {
-      setTextoOcr("");
-      return null;
-    } finally {
-      setLeyendoOcr(false);
-    }
-  }
-  async function subirADrive(blob, fechaForzada, saltearConfirm) {
-    if (!driveUrl || !driveUrl.trim()) { setDriveInfo("noconfig"); return; }
-    const fechaUsar = fechaForzada || fecha || "";
-    const ym = String(fechaUsar).slice(0, 7);
-    const etiqueta = /^\d{4}-\d{2}$/.test(ym) ? periodoLabel(ym) : "este mes";
-    if (!saltearConfirm &&
-        !window.confirm(`La factura se va a guardar en la carpeta de ${etiqueta}.\n\n¿Es correcto? Si no, cancelá, corregí la fecha y tocá "Reenviar a Drive".`)) {
-      setDriveInfo("cancelado"); return;
-    }
-    setDriveInfo("subiendo");
-    try {
-      const base64 = await blobABase64(blob);
-      const ctrl = new AbortController();
-      const tmo = setTimeout(() => ctrl.abort(), 25000);
-      // Pasa por una funci\u00f3n del servidor (mismo dominio): el navegador no
-      // puede hablar directo con Apps Script por CORS, pero el servidor s\u00ed.
-      const r = await fetch("/api/subir-factura-drive", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scriptUrl: driveUrl.trim(), base64, fecha: fechaUsar, mime: blob.type || "image/jpeg",
-          nombre: `factura-${(concepto || "compra").slice(0, 30).replace(/[^\w-]+/g, "_")}-${Date.now()}.jpg`,
-        }),
-        signal: ctrl.signal,
-      }).finally(() => clearTimeout(tmo));
-      let datos = null;
-      try { datos = await r.json(); } catch (e2) { datos = null; }
-      if (r.ok && datos && datos.ok) { setFacturaDriveUrl(datos.url || ""); setDriveInfo(`ok:${datos.carpeta || ""}`); }
-      else setDriveInfo(`error:${(datos && datos.error) || ("HTTP " + r.status)}`);
-    } catch (e) {
-      setDriveInfo(`error:${e && e.message ? e.message : "no se pudo conectar"}`);
-    }
-  }
-  async function handleFoto(e) {
-    const archivo = e.target.files && e.target.files[0];
-    e.target.value = "";
-    if (!archivo) return;
-    setErrorFoto(""); setSubiendoFoto(true); setTextoOcr(""); setDriveInfo(""); setFacturaDriveUrl("");
-    try {
-      const comprimido = await comprimirImagen(archivo);
-      setFacturaArchivo(comprimido);
-      const url = await documentosStore.subirFacturaCompra(comprimido, fecha);
-      setFacturaUrl(url);
-      let p = null;
-      try { p = await leerFactura(comprimido); } catch (e2) { p = null; }
-      await subirADrive(comprimido, (p && p.fecha) || fecha); // primero la fecha, después a Drive
-    } catch (err) {
-      console.error("subir factura (modal):", err);
-      setErrorFoto("No se pudo subir la foto: " + (err && err.message ? err.message : "error desconocido"));
-    } finally {
-      setSubiendoFoto(false);
-    }
-  }
-  function quitarFoto() { setFacturaUrl(""); setFacturaArchivo(null); setTextoOcr(""); setFacturaDriveUrl(""); setDriveInfo(""); setAutoResumen(""); }
-  function reenviarFacturaDrive() { if (facturaArchivo) subirADrive(facturaArchivo, fecha, true); }
-
-  function guardar() {
-    if (subiendoFoto || driveInfo === "subiendo") { setError("Esperá a que termine de subir la factura."); return; }
+  async function guardar({ otra = false, saltearDrive = false } = {}) {
+    if (guardando) return;
     const m = Number(monto);
     if (!m || m <= 0) { setError("Poné un monto mayor a 0."); return; }
-    if (!concepto.trim()) { setError("Poné una descripción corta del movimiento."); return; }
-    onGuardar({ tipo, monto: m, cuenta, motivo, concepto: concepto.trim(), detalle: detalle.trim(), fecha, esVentaFacturada, facturaUrl, facturaDriveUrl });
-    onClose();
+    if (!concepto.trim()) { setError("Poné una descripción corta."); return; }
+    if (!motivo) { setError("Elegí el motivo."); return; }
+    setError(""); setProblema(null); setGuardando(true);
+    const links = esIngreso ? { facturaUrl: "", facturaDriveUrl: "" } : await foto.alGuardar({ fecha, concepto, saltearDrive });
+    setGuardando(false);
+    if (links.problema) { setProblema({ ...links, otra }); return; }
+    onGuardarRef.current({ tipo, monto: m, cuenta, motivo, concepto: concepto.trim(), detalle: detalle.trim(), fecha, esVentaFacturada, facturaUrl: links.facturaUrl, facturaDriveUrl: links.facturaDriveUrl });
+    if (!otra) { onClose(); return; }
+    // Queda la misma cuenta: en general se cargan varias seguidas de la misma.
+    setGuardado(`Guardado: ${concepto.trim()} por ${money(m)}`);
+    setMonto(""); setConcepto(""); setDetalle(""); setConDetalle(false); setResumen(""); setFecha(isoLocal(new Date()));
+    setMotivo(""); tocado.current = {}; foto.quitar();
   }
 
   return (
     <div className="dg-overlay">
-      <div className="dg-modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+      <div className="dg-modal dg-modal-gasto" role="dialog" aria-label={esIngreso ? "Cargar un ingreso" : "Cargar una factura o un gasto"} onClick={(e) => e.stopPropagation()}>
         <div className="dg-modal-head">
-          <div className="dg-modal-title">Cargar movimiento de dinero</div>
-          <button className="dg-icon-btn" onClick={onClose}><X size={18} /></button>
+          <div className="dg-modal-title">{esIngreso ? "Cargar un ingreso" : "Cargar una factura o un gasto"}</div>
+          <button className="dg-icon-btn" onClick={onClose} aria-label="Cerrar"><X size={18} /></button>
         </div>
         <div className="dg-form">
+          {guardado && <p className="dg-cargafac-guardado" role="status"><CheckCircle2 size={15} /> {guardado}</p>}
           <div className="dg-mov-tipo">
-            <button type="button" className={!esIngreso ? "dg-mov-tipo-on dg-mov-egreso" : ""} onClick={() => setTipo("egreso")}><TrendingDown size={15} /> Egreso</button>
-            <button type="button" className={esIngreso ? "dg-mov-tipo-on dg-mov-ingreso" : ""} onClick={() => setTipo("ingreso")}><TrendingUp size={15} /> Ingreso</button>
+            <button type="button" className={!esIngreso ? "dg-mov-tipo-on dg-mov-egreso" : ""} onClick={() => cambiarTipo("egreso")}><TrendingDown size={15} /> Gasto</button>
+            <button type="button" className={esIngreso ? "dg-mov-tipo-on dg-mov-ingreso" : ""} onClick={() => cambiarTipo("ingreso")}><TrendingUp size={15} /> Ingreso</button>
           </div>
+          {!esIngreso && <CargarFactura foto={foto} fecha={fecha} onDatos={datosDeLaFactura} resumen={resumen} pegar />}
           <div className="dg-form-row">
-            <div style={{ flex: 1 }}><label>Monto</label><input type="number" inputMode="decimal" autoFocus value={monto} onChange={(e) => { setMonto(e.target.value); setMontoTocado(true); }} placeholder="0" /></div>
-            <div style={{ flex: 1 }}><label>Fecha</label><input type="date" value={fecha} onChange={(e) => { setFecha(e.target.value); setFechaTocada(true); }} /></div>
+            <div style={{ flex: 1 }}><label htmlFor="mov-monto">Monto</label><input id="mov-monto" type="number" inputMode="decimal" value={monto} onChange={(e) => { setMonto(e.target.value); tocado.current.monto = true; }} placeholder="0" /></div>
+            <div style={{ flex: 1 }}><label htmlFor="mov-fecha">Fecha</label><input id="mov-fecha" type="date" value={fecha} onChange={(e) => { setFecha(e.target.value); tocado.current.fecha = true; }} /></div>
           </div>
-          <label>{esIngreso ? "¿A qué cuenta entró la plata?" : "¿De qué cuenta salió la plata?"}</label>
-          <select value={cuenta} onChange={(e) => setCuenta(e.target.value)}>
-            {Object.entries(PAYMENT_METHODS).map(([k, v]) => (<option key={k} value={k}>{v}</option>))}
-          </select>
-          {!esIngreso && (
-            <div className="dg-mov-factura">
-              <label>Foto de la factura (opcional)</label>
-              {facturaUrl ? (
-                <>
-                  <div className="dg-mov-factura-ok">
-                    <a href={facturaUrl} target="_blank" rel="noopener noreferrer">Ver la factura subida ✓</a>
-                    <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={quitarFoto}>Quitar</button>
-                  </div>
-                  {driveInfo === "subiendo" && <p className="dg-hint" style={{ marginTop: 4 }}>Subiendo también a tu Drive…</p>}
-                  {driveInfo.startsWith("ok") && (
-                    <p className="dg-hint" style={{ marginTop: 4, color: "var(--dg-success)" }}>
-                      ✓ También en tu Drive{driveInfo.slice(3) ? ` (carpeta ${driveInfo.slice(3)})` : ""}{facturaDriveUrl ? " — " : ""}
-                      {facturaDriveUrl && <a href={facturaDriveUrl} target="_blank" rel="noopener noreferrer">abrir en Drive</a>}
-                    </p>
-                  )}
-                  {driveInfo === "noconfig" && (
-                    <p className="dg-hint" style={{ marginTop: 4 }}>Para guardarla también en tu Drive, configurá el script en <strong>Ajustes → Integraciones</strong>. Igual quedó guardada acá en la app.</p>
-                  )}
-                  {driveInfo.startsWith("error") && (
-                    <p className="dg-hint" style={{ marginTop: 4, color: "var(--dg-warning)" }}>No se pudo subir a Drive ({driveInfo.slice(6) || "error"}). Igual quedó guardada acá en la app.</p>
-                  )}
-                  {driveInfo === "cancelado" && (
-                    <p className="dg-hint" style={{ marginTop: 4, color: "var(--dg-warning)" }}>No se guardó en Drive. Corregí la fecha de arriba si hace falta y tocá "Reenviar a Drive".</p>
-                  )}
-                  {(driveInfo === "cancelado" || driveInfo.startsWith("error")) && (
-                    <button type="button" className="dg-btn-ghost dg-mini-btn" style={{ marginTop: 4 }} onClick={reenviarFacturaDrive}>
-                      <Sparkles size={13} /> Reenviar a Drive (carpeta {/^\d{4}-\d{2}/.test(fecha) ? periodoLabel(fecha.slice(0, 7)) : "de este mes"})
-                    </button>
-                  )}
-                </>
-              ) : (
-                <div className="dg-mov-factura-btns">
-                  <label className="dg-btn-ghost dg-mini-btn">
-                    {subiendoFoto ? <Loader2 size={13} className="dg-spin" /> : <Camera size={13} />} Sacar foto
-                    <input type="file" accept="image/*" capture="environment" onChange={handleFoto} disabled={subiendoFoto} style={{ position: "absolute", width: 1, height: 1, opacity: 0, overflow: "hidden", padding: 0, margin: 0, border: 0 }} />
-                  </label>
-                  <label className="dg-btn-ghost dg-mini-btn">
-                    {subiendoFoto ? <Loader2 size={13} className="dg-spin" /> : <PackagePlus size={13} />} Subir archivo
-                    <input type="file" accept="image/*,application/pdf" onChange={handleFoto} disabled={subiendoFoto} style={{ position: "absolute", width: 1, height: 1, opacity: 0, overflow: "hidden", padding: 0, margin: 0, border: 0 }} />
-                  </label>
-                </div>
-              )}
-              {subiendoFoto && <p className="dg-hint" style={{ marginTop: 4, color: "var(--dg-accent)" }}>Subiendo la foto…</p>}
-              {errorFoto && <div className="dg-error" style={{ marginTop: 4, fontWeight: 600 }}>{errorFoto}</div>}
-              {leyendoOcr && <p className="dg-hint" style={{ marginTop: 4 }}>Leyendo la factura… {progresoOcr}% (la primera vez descarga el lector, tarda un poco).</p>}
-              {!leyendoOcr && facturaArchivo && (
-                <button type="button" className="dg-btn-ghost dg-mini-btn" style={{ marginTop: 4 }} onClick={() => leerFactura()}>
-                  <Sparkles size={13} /> {textoOcr ? "Volver a leer la factura" : "Leer la factura"}
-                </button>
-              )}
-              {autoResumen && <p className="dg-hint" style={{ marginTop: 4, color: "var(--dg-success)" }}>✨ {autoResumen}</p>}
+          {repetido && <p className="dg-cargafac-repetido"><AlertTriangle size={14} /> Ya hay un gasto de {money(repetido.monto)} con esa fecha: «{repetido.concepto || "sin descripción"}». Fijate que no sea el mismo.</p>}
+          <label htmlFor="mov-concepto">Descripción corta</label>
+          <input id="mov-concepto" value={concepto} onChange={(e) => { setConcepto(e.target.value); tocado.current.concepto = true; }} placeholder={esIngreso ? "Ej: Seña de un espejo a medida" : "Ej: Pago de flete a Vía Cargo"} />
+          <div className="dg-form-row">
+            <div style={{ flex: 1 }}><label htmlFor="mov-motivo">Motivo</label>
+              <select id="mov-motivo" value={motivo} onChange={(e) => { setMotivo(e.target.value); tocado.current.motivo = !!e.target.value; }}>
+                <option value="">Elegir…</option>
+                {Object.entries(motivos).map(([k, v]) => (<option key={k} value={k}>{v}</option>))}
+              </select>
             </div>
-          )}
-          <label>Motivo</label>
-          <select value={motivo} onChange={(e) => { setMotivo(e.target.value); setMotivoTocado(true); }}>
-            {Object.entries(motivos).map(([k, v]) => (<option key={k} value={k}>{v}</option>))}
-          </select>
-          {!esIngreso && !motivoTocado && catAuto && catAuto === motivo && (
-            <p className="dg-hint" style={{ marginTop: 2 }}>✨ Categoría elegida sola por el texto{textoOcr ? " de la factura" : ""}. Cambiala si no va.</p>
-          )}
-          <label>Descripción corta</label>
-          <input value={concepto} onChange={(e) => { setConcepto(e.target.value); setConceptoTocado(true); }} placeholder={esIngreso ? "Ej: Seña de un espejo a medida" : "Ej: Pago de flete a Vía Cargo"} />
-          <label>Detalle (opcional)</label>
-          <textarea rows={2} value={detalle} onChange={(e) => setDetalle(e.target.value)} placeholder="Cualquier aclaración extra" />
+            <div style={{ flex: 1 }}><label htmlFor="mov-cuenta">{esIngreso ? "Entró a" : "Salió de"}</label>
+              <select id="mov-cuenta" value={cuenta} onChange={(e) => setCuenta(e.target.value)}>
+                {Object.entries(PAYMENT_METHODS).map(([k, v]) => (<option key={k} value={k}>{v}</option>))}
+              </select>
+            </div>
+          </div>
+          {conDetalle ? (
+            <><label htmlFor="mov-detalle">Detalle</label><textarea id="mov-detalle" rows={2} autoFocus value={detalle} onChange={(e) => setDetalle(e.target.value)} placeholder="Cualquier aclaración extra" /></>
+          ) : <button type="button" className="dg-cargafac-detalle" onClick={() => setConDetalle(true)}><Plus size={13} /> Agregar un detalle</button>}
           {esIngreso && (
             <label className="dg-check-inline" style={{ marginTop: 4 }}>
               <input type="checkbox" checked={esVentaFacturada} onChange={(e) => setEsVentaFacturada(e.target.checked)} /> Es una venta con factura (suma al IVA)
             </label>
           )}
-          {error && <div className="dg-error" style={{ marginTop: 4 }}>{error}</div>}
+          {error && <div className="dg-error" role="alert" style={{ marginTop: 4 }}>{error}</div>}
+          {problema && <ProblemaFactura problema={problema} onReintentar={() => guardar({ otra: problema.otra })} onIgual={() => guardar({ otra: problema.otra, saltearDrive: true })} />}
         </div>
         <div className="dg-form-actions">
-          <button className="dg-btn-ghost" onClick={onClose}>Cancelar</button>
-          <button className="dg-btn-primary" onClick={guardar} disabled={subiendoFoto || driveInfo === "subiendo"}>
-            {(subiendoFoto || driveInfo === "subiendo") ? <Loader2 size={14} className="dg-spin" /> : <Check size={14} />} {(subiendoFoto || driveInfo === "subiendo") ? "Subiendo…" : "Guardar"}
+          <button type="button" className="dg-btn-ghost" onClick={() => guardar({ otra: true })} disabled={guardando}>Guardar y cargar otra</button>
+          <button type="button" className="dg-btn-primary" onClick={() => guardar()} disabled={guardando}>
+            {guardando ? <Loader2 size={14} className="dg-spin" /> : <Check size={14} />} {guardando ? "Guardando…" : "Guardar"}
           </button>
         </div>
       </div>
@@ -28512,7 +27775,7 @@ function SectorTasksPanel({ sector, session, isAdmin, onUpdate, onRequestLogin }
 // Quien no tiene nada cargado sigue con lo de siempre: los de Fábrica solo
 // Fábrica, el resto todos menos Administración. Administración sigue siendo
 // solo para administradores, y a los administradores no se les traba nada.
-const SECTORES_CON_PERMISO = ["marketing", "ventas", "postventa", "fabrica", "logistica"];
+const SECTORES_CON_PERMISO = ["ventas", "postventa", "fabrica", "logistica"];
 function claveAcceso(nombre) { return String(nombre || "").trim().toLowerCase(); }
 function sectoresPorDefecto(persona) { return persona?.sectorId === "fabrica" ? ["fabrica"] : SECTORES_CON_PERMISO.slice(); }
 function accesoAMano(persona, accesos) {
@@ -28590,29 +27853,13 @@ function PermisosSectoresPanel({ personas, accesos, onChange, sectors, session }
 
 function SinAccesoSector({ nombre, motivo, onBack, onLogin }) {
   return (
-    <div style={{ minHeight: "70vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 18, textAlign: "center", padding: "40px 20px", background: "#111316", color: "#F1F3F5" }}>
-      <div style={{ width: 56, height: 56, borderRadius: 18, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(242,98,47,0.12)", border: "1px solid rgba(242,98,47,0.3)", color: "#F2622F" }}>
-        <Lock size={26} />
-      </div>
+    <div className="dg-sinacceso">
+      <span><Lock size={26} /></span>
+      <h2>No tenés acceso a {nombre}</h2>
+      <p>{motivo}</p>
       <div>
-        <div style={{ fontWeight: 700, fontSize: 18, marginBottom: 6 }}>No tenés acceso a {nombre}</div>
-        <p style={{ color: "#9C9C99", fontSize: 13, margin: 0, maxWidth: 320 }}>{motivo}</p>
-      </div>
-      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 10, marginTop: 8 }}>
-        <button
-          onClick={onBack}
-          style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 22px", borderRadius: 12, background: "#F2622F", color: "#FFFFFF", border: "none", fontWeight: 700, fontSize: 15, cursor: "pointer" }}
-        >
-          <ArrowLeft size={17} /> Volver al edificio
-        </button>
-        {onLogin && (
-          <button
-            onClick={onLogin}
-            style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 22px", borderRadius: 12, background: "transparent", color: "#F6ECE0", border: "1px solid rgba(246,236,224,0.3)", fontWeight: 700, fontSize: 15, cursor: "pointer" }}
-          >
-            <Lock size={16} /> Ingresar como admin
-          </button>
-        )}
+        <button type="button" className="dg-btn-primary" onClick={onBack}><ArrowLeft size={17} /> Volver al inicio</button>
+        {onLogin && <button type="button" className="dg-btn-ghost" onClick={onLogin}><Lock size={16} /> Ingresar como admin</button>}
       </div>
     </div>
   );
@@ -28631,7 +27878,6 @@ function SectorPage({
   tareasSector = {}, onChangeTareasSector,
   trabasTaller = {}, onCambiarTrabas, ordenSalidas = {}, onChangeOrdenSalidas, ordenFabrica = {}, onChangeOrdenFabrica,
   proveedores, onChangeProveedores, gastosFijosPlantillas, onChangeGastosFijosPlantillas,
-  bibliotecaMarketing, onChangeBibliotecaMarketing, contenidoMarketing, onChangeContenidoMarketing,
   deudas, onChangeDeudas, notasAnotador, onChangeNotasAnotador,
   ml, abrirML = 0, onMLAbierto, accesosSectores = {},
 }) {
@@ -28792,14 +28038,6 @@ function SectorPage({
       {subpage === "crm" && (
         canQuote ? <AccesoKommoPanel kommoSubdominio={kommoSubdominio} isAdmin={isAdmin} />
           : <LockedPage label="El CRM" onLogin={onRequestLogin} />
-      )}
-
-      {subpage === "biblioteca" && sector.id === "marketing" && (
-        <BibliotecaMarketingPanel biblioteca={bibliotecaMarketing} onChange={onChangeBibliotecaMarketing} />
-      )}
-
-      {subpage === "calendario" && sector.id === "marketing" && (
-        <CalendarioContenidoPanel contenido={contenidoMarketing} onChange={onChangeContenidoMarketing} biblioteca={bibliotecaMarketing} />
       )}
 
       {subpage === "recursos" && <RecursosVentaPanel recursos={recursos} onChange={onChangeRecursos} isAdmin={isAdmin} />}
@@ -28995,9 +28233,9 @@ function Style() {
         --dg-interior:#C48BFF; --dg-interior-rgb:196,139,255; --dg-on-interior:#1E1033;
         /* Identidad de cada sector. Los "-foto" van sobre la imagen de la sala,
            que es oscura en los dos temas, así que no se redefinen en el claro. */
-        --dg-sec-marketing:#C97BB0; --dg-sec-ventas:#D2A75A; --dg-sec-administracion:#9189CE;
+        --dg-sec-ventas:#D2A75A; --dg-sec-administracion:#9189CE;
         --dg-sec-fabrica:#A89782; --dg-sec-postventa:#CE8A6E; --dg-sec-logistica:#7FA8B8;
-        --dg-sec-marketing-foto:#C97BB0; --dg-sec-ventas-foto:#D2A75A; --dg-sec-administracion-foto:#9189CE;
+        --dg-sec-ventas-foto:#D2A75A; --dg-sec-administracion-foto:#9189CE;
         --dg-sec-fabrica-foto:#A89782; --dg-sec-postventa-foto:#CE8A6E; --dg-sec-logistica-foto:#7FA8B8;
         --dg-shadow:rgba(0,0,0,.6);
         --bg:var(--dg-bg); --panel:rgba(var(--dg-line-rgb),.05); --panel-border:rgba(var(--dg-line-rgb),.22); --text:var(--dg-text); --text-dim:var(--dg-text-dim);
@@ -29027,14 +28265,13 @@ function Style() {
         --dg-danger:#B23A48; --dg-danger-rgb:178,58,72;
         --dg-estado-grabado:#2F6E93; --dg-estado-bisel:#5B4C86; --dg-estado-biseladora:#8A5A2A;
         --dg-interior:#5B4BB5; --dg-interior-rgb:91,75,181; --dg-on-interior:#FFFFFF;
-        --dg-sec-marketing:#8E3C77; --dg-sec-ventas:#8A6420; --dg-sec-administracion:#4E4694;
+        --dg-sec-ventas:#8A6420; --dg-sec-administracion:#4E4694;
         --dg-sec-fabrica:#6B5E4F; --dg-sec-postventa:#9A4B2E; --dg-sec-logistica:#35637E;
         --dg-shadow:rgba(34,30,61,.16);
         --panel:rgba(var(--dg-line-rgb),.05); --panel-border:rgba(var(--dg-line-rgb),.22);
         color-scheme:light;
         background:radial-gradient(ellipse 75% 42% at 50% -10%,rgba(var(--dg-accent-rgb),.07),transparent),var(--dg-bg);
       }
-      .dg-app[data-theme="light"] .dg-room-tile,
       .dg-app[data-theme="light"] .dg-modal,
       .dg-app[data-theme="light"] .dg-fab-card,
       .dg-app[data-theme="light"] .dg-section-card,
@@ -29390,8 +28627,6 @@ function Style() {
       .dg-sector-tabs { display:flex; gap:6px; flex-wrap:wrap; margin:14px 0 18px; border-bottom:1px solid rgba(var(--dg-line-rgb),0.08); padding-bottom:12px; }
       .dg-sector-tab { font-weight:600; cursor:pointer; transition: all .15s ease; }
 
-      .dg-room-enter { position:absolute; border-radius:50%; display:flex; align-items:center; justify-content:center; opacity:0; transform: translateX(-4px); transition: opacity 0.15s ease, transform 0.15s ease; }
-      .dg-room-tile:hover .dg-room-enter { opacity:1; transform:translateX(0); }
 
       .dg-fabrica-btn { min-width:0; display:flex; align-items:center; justify-content:center; gap:5px; padding:9px 6px; border-radius:var(--dg-r-control); font-size:13px; font-weight:600; cursor:pointer; border:1px solid rgba(var(--dg-line-rgb),0.1); background:var(--dg-surface); color:var(--dg-text-dim); white-space:nowrap; }
       .dg-recurso-link { display:flex; align-items:center; gap:8px; color:var(--dg-accent); text-decoration:none; font-size:13px; flex:1; }
@@ -29405,7 +28640,6 @@ function Style() {
       .dg-month-count { margin-left:auto; font-family:'JetBrains Mono', monospace; font-size:11px; color:var(--dg-text-dim); background:var(--dg-surface); padding:2px 8px; border-radius:100px; }
       .dg-month-items { display:flex; flex-direction:column; gap:8px; padding:10px; }
 
-      .dg-overview-head { box-sizing:border-box; display:flex; justify-content:space-between; gap:24px; }
 
       .dg-panel-control { max-width:960px; }
       .dg-prod-resumen { display:flex; flex-wrap:wrap; gap:10px 28px; margin-bottom:14px; }
@@ -29460,10 +28694,7 @@ function Style() {
       .dg-panel-alerta-fila span { flex:1; color:var(--dg-text-dim); }
       .dg-panel-alerta-fila strong { color:var(--ac); font-family:'JetBrains Mono', monospace; }
       @media (max-width:900px) { .dg-panel-grid { grid-template-columns:repeat(2, minmax(0,1fr)); } }
-      .dg-overview-copy { min-width:0; }
       .dg-eyebrow { display:block; font-weight:700; text-transform:uppercase; }
-      .dg-overview-copy h1 { margin:0; font-family:'Jost',sans-serif; }
-      .dg-overview-copy p { margin:8px 0 0; line-height:1.5; }
       .dg-summary { display:flex; justify-content:flex-end; margin:0; flex-wrap:wrap; }
       .dg-chip { --c:#888; display:flex; align-items:center; gap:6px; border-radius:100px; border:1px solid var(--panel-border); }
       .dg-chip-dot { border-radius:50%; background: var(--c); }
@@ -29558,11 +28789,6 @@ function Style() {
       .dg-check-inline { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--dg-text-dim); white-space:nowrap; cursor:pointer; }
       .dg-check-inline input { width:auto; }
       .dg-fin-resumen { display:flex; flex-direction:column; gap:16px; }
-      .dg-marketing-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:10px; }
-      .dg-marketing-thumb { position:relative; aspect-ratio:1; border-radius:var(--dg-r-tarjeta); overflow:hidden; background:var(--dg-surface-2); }
-      .dg-marketing-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
-      .dg-marketing-thumb-del { position:absolute; top:6px; right:6px; background:rgba(0,0,0,0.6); border:none; border-radius:var(--dg-r-control); color:#fff; padding:5px; cursor:pointer; }
-      .dg-marketing-mini-thumb { width:44px; height:44px; border-radius:var(--dg-r-control); object-fit:cover; flex-shrink:0; }
       .dg-modal-texto { font-size:13px; line-height:1.5; color:#C3C8CF; margin:0 0 4px; }
       .dg-modal-texto strong { color:#FFFFFF; }
       .dg-modal-texto-aviso { color:#E8B05C; }
@@ -29932,7 +29158,6 @@ function Style() {
       .dg-turno-linea-archivo { margin:8px 0 4px; }
       .dg-registro-dia { margin-bottom:16px; }
       /* En Logística, el tipo de la salida con su color. */
-      .dg-logistics-tipo { display:inline-flex; align-items:center; gap:6px; padding:2px 9px; border-radius:100px; }
       .dg-envios-nombre .dg-envios-chip-visita { margin-left:7px; }
       /* La tabla de reclamos tiene una columna menos y textos más largos. */
       .dg-reclamos-tabla { min-width:700px; }
@@ -30397,6 +29622,38 @@ function Style() {
         box-shadow:0 12px 30px -6px rgba(var(--dg-accent-rgb),0.5), 0 0 0 1px rgba(var(--dg-accent-rgb),0.3); transition:transform .1s ease, filter .15s ease; }
       .dg-fab-money:hover { filter:brightness(1.07); }
       .dg-fab-money:active { transform:scale(0.93); }
+      .dg-fab-money span { display:none; }
+      @media (min-width:900px) {
+        .dg-fab-money-texto { width:auto; height:52px; gap:9px; padding:0 20px 0 16px; border-radius:99px; font-family:'Jost',sans-serif; font-size:16px; font-weight:600; }
+        .dg-fab-money-texto span { display:inline; }
+      }
+      /* ---- Cargar la factura de un gasto (24/12/2026) ---- */
+      .dg-modal-gasto { max-width:500px; }
+      .dg-cargafac { padding:12px; border:1.5px dashed rgba(var(--dg-line-rgb),.34); border-radius:var(--dg-r-tarjeta); margin:8px 0 4px; }
+      .dg-cargafac-encima { border-color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),.12); }
+      .dg-cargafac p { margin:9px 0 0; color:var(--dg-text-dim); font-size:12px; text-align:center; }
+      .dg-cargafac-btns { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
+      .dg-form .dg-cargafac-btn, .dg-cargafac-btn { position:relative; display:flex; align-items:center; justify-content:center; gap:9px; min-height:58px; margin:0; padding:9px; border:1px solid rgba(var(--dg-line-rgb),.22); border-radius:var(--dg-r-bloque); background:rgba(var(--dg-line-rgb),.07); color:var(--dg-text); font-size:15px; font-weight:600; letter-spacing:0; text-transform:none; text-align:center; cursor:pointer; }
+      .dg-cargafac-btn:hover { background:rgba(var(--dg-line-rgb),.13); }
+      .dg-cargafac-btn:focus-within { outline:2px solid var(--dg-accent); outline-offset:2px; }
+      .dg-cargafac-btn input { position:absolute; width:1px !important; height:1px !important; min-height:0 !important; opacity:0; overflow:hidden; padding:0 !important; border:0 !important; }
+      /* En la compu no hay cámara para sacarle la foto a un papel. */
+      @media (hover:hover) and (pointer:fine) { .dg-cargafac-btns { grid-template-columns:1fr; } .dg-form .dg-cargafac-camara, .dg-cargafac-camara { display:none; } }
+      @media (hover:none) { .dg-cargafac > p { display:none; } }
+      .dg-cargafac-lista { display:flex; align-items:center; gap:13px; border-style:solid; }
+      .dg-cargafac-mini { flex:none; display:flex; align-items:center; justify-content:center; width:62px; height:76px; overflow:hidden; border-radius:var(--dg-r-control); background:rgba(var(--dg-line-rgb),.1); color:var(--dg-text-dim); }
+      .dg-cargafac-mini img { width:100%; height:100%; object-fit:cover; display:block; }
+      .dg-cargafac-txt { min-width:0; flex:1; display:flex; flex-direction:column; gap:3px; }
+      .dg-cargafac-txt strong { display:flex; align-items:center; gap:7px; font-size:15px; font-weight:600; }
+      .dg-cargafac-txt small { color:var(--dg-text-dim); font-size:13px; line-height:1.35; overflow-wrap:anywhere; }
+      .dg-cargafac-ok svg { color:var(--dg-success); }
+      .dg-cargafac-acc { display:flex; gap:14px; }
+      .dg-cargafac-acc button, .dg-cargafac-detalle { display:inline-flex; align-items:center; gap:5px; min-height:32px; padding:2px 0; border:0; background:none; color:var(--dg-accent); font-family:inherit; font-size:13px; font-weight:600; cursor:pointer; }
+      .dg-cargafac-guardado { display:flex; align-items:center; gap:7px; margin:0 0 8px; font-size:14px; font-weight:600; color:var(--dg-success); }
+      .dg-cargafac-repetido { display:flex; gap:7px; margin:7px 0 0; font-size:13px; line-height:1.4; color:var(--dg-warning); }
+      .dg-cargafac-repetido svg { flex:none; margin-top:2px; }
+      .dg-cargafac-problema { display:flex; flex-direction:column; gap:8px; margin-top:9px; padding:10px 12px; border-radius:var(--dg-r-bloque); background:rgba(var(--dg-warning-rgb),.14); font-size:13px; line-height:1.4; }
+      .dg-cargafac-problema > div { display:flex; flex-wrap:wrap; gap:7px; }
       .dg-fab-chat { position:fixed; z-index:45;
         left:calc(18px + env(safe-area-inset-left, 0px)); bottom:calc(18px + env(safe-area-inset-bottom, 0px));
         width:52px; height:52px; border-radius:50%; display:flex; align-items:center; justify-content:center;
@@ -30416,13 +29673,6 @@ function Style() {
         border:1px solid rgba(var(--dg-line-rgb),0.14); background:var(--dg-surface); color:var(--dg-text-dim); font-size:13px; font-weight:600; font-family:'Jost',sans-serif; white-space:nowrap; }
       .dg-mov-tipo .dg-mov-tipo-on.dg-mov-egreso { border-color:var(--dg-danger); background:color-mix(in srgb, var(--dg-danger) 12%, var(--dg-surface)); color:var(--dg-danger); }
       .dg-mov-tipo .dg-mov-tipo-on.dg-mov-ingreso { border-color:var(--dg-success); background:color-mix(in srgb, var(--dg-success) 12%, var(--dg-surface)); color:var(--dg-success); }
-      .dg-mov-factura { border:1px solid rgba(var(--dg-line-rgb),0.14); border-radius:var(--dg-r-tarjeta); padding:10px 12px; margin-top:6px; }
-      .dg-mov-factura > label { margin-top:0 !important; }
-      .dg-mov-factura-btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; }
-      .dg-mov-factura-btns label { cursor:pointer; }
-      .dg-mov-factura-ok { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:6px; font-size:13px; }
-      .dg-mov-factura-ok a { color:var(--dg-success); font-weight:600; }
-      .dg-modal .dg-mov-factura-ok a { color:#7FD1B4 !important; }
       .dg-mobile-back-fab { display:none; }
       @media (max-width:680px) {
         .dg-mobile-back-fab {
@@ -30643,8 +29893,6 @@ function Style() {
       .dg-reclamo-editar { margin:2px 0 12px; border:1px solid rgba(var(--dg-line-rgb),0.12); border-radius:var(--dg-r-control); padding:8px 11px; }
       .dg-reclamo-editar summary { cursor:pointer; font-size:13px; font-weight:600; color:var(--dg-text-dim); display:flex; align-items:center; gap:6px; }
       .dg-reclamo-editar[open] summary { margin-bottom:4px; color:var(--dg-text); }
-      .dg-logistics-extra { border-color:rgba(var(--dg-accent-rgb),0.3); }
-      .dg-logistics-extra .dg-logistics-head span { color:var(--dg-accent); }
       .dg-fab-reloj { font-weight:600; }
       .dg-fab-reloj-ok { color:var(--dg-text-faint); }
       .dg-fab-reloj-alerta { color:var(--dg-warning); }
@@ -31131,6 +30379,11 @@ function Style() {
       .dg-fab-coloca { border-left-color:var(--dg-estado-grabado); }
       .dg-fab-retira { border-left:4px solid var(--dg-verde-retira); }
       .dg-fab-terminado { box-shadow: 0 0 0 2px var(--dg-success); }
+      .dg-sinacceso { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; min-height:60vh; padding:40px 20px; text-align:center; }
+      .dg-sinacceso > span { display:flex; padding:15px; margin-bottom:6px; border-radius:50%; background:rgba(var(--dg-accent-rgb),.13); color:var(--dg-accent); }
+      .dg-sinacceso h2 { margin:0; font-size:20px; font-weight:600; }
+      .dg-sinacceso p { max-width:320px; margin:0; color:var(--dg-text-dim); font-size:14px; }
+      .dg-sinacceso > div { display:flex; flex-wrap:wrap; justify-content:center; gap:10px; margin-top:12px; }
       .dg-room-sin-permiso { filter:grayscale(.85); opacity:.5; }
       /* Copia del teléfono (18/12/2026): se ve todo, no se toca nada hasta que llegan los datos nuevos. */
       .dg-en-copia:not(.dg-copia-sin-red) > *:not(.dg-copia-aviso) { pointer-events:none; }
@@ -31266,6 +30519,62 @@ function Style() {
       .dg-entrega-foto > span { font-size:12px; font-weight:600; color:var(--dg-text-dim); }
       .dg-foto-entrega-link { margin-left:6px; padding:2px 8px; min-height:0; }
       .dg-recorrido-maps { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; }
+      /* ---- Logística: la lista de paradas (24/12/2026) ---- */
+      .dg-page.dg-logi { max-width:880px; margin-left:0; }
+      .dg-logi-resumen { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px; margin:0 0 14px; }
+      .dg-logi-resumen p { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; margin:0; color:var(--dg-text-dim); font-size:15px; }
+      .dg-logi-resumen p strong { color:var(--dg-text); font-size:20px; font-weight:600; }
+      .dg-logi-resumen > div { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
+      .dg-paradas { display:flex; flex-direction:column; gap:12px; }
+      .dg-paradas-dia { margin:10px 0 -2px; font-family:'Jost',sans-serif; font-size:16px; font-weight:600; color:var(--dg-text); }
+      .dg-parada { --tono:var(--dg-accent); display:grid; grid-template-columns:34px minmax(0,1fr); gap:14px; padding:16px 18px 12px 16px; border:1px solid rgba(var(--dg-line-rgb),.16); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); }
+      .dg-parada-cambio { --tono:var(--dg-cambio); } .dg-parada-visita { --tono:var(--dg-visita); } .dg-parada-retiro { --tono:var(--dg-retiro); }
+      .dg-parada-devolucion { --tono:var(--dg-devolucion); } .dg-parada-material { --tono:var(--dg-material); }
+      .dg-parada-num { display:flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:50%; background:color-mix(in srgb, var(--tono) 16%, transparent); color:var(--tono); font-family:'Jost',sans-serif; font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; }
+      .dg-parada-cuerpo { min-width:0; }
+      .dg-parada-cab { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-height:34px; }
+      .dg-parada-cab h3 { margin:0; font-family:'Jost',sans-serif; font-size:19px; font-weight:600; line-height:1.2; overflow-wrap:anywhere; }
+      .dg-parada-tipo { padding:2px 9px; border-radius:99px; background:color-mix(in srgb, var(--tono) 16%, transparent); color:var(--tono); font-size:12px; font-weight:600; }
+      .dg-parada-hora { display:inline-flex; align-items:center; gap:5px; margin-left:auto; color:var(--dg-text); font-size:14px; font-weight:600; }
+      .dg-parada-dir { margin:2px 0 0; font-size:16px; line-height:1.35; overflow-wrap:anywhere; }
+      .dg-parada-lleva { margin:3px 0 0; color:var(--dg-text-dim); font-size:14px; line-height:1.4; }
+      .dg-parada-plata { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 9px; margin-top:11px; }
+      .dg-parada-plata > span { font-size:14px; color:var(--dg-text-dim); }
+      .dg-parada-plata > strong { color:var(--dg-danger); font-size:21px; font-weight:700; font-variant-numeric:tabular-nums; }
+      .dg-parada-plata > small { color:var(--dg-text-dim); font-size:13px; }
+      .dg-parada-nada { display:flex; align-items:center; gap:6px; margin:11px 0 0; color:var(--dg-success); font-size:14px; font-weight:600; }
+      .dg-parada .dg-logistics-cobro { margin:9px 0 0; }
+      .dg-parada-botones { display:flex; flex-wrap:wrap; gap:8px; margin-top:13px; }
+      .dg-parada-botones > * { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:42px; padding:8px 14px; font-size:14px; text-decoration:none; }
+      .dg-parada-botones svg { flex:none; }
+      .dg-parada-botones .dg-corto { display:none; }
+      .dg-parada-listo { margin-left:auto; }
+      .dg-parada-listo:disabled { opacity:.45; cursor:not-allowed; }
+      .dg-parada-mas { margin-top:8px; }
+      .dg-parada-mas > summary { display:inline-flex; align-items:center; gap:4px; min-height:34px; color:var(--dg-text-dim); font-size:13px; font-weight:600; list-style:none; cursor:pointer; }
+      .dg-parada-mas > summary::-webkit-details-marker { display:none; }
+      .dg-parada-mas > summary svg { transition:transform .15s ease; }
+      .dg-parada-mas[open] > summary svg { transform:rotate(90deg); }
+      .dg-parada-mas-in { display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:4px 0 8px; }
+      .dg-parada-mas-in > .dg-flete-cobro { width:100%; }
+      .dg-parada-mas-in > div { justify-content:flex-start; margin-left:0; }
+      .dg-parada-mas-in .dg-logistics-plata-btn { margin-left:0; width:auto; }
+      .dg-parada-datos { display:flex; flex-wrap:wrap; gap:3px 16px; margin:0; font-size:13px; color:var(--dg-text-dim); }
+      .dg-parada-datos a { color:var(--dg-accent); }
+      .dg-parada-espejos { display:flex; flex-wrap:wrap; gap:6px; }
+      .dg-parada-espejos > span { flex-basis:100%; font-size:12px; font-weight:600; color:var(--dg-text-dim); }
+      @media (max-width:680px) {
+        .dg-parada { grid-template-columns:minmax(0,1fr); gap:0; padding:14px 13px 9px; }
+        .dg-parada-num { position:absolute; width:30px; height:30px; font-size:15px; }
+        .dg-parada-cab { padding-left:40px; min-height:30px; }
+        .dg-parada-hora { margin-left:0; flex-basis:100%; }
+        .dg-parada-dir { margin-top:7px; }
+        .dg-parada-botones { display:grid; grid-template-columns:repeat(auto-fit, minmax(92px, 1fr)); }
+        .dg-parada-botones > * { padding:8px 4px; gap:5px; font-size:13px; }
+        .dg-parada-botones .dg-largo { display:none; } .dg-parada-botones .dg-corto { display:inline; }
+        .dg-logi-resumen .dg-btn-ghost { padding:8px 10px; font-size:13px; }
+        .dg-parada-listo { grid-column:1 / -1; margin-left:0; min-height:48px; font-size:16px; }
+      }
       .dg-recorrido-barra { margin:0 0 12px; }
       /* Ventas › Clientes */
       .dg-clientes { display:flex; flex-direction:column; gap:8px; }
@@ -32435,40 +31744,15 @@ function Style() {
         .dg-presu-firma-empresa { font-weight:700; letter-spacing:.4px; }
       }
 
-      .dg-plant-outer { position:relative; }
-      .dg-plant-outer::after { display:none; }
-      .dg-plant-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-template-rows:repeat(2,1fr); gap:14px; background:transparent; padding:0; }
-      .dg-room-tile { position:relative; min-height:0; padding:0; cursor:pointer; box-sizing:border-box; overflow:hidden; border:1px solid rgba(var(--dg-line-rgb),0.1); transition:border-color .2s ease, box-shadow .2s ease, transform .2s ease; }
-      .dg-room-tile:hover { z-index:2; }
-      .dg-room-tile:nth-child(1), .dg-room-tile:nth-child(3), .dg-room-tile:nth-child(4), .dg-room-tile:nth-child(6) { border-radius:var(--dg-r-marco); }
-      .dg-room-tile-oficina { background: var(--dg-surface-2); }
-      .dg-room-tile-fabrica { background:#1A1815; }
-      .dg-room-tile-despacho { background:#1A1815; }
 
       .dg-room-scene { position:absolute; inset:0; background:#12100E; }
       .dg-scene-image { position:absolute; inset:0; background-repeat:no-repeat; background-size:300% 200%; transform:scale(1.015); transition:transform .45s ease, filter .3s ease; }
       .dg-scene-shade { position:absolute; inset:0; }
       .dg-scene-watermark { display:none; }
 
-      .dg-room-plate { position:absolute; display:flex; align-items:center; backdrop-filter:blur(14px); }
-      .dg-room-plate-num { font-family:'JetBrains Mono', monospace; }
-      .dg-room-plate-icon { display:flex; align-items:center; justify-content:center; background: color-mix(in srgb, var(--scf, var(--dg-accent)) 18%, transparent); color: var(--scf, var(--dg-accent)); }
-      .dg-room-plate-text { display:flex; flex-direction:column; min-width:0; flex:1; }
-      .dg-room-plate-name { font-family:'Jost', sans-serif; font-weight:600; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-      .dg-room-plate-sub { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-      .dg-room-plate-pct { font-family:'JetBrains Mono', monospace; font-weight:700; }
 
       @media (max-width:680px) {
-        .dg-overview-head { align-items:flex-start; flex-direction:column; }
         .dg-summary { justify-content:flex-start; }
-        .dg-plant-grid { grid-template-columns:repeat(2,1fr); grid-template-rows:repeat(3,1fr); transform:none; gap:8px; box-shadow:none; padding:0; background:transparent; }
-        .dg-plant-outer { perspective:none; padding:0 0 24px; }
-        .dg-plant-outer::after { display:none; }
-        .dg-room-tile { border-width:1px; border-color: rgba(var(--dg-line-rgb),0.1); transform:none; box-shadow: 0 6px 16px -8px rgba(0,0,0,0.6); }
-        .dg-room-tile:hover { transform:none; }
-        .dg-room-plate { gap:5px; }
-        .dg-room-plate-icon { width:22px; height:22px; min-width:22px; }
-        .dg-room-plate-num { display:none; }
 
         /* Campos y botones mas grandes para el dedo */
         .dg-field input, .dg-field select { font-size:15px; padding:12px 12px; }
@@ -32527,7 +31811,6 @@ function Style() {
         .dg-empleado-config-valores { grid-column:1/-1; grid-row:2; white-space:normal; }
         .dg-empleado-config-actions { grid-column:2; grid-row:1; }
         .dg-modal-sticky-actions { margin:13px -16px -16px; padding:11px 16px; }
-        .dg-room-tile:nth-child(1), .dg-room-tile:nth-child(2), .dg-room-tile:nth-child(3), .dg-room-tile:nth-child(4), .dg-room-tile:nth-child(5), .dg-room-tile:nth-child(6) { border-radius:var(--dg-r-tarjeta); }
         .dg-form-row { flex-direction:column; }
         .dg-charts { flex-direction:column; }
         .dg-quote-grid { flex-direction:column; }
@@ -32541,16 +31824,10 @@ function Style() {
         .dg-sueldo-resumen-metricas, .dg-sueldo-resumen-oficina .dg-sueldo-resumen-metricas { grid-template-columns:1fr 1fr; }
         .dg-sueldo-semana-preview { grid-template-columns:1fr; }
         .dg-sueldo-semana-preview strong { text-align:left; }
-        .dg-plant-grid { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(3,1fr); }
-        .dg-room-tile { min-height:150px; aspect-ratio:1/1; }
-        .dg-room-plate { left:7px; right:7px; bottom:7px; padding:7px; }
-        .dg-room-plate-pct { display:none; }
         .dg-quick-buttons { grid-template-columns:1fr !important; }
         .dg-total-card { min-width:100%; }
       }
       @media (max-width:340px) {
-        .dg-plant-grid { grid-template-columns:1fr; grid-template-rows:none; }
-        .dg-room-tile { min-height:190px; }
       }
 
       /* Sistema visual profesional · V2 */
@@ -32612,41 +31889,81 @@ function Style() {
       .dg-nav-btn.dg-nav-on { color:var(--dg-text); background:rgba(var(--dg-line-rgb),.045); }
       .dg-nav-crumb { padding-left:3px; color:var(--dg-text) !important; background:transparent !important; }
 
-      .dg-overview-head { max-width:1180px; margin:0 auto 22px; padding:0 2px; align-items:flex-end; background:transparent; border:0; border-radius:0; box-shadow:none; }
+      .dg-overview-head { box-sizing:border-box; display:flex; justify-content:space-between; align-items:flex-end; gap:24px; max-width:1180px; margin:0 auto 22px; padding:0 2px; }
+      .dg-overview-copy { min-width:0; }
+      .dg-overview-copy h1 { margin:0; font-family:'Jost',sans-serif; font-size:24px; line-height:1.12; letter-spacing:-0.2px; }
+      .dg-overview-copy p { max-width:590px; margin:9px 0 0; color:var(--dg-text-faint); font-size:13px; line-height:1.5; }
+      @media (max-width:900px) { .dg-overview-head { align-items:flex-start; flex-direction:column; gap:14px; } }
       .dg-eyebrow { margin-bottom:8px; color:var(--dg-accent); font-size:11px; letter-spacing:1px; }
-      .dg-overview-copy h1 { font-size:clamp(24px,3vw,24px); line-height:1.12; letter-spacing:-0.2px; }
-      .dg-overview-copy p { max-width:590px; margin-top:9px; color:var(--dg-text-faint); font-size:13px; }
+
+      /* ---- Inicio: el saludo y la casa sin techo (24/12/2026) ---- */
+      .dg-saludo { max-width:1180px; margin:0 auto 6px; padding:0 2px; }
+      /* En la compu la fecha ya está en el encabezado. */
+      .dg-saludo-fecha { display:none; color:var(--dg-text-dim); font-size:13px; }
+      .dg-saludo h1 { margin:2px 0 0; font-family:'Jost',sans-serif; font-size:32px; font-weight:600; line-height:1.15; letter-spacing:-0.4px; text-wrap:balance; }
+      .dg-saludo p { margin:6px 0 0; color:var(--dg-text-dim); font-size:15px; line-height:1.45; }
+      .dg-casa {
+        --b-calle:#1E2229; --b-manzana:#171B20; --b-raya:#333945; --b-pared:#2F3440; --b-techo:#4A3A3E; --b-techo2:#343A58; --b-ventana:#E3C98A; --b-hoja:#2C4237; --b-tronco:#2E2A2C; --b-poste:#4A505E; --b-foco:#FFE9AE; --b-farol:.16; --b-sombra:rgba(0,0,0,.22); --b-auto:#4A5470; --b-auto2:#6A4A48;
+        --c-cesped:#4C6B52; --c-cesped2:#33493A; --c-vereda:#6E6A80; --c-camino:#77728A;
+        --c-pared:#A9A2BE; --c-tapa:#D9D3E8; --c-indigo:#4A4296; --c-ladrillo:#A85A44;
+        --c-piso-fabrica:#6F6C7E; --c-piso-logistica:#5E7486; --c-piso-ventas:#8F7050; --c-piso-postventa:#93614F; --c-piso-admin:#655E92;
+        --c-madera:#B08558; --c-metal:#8E8BA3; --c-oscuro:#262238; --c-tela:#3E6A62; --c-alfombra:#5A4A78; --c-alfombra2:#4A447C;
+        --c-carton:#B58D5E; --c-cinta:#D9BC8C; --c-vidrio:#A9D6E4; --c-espejo:#CFE6F0; --c-luz:#FFF3C9; --c-halo:.3; --c-pantalla:#8FD0F0;
+        --c-maceta:#A5603F; --c-hoja:#5E9A63; --c-hoja2:#44794E; --c-tronco:#6B4C38; --c-camion:#E6E1EF;
+        max-width:min(1080px, max(640px, calc((100vh - 330px) * 1.6))); margin:0 auto; padding-bottom:28px;
+      }
+      .dg-app[data-theme="light"] .dg-casa {
+        --b-calle:#DDD6CA; --b-manzana:#E9E6D6; --b-raya:#F6F2EA; --b-pared:#F4EEE4; --b-techo:#D9AE9C; --b-techo2:#B4B3CE; --b-ventana:#C3D6DE; --b-hoja:#B4CDA2; --b-tronco:#C2AC98; --b-poste:#A9A3A6; --b-foco:#FFF6D6; --b-farol:0; --b-sombra:rgba(40,30,60,.07); --b-auto:#A9B9CE; --b-auto2:#D9A898;
+        --c-cesped:#A9CB8E; --c-cesped2:#82A56C; --c-vereda:#D8D0C4; --c-camino:#CFC7BA;
+        --c-pared:#F3ECE0; --c-tapa:#2F2A56; --c-indigo:#4B439A; --c-ladrillo:#C46A50;
+        --c-piso-fabrica:#CBC6BD; --c-piso-logistica:#AFC4CE; --c-piso-ventas:#DDBB8C; --c-piso-postventa:#DDA78F; --c-piso-admin:#B4ACD6;
+        --c-madera:#B9824C; --c-metal:#A6A3B5; --c-oscuro:#3A3552; --c-tela:#4F8F82; --c-alfombra:#8E7BB0; --c-alfombra2:#9088C4;
+        --c-carton:#CDA26C; --c-cinta:#EBD3A6; --c-vidrio:#BFE3EE; --c-espejo:#DDF0F7; --c-luz:#FFF6D6; --c-halo:.45; --c-pantalla:#7CC4EA;
+        --c-maceta:#B9683F; --c-hoja:#6DAF63; --c-hoja2:#4F8F50; --c-tronco:#8A6246; --c-camion:#FFFFFF;
+      }
+      .dg-casa-escena { position:relative; width:100%; }
+      .dg-casa-escena > svg { position:absolute; inset:0; width:100%; height:100%; display:block; overflow:visible; }
+      .dg-casa-amb { cursor:pointer; }
+      .dg-casa-amb-no { opacity:.45; }
+      .dg-casa-marco { fill:#FFFFFF; fill-opacity:0; stroke:var(--dg-accent); stroke-width:4; stroke-opacity:0; stroke-linejoin:round; pointer-events:none; transition:fill-opacity .15s ease, stroke-opacity .15s ease; }
+      .dg-casa-amb-on .dg-casa-marco { fill-opacity:.14; stroke-opacity:1; }
+      .dg-casa-cartel { position:absolute; left:var(--x); top:var(--y); transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:1px; padding:7px 13px 8px; border:1px solid rgba(var(--dg-line-rgb),.18); border-radius:var(--dg-r-bloque); background:var(--dg-surface); color:var(--dg-text); font-family:'Jost',sans-serif; line-height:1.2; white-space:nowrap; cursor:pointer; box-shadow:0 6px 16px -8px rgba(10,8,30,.55); transition:border-color .15s ease; }
+      .dg-casa-cartel strong { display:flex; align-items:center; gap:5px; font-size:15px; font-weight:600; }
+      .dg-casa-cartel small { color:var(--dg-text-dim); font-size:12px; }
+      .dg-casa-cartel-on { border-color:var(--dg-accent); z-index:2; }
+      .dg-casa-cartel:focus-visible { outline:3px solid var(--dg-accent); outline-offset:2px; }
+      .dg-casa-lista { display:none; }
+      .dg-casa-lista button { display:flex; align-items:center; gap:10px; min-height:50px; padding:9px 13px; border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:var(--dg-r-bloque); background:var(--dg-surface); color:var(--dg-text); font-family:'Jost',sans-serif; text-align:left; cursor:pointer; }
+      .dg-casa-lista i { flex:none; width:11px; height:11px; border-radius:3px; background:var(--sc, var(--dg-accent)); }
+      .dg-casa-lista span { flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.2; }
+      .dg-casa-lista strong { font-size:15px; font-weight:600; }
+      .dg-casa-lista small { color:var(--dg-text-dim); font-size:12px; }
+      .dg-casa-lista svg { flex:none; color:var(--dg-text-faint); }
+      .dg-casa-sueltos { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:14px; }
+      @media (max-width:680px) {
+        .dg-saludo-fecha { display:block; }
+        .dg-saludo h1 { font-size:26px; }
+        .dg-casa { max-width:none; margin:12px 0 0; padding-bottom:84px; }
+        /* En el inicio del teléfono los botones redondos van al final de la
+           página, en fila: flotando tapaban las tarjetas de los sectores. */
+        .dg-app.dg-en-inicio { position:relative; min-height:100vh; min-height:100dvh; }
+        .dg-app.dg-en-inicio :is(.dg-fab-money, .dg-fab-chat, .dg-fab-tareas) { position:absolute; bottom:calc(18px + env(safe-area-inset-bottom, 0px)); }
+        .dg-app.dg-en-inicio .dg-fab-tareas { left:calc(84px + env(safe-area-inset-left, 0px)); }
+        .dg-app.dg-en-inicio.dg-con-aviso-version .dg-casa { padding-bottom:206px; }
+        .dg-app.dg-en-inicio.dg-con-aviso-version :is(.dg-fab-money, .dg-fab-chat, .dg-fab-tareas) { bottom:calc(140px + env(safe-area-inset-bottom, 0px)); }
+        .dg-casa-escena { width:calc(100% + 24px); margin:0 -12px; }
+        .dg-casa-cartel { left:var(--x-cel); top:var(--y-cel); padding:3px 7px 4px; border-radius:var(--dg-r-control); }
+        .dg-casa-cartel strong { font-size:12px; }
+        .dg-casa-cartel small { display:none; }
+        .dg-casa-lista { position:relative; display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:14px; }
+        .dg-casa-lista button:last-child:nth-child(odd) { grid-column:1 / -1; }
+      }
       .dg-summary { max-width:480px; gap:6px; }
       .dg-chip { padding:6px 10px; background:var(--dg-surface); border-color:rgba(var(--dg-line-rgb),.09); color:var(--dg-text-dim); font-family:'Jost',sans-serif; font-size:11px; }
       .dg-chip-dot { width:6px; height:6px; box-shadow:0 0 7px color-mix(in srgb, var(--c) 70%, transparent); }
 
-      .dg-plant-outer { max-width:1180px; margin:0 auto; padding:0 0 28px; }
-      .dg-building-shell { overflow:hidden; border:1px solid rgba(var(--dg-line-rgb),.15); border-radius:var(--dg-r-marco); background:var(--dg-surface); box-shadow:0 18px 46px -38px var(--dg-shadow); }
-      .dg-building-head { min-height:70px; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:15px 20px; border-bottom:1px solid rgba(var(--dg-line-rgb),.08); background:linear-gradient(90deg, rgba(var(--dg-accent-rgb),.055), transparent 48%); }
-      .dg-building-head > div { display:flex; flex-direction:column; gap:1px; }
-      .dg-building-kicker { color:var(--dg-text-faint); font-size:11px; font-weight:700; letter-spacing:1px; text-transform:uppercase; }
-      .dg-building-head strong { font-family:'Jost',sans-serif; font-size:15px; letter-spacing:-0.2px; }
-      .dg-building-count { display:flex; align-items:center; gap:7px; padding:7px 10px; border:1px solid rgba(var(--dg-line-rgb),.09); border-radius:var(--dg-r-control); color:var(--dg-text-dim); font-size:11px; background:rgba(var(--dg-line-rgb),.018); }
-      .dg-building-floor { display:grid; grid-template-columns:94px minmax(0,1fr); gap:16px; padding:16px 18px; }
-      .dg-building-ground { border-top:1px solid rgba(var(--dg-line-rgb),.08); }
-      .dg-floor-label { display:flex; flex-direction:column; justify-content:center; align-items:flex-start; padding-left:4px; }
-      .dg-floor-label strong { font-family:'JetBrains Mono',monospace; color:var(--dg-text-faint); font-size:24px; line-height:1; }
-      .dg-floor-label span { margin-top:7px; color:var(--dg-text-dim); font-size:11px; font-weight:600; letter-spacing:0.3px; text-transform:uppercase; }
-      .dg-building-floor .dg-plant-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-template-rows:none; gap:12px; }
-      .dg-building-foot { min-height:38px; display:flex; align-items:center; justify-content:center; gap:9px; border-top:1px solid rgba(var(--dg-line-rgb),.08); color:var(--dg-text-faint); font-size:11px; background:rgba(var(--dg-line-rgb),.012); }
-      .dg-building-foot .dg-live-dot { width:5px; height:5px; box-shadow:none; }
-      .dg-room-tile { aspect-ratio:16/9; border-radius:var(--dg-r-tarjeta) !important; border-color:rgba(var(--dg-line-rgb),.105); background:var(--dg-bg); box-shadow:none; text-align:left; }
-      .dg-room-tile:hover { transform:translateY(-2px); border-color:color-mix(in srgb, var(--sc, var(--dg-accent)) 58%, rgba(var(--dg-line-rgb),.12)); box-shadow:0 16px 34px -24px rgba(0,0,0,.9); }
       .dg-scene-image { filter:grayscale(1) sepia(.1) saturate(.76) contrast(.74) brightness(1.32); }
-      .dg-room-tile:hover .dg-scene-image { transform:scale(1.045); filter:grayscale(1) sepia(.08) saturate(.82) contrast(.78) brightness(1.38); }
       .dg-scene-shade { background:linear-gradient(180deg,rgba(8,6,4,0),rgba(8,6,4,.025) 52%,rgba(8,6,4,.44) 100%),linear-gradient(125deg,color-mix(in srgb,var(--accent) 5%,transparent),transparent 54%); }
-      .dg-room-plate { left:10px; right:10px; bottom:9px; gap:8px; padding:9px 10px; border:0; border-top:2px solid color-mix(in srgb,var(--scf, var(--dg-accent)) 62%,rgba(var(--dg-line-rgb),.08)); border-radius:var(--dg-r-tarjeta); background:rgba(12,9,7,.76); box-shadow:none; }
-      .dg-room-plate-num { color:#AFA394; font-size:11px; }
-      .dg-room-plate-icon { width:25px; height:25px; min-width:25px; border-radius:50%; }
-      .dg-room-plate-name { color:#F3EDE4; font-size:13px; }
-      .dg-room-plate-sub { color:#B8AB9A; font-size:11px; }
-      .dg-room-plate-pct { font-size:11px; }
-      .dg-room-enter { top:9px; right:9px; width:28px; height:28px; background:rgba(12,9,7,.72); border:1px solid rgba(238,226,210,.16); color:#F3EDE4; }
 
       .dg-sector-page, .dg-page { max-width:1120px; }
       .dg-sector-page:has(.dg-venc), .dg-page:has(.dg-venc), .dg-page.dg-venc { max-width:1420px; }
@@ -32780,7 +32097,6 @@ function Style() {
       .dg-order-disclosure { display:block; cursor:default; }
       .dg-order-disclosure > summary::-webkit-details-marker,
       .dg-order-mirror > summary::-webkit-details-marker,
-      .dg-logistics-mirror > summary::-webkit-details-marker { display:none; }
       .dg-order-compact { display:grid; grid-template-columns:minmax(150px,1.35fr) minmax(78px,.55fr) minmax(96px,.66fr) minmax(140px,1fr) auto minmax(104px,.62fr) 18px; align-items:center; gap:10px; min-height:52px; padding:8px 12px; list-style:none; background:var(--dg-order-info); cursor:pointer; }
       .dg-order-compact:hover { background:color-mix(in srgb,var(--dg-order-info) 92%,var(--dg-accent) 8%); }
       .dg-order-compact-item { min-width:0; display:flex; flex-direction:column; justify-content:center; gap:2px; }
@@ -32836,45 +32152,15 @@ function Style() {
       .dg-shipping-mapa-ok { display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:600; color:var(--dg-success); }
 
       /* Logística: una entrega por cliente, con la información de calle a primera vista. */
-      .dg-logistics-list { display:flex; flex-direction:column; gap:12px; max-height:none; overflow:visible; }
-      .dg-logistics-card { flex-shrink:0; overflow:hidden; padding:0; border-color:rgba(var(--dg-accent-rgb),.28); }
-      .dg-logistics-head { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid rgba(var(--dg-line-rgb),.11); background:var(--dg-order-flow); }
-      .dg-logistics-head > span { display:flex; align-items:center; gap:6px; color:var(--dg-accent); font-size:11px; font-weight:750; letter-spacing:0.6px; text-transform:uppercase; }
-      .dg-logistics-head > strong { color:var(--dg-text-dim); font-family:'JetBrains Mono',monospace; font-size:11px; }
-      .dg-logistics-head > time { color:var(--dg-text); font-family:'JetBrains Mono',monospace; font-size:11px; }
-      .dg-logistics-data { display:flex; flex-direction:column; gap:10px; padding:11px 12px; background:var(--dg-order-info); }
       /* Arriba y grande lo que el flete necesita leer manejando: a dónde va
          y a quién llama. El resto es contexto. */
-      .dg-logistics-ident { min-width:0; display:flex; flex-direction:column; gap:5px; }
-      .dg-logistics-nombre, .dg-logistics-direccion { min-width:0; display:flex; align-items:flex-start; gap:9px; overflow-wrap:anywhere; color:var(--dg-text); font-family:'Jost',sans-serif; font-size:18px; font-weight:600; line-height:1.25; }
-      .dg-logistics-tel { width:max-content; max-width:100%; display:flex; align-items:center; gap:9px; color:var(--dg-text); font-family:'JetBrains Mono',monospace; font-size:18px; font-weight:700; text-decoration:none; }
-      a.dg-logistics-tel:hover { color:var(--dg-accent-2); }
-      .dg-logistics-nombre > svg, .dg-logistics-direccion > svg, .dg-logistics-tel > svg { flex:none; margin-top:2px; color:var(--dg-accent); }
-      .dg-logistics-meta { min-width:0; overflow-wrap:anywhere; color:var(--dg-text-dim); font-size:13px; line-height:1.35; }
       /* La plata: sigue con su color, pero chica y en una sola línea. */
-      .dg-logistics-plata { display:flex; align-items:center; flex-wrap:wrap; gap:7px 15px; margin-top:2px; padding-top:9px; border-top:1px solid rgba(var(--dg-line-rgb),.12); }
-      .dg-logistics-plata-item { display:flex; align-items:baseline; gap:6px; color:var(--dg-text-faint); font-size:11px; font-weight:750; letter-spacing:0.6px; text-transform:uppercase; }
-      .dg-logistics-plata-item > strong { color:var(--dg-text); font-family:'JetBrains Mono',monospace; font-size:15px; font-weight:700; letter-spacing:0; text-transform:none; }
-      .dg-logistics-plata-total > strong { font-size:18px; }
       .dg-plata-debe > strong { color:var(--dg-danger); }
       .dg-plata-ok > strong { color:var(--dg-success); }
       .dg-plata-falta > strong { color:var(--dg-warning); }
       .dg-logistics-plata-btn { min-height:32px; margin-left:auto; padding:6px 11px; font-size:11px; }
       /* Ya cobrado: el verde de "hecho" que usa el resto de la app. */
       .dg-logistics-plata-btn-ok { border-color:rgba(var(--dg-success-rgb),.4); background:rgba(var(--dg-success-rgb),.12); color:var(--dg-success); }
-      .dg-logistics-mirrors, .dg-logistics-single { padding:9px 10px 10px; border-top:1px solid rgba(var(--dg-line-rgb),.11); background:var(--dg-order-flow); }
-      .dg-logistics-mirrors { display:flex; flex-direction:column; gap:6px; }
-      .dg-logistics-mirror { overflow:hidden; border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:var(--dg-r-control); background:var(--dg-surface); }
-      .dg-logistics-mirror > summary { min-height:45px; display:grid; grid-template-columns:auto minmax(0,1fr) auto 17px; align-items:center; gap:8px; padding:7px 9px; list-style:none; cursor:pointer; }
-      .dg-logistics-mirror > summary > span, .dg-logistics-single-head > span { color:var(--dg-accent); font-size:11px; font-weight:750; letter-spacing:0.6px; text-transform:uppercase; }
-      .dg-logistics-mirror > summary > strong { overflow:hidden; color:var(--dg-text); font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
-      .dg-logistics-mirror > summary > small { color:var(--dg-text-dim); font-family:'JetBrains Mono',monospace; font-size:11px; }
-      .dg-logistics-mirror > summary > svg { color:var(--dg-text-faint); transition:transform .18s ease; }
-      .dg-logistics-mirror[open] > summary > svg { transform:rotate(90deg); color:var(--dg-accent); }
-      .dg-logistics-mirror-body { padding:0 8px 8px; border-top:1px solid rgba(var(--dg-line-rgb),.1); }
-      .dg-logistics-single-head { display:flex; align-items:center; gap:8px; margin-bottom:7px; padding:0 2px; }
-      .dg-logistics-single-head > strong { color:var(--dg-text); font-size:11px; }
-      .dg-logistics-card .dg-order-flow { border:1px solid rgba(var(--dg-line-rgb),.12); border-top:2px solid rgba(var(--dg-accent-rgb),.42); border-radius:var(--dg-r-control); }
 
       .dg-process-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-bottom:12px; }
       .dg-process-tabs button { --pc:var(--dg-accent); min-height:70px; display:flex; flex-direction:column; justify-content:center; align-items:flex-start; padding:11px 13px; border:1px solid rgba(var(--dg-line-rgb),.09); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); color:var(--dg-text-dim); text-align:left; cursor:pointer; transition:border-color .15s ease,background .15s ease; }
@@ -32889,7 +32175,6 @@ function Style() {
       .dg-factory-queue-tabs button > span { gap:7px; font-size:11px; line-height:1.2; }
 
       /* Contraste del tema claro: fondo de aplicación, superficies y controles se distinguen con claridad. */
-      .dg-app[data-theme="light"] .dg-building-shell,
       .dg-app[data-theme="light"] .dg-sector-hero,
       .dg-app[data-theme="light"] .dg-sector-workbar,
       .dg-app[data-theme="light"] .dg-section-card,
@@ -32903,10 +32188,6 @@ function Style() {
         border-color:rgba(var(--dg-line-rgb),.18);
         box-shadow:0 10px 28px -25px rgba(35,34,31,.4);
       }
-      .dg-app[data-theme="light"] .dg-building-head { background:#F0EEE9; border-bottom-color:rgba(var(--dg-line-rgb),.16); }
-      .dg-app[data-theme="light"] .dg-building-floor { background:#FCFBF8; }
-      .dg-app[data-theme="light"] .dg-building-ground { background:#F1EFEA; border-top-color:rgba(var(--dg-line-rgb),.16); }
-      .dg-app[data-theme="light"] .dg-room-tile { border-color:rgba(var(--dg-line-rgb),.22); box-shadow:0 7px 18px -16px rgba(35,34,31,.58); }
       .dg-app[data-theme="light"] .dg-field input,
       .dg-app[data-theme="light"] .dg-field select,
       .dg-app[data-theme="light"] .dg-form input,
@@ -32950,12 +32231,7 @@ function Style() {
       @media (max-width:900px) {
         .dg-header-context { align-items:flex-start; margin-left:auto; }
         .dg-header-date { display:none; }
-        .dg-overview-head { align-items:flex-start; flex-direction:column; }
         .dg-summary { justify-content:flex-start; }
-        .dg-building-floor { grid-template-columns:1fr; gap:10px; }
-        .dg-floor-label { flex-direction:row; align-items:center; gap:8px; padding:0 2px; }
-        .dg-floor-label strong { font-size:15px; }
-        .dg-floor-label span { margin:0; }
         .dg-sector-workbar { align-items:center; flex-direction:row; }
         .dg-sector-workbar .dg-sector-tabs { width:100%; justify-content:flex-start; }
       }
@@ -32970,19 +32246,6 @@ function Style() {
         .dg-brand-sub, .dg-header-context { display:none; }
         .dg-login-btn { min-height:36px; padding:8px 10px; font-size:11px; }
         .dg-nav { position:sticky; top:calc(env(safe-area-inset-top, 0px) + 66px); z-index:30; margin:10px auto 16px; padding:6px 0; background:var(--dg-bg); backdrop-filter:none; }
-        .dg-overview-head { gap:14px; padding:0 1px; }
-        .dg-overview-copy h1 { font-size:24px; }
-        .dg-building-shell { border-radius:var(--dg-r-marco); }
-        .dg-building-head { min-height:60px; padding:12px; }
-        .dg-building-count { display:none; }
-        .dg-building-floor { padding:11px; }
-        .dg-building-floor .dg-plant-grid { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:none; gap:8px; }
-        .dg-room-tile { min-height:0; aspect-ratio:1/1; border-radius:var(--dg-r-tarjeta) !important; }
-        .dg-room-plate { left:6px; right:6px; bottom:6px; padding:7px; }
-        .dg-room-plate-icon { display:none; }
-        .dg-room-plate-name { font-size:11px; }
-        .dg-room-plate-sub { font-size:11px; }
-        .dg-room-enter { display:none; }
         .dg-sector-hero { min-height:138px; padding:15px; }
         .dg-sector-hero .dg-scene-shade { background:linear-gradient(0deg,rgba(9,7,5,.72) 0%,rgba(9,7,5,.34) 66%,rgba(9,7,5,.1) 100%); }
         .dg-sector-hero-content { padding-top:0; }
@@ -33050,13 +32313,7 @@ function Style() {
         .dg-pedido-card:not(.dg-fabrica-card) .dg-pago-meta { font-size:11px; line-height:1.25; }
         .dg-fabrica-btn { min-width:0; padding:7px 5px; font-size:11px; line-height:1.15; }
         .dg-order-step { min-height:0; }
-        .dg-logistics-head { grid-template-columns:minmax(0,1fr) auto; gap:5px; padding:9px 10px; }
-        .dg-logistics-head > strong { grid-column:1; grid-row:2; }
-        .dg-logistics-head > time { grid-column:2; grid-row:1 / 3; }
-        .dg-logistics-data { gap:9px; padding:9px 10px; }
-        .dg-logistics-plata { gap:6px 13px; }
         .dg-logistics-plata-btn { width:100%; min-height:38px; margin-left:0; justify-content:center; }
-        .dg-logistics-mirror > summary { grid-template-columns:auto minmax(0,1fr) auto 16px; gap:6px; padding:7px 8px; }
       }
       @media (max-width:520px) {
         .dg-order-flow-nav { gap:5px; padding:4px 5px 4px 7px; }
@@ -33067,12 +32324,10 @@ function Style() {
         .dg-step-action, .dg-step-whatsapp { min-width:0; }
       }
       @media (max-width:340px) {
-        .dg-building-floor .dg-plant-grid { grid-template-columns:1fr; }
-        .dg-room-tile { aspect-ratio:16/10; }
       }
       @media (prefers-reduced-motion: reduce) {
         .dg-spin { animation:none; }
-        .dg-room-tile, .dg-scene-image, .dg-flow-dot { transition:none; }
+        .dg-casa-cartel, .dg-casa-marco, .dg-scene-image, .dg-flow-dot { transition:none; }
         .dg-order-flow-slide { animation:none; }
       }
 

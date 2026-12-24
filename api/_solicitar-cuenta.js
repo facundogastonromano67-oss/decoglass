@@ -9,7 +9,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 
-const SECTORES = ["ventas", "fabrica", "administracion", "postventa", "logistica", "marketing"];
+const SECTORES = ["ventas", "fabrica", "administracion", "postventa", "logistica"];
 const ROLES = ["encargado", "operario"];
 
 function limpiarUsuario(n) {
