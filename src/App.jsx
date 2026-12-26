@@ -8586,6 +8586,8 @@ function filasHojaListaDia(items) {
       cliente: p.cliente || "",
       // La aclaración (para el taller + observaciones) ocupa el lugar de las funciones.
       aclaracion,
+      grupo: x.grupo || "",
+      hecho: !!x.hecho,
     };
   });
 }
@@ -8605,6 +8607,9 @@ const ESTILO_HOJA_LISTA = `
         .dg-hld-cols th { background:#D9D9D9 !important; border-bottom:2px solid #444; }
         .dg-hld tbody td { height:22px; }
         .dg-hld tbody tr { break-inside:avoid; }
+        .dg-hld-sep td { text-align:left !important; font-weight:700 !important; background:#FFF2CC !important; }
+        .dg-hld-sep { break-after:avoid; }
+        .dg-hld-check { display:inline-block; box-sizing:border-box; width:16px; height:16px; border:1.5px solid #333; font-size:14px; line-height:13px; font-weight:700; vertical-align:middle; }
         .dg-hld-izq { text-align:left !important; }
         .dg-hld-acl { white-space:nowrap; overflow:hidden; }
         .dg-hld-acl-media { font-size:9.5px; }
@@ -8617,7 +8622,11 @@ const ESTILO_HOJA_LISTA = `
         .dg-hld-tipo-sinled { background:#ECECEC; color:#444; }
         .dg-hld-tipo-import { background:#FCE8D2; color:#9A5512; }
 `;
-function HojaListaDelDia({ items = [], fecha = "", titulo = "LISTA DE PEDIDOS" }) {
+// conHecho: suma al final un casillero para marcar a mano (26/12/2026, Facundo:
+// «para que puedan marcar en papel si está hecho o no»). Lo que en la app ya
+// está terminado sale marcado.
+function HojaListaDelDia({ items = [], fecha = "", titulo = "LISTA DE PEDIDOS", conHecho = false }) {
+  const cols = conHecho ? 14 : 13;
   const filas = filasHojaListaDia(items);
   const d = fecha ? new Date(`${fecha}T12:00:00`) : null;
   const fechaTxt = d && !Number.isNaN(d.getTime()) ? `${d.toLocaleDateString("es-AR", { weekday: "long" })} ${d.getDate()}/${d.getMonth() + 1}` : "";
@@ -8627,23 +8636,25 @@ function HojaListaDelDia({ items = [], fecha = "", titulo = "LISTA DE PEDIDOS" }
       <style>{"@media print { @page { size: A4 landscape; margin: 10mm; } }"}</style>
       <table className="dg-hld">
         <colgroup>
-          {[4.8, 4.5, 4.2, 5.5, 9.5, 7.5, 6.8, 6.5, 11.5, 9.5, 8.5, 7, 14.2].map((w, i) => <col key={i} style={{ width: `${w}%` }} />)}
+          {(conHecho ? [4.6, 4.3, 4, 5.3, 8.8, 7.2, 6.6, 6.3, 11, 9, 8.3, 6.6, 12.5, 5.5] : [4.8, 4.5, 4.2, 5.5, 9.5, 7.5, 6.8, 6.5, 11.5, 9.5, 8.5, 7, 14.2]).map((w, i) => <col key={i} style={{ width: `${w}%` }} />)}
         </colgroup>
         <thead>
-          <tr><th colSpan={12} className="dg-hld-tit">LISTA DE PEDIDOS</th><th className="dg-hld-tit" /></tr>
-          <tr><th colSpan={13} className="dg-hld-banda">{titulo}</th></tr>
+          <tr><th colSpan={cols - 1} className="dg-hld-tit">LISTA DE PEDIDOS</th><th className="dg-hld-tit" /></tr>
+          <tr><th colSpan={cols} className="dg-hld-banda">{titulo}</th></tr>
           <tr className="dg-hld-meta">
             <td colSpan={2}><u>Lista pasada:</u></td><td colSpan={2}>{fechaTxt}</td>
-            <td><u>Entrega:</u></td><td /><td colSpan={7} />
+            <td><u>Entrega:</u></td><td /><td colSpan={cols - 6} />
           </tr>
           <tr className="dg-hld-cols">
             <th>ANCHO</th><th>ALTO</th><th>CANT</th><th>PULIDO</th><th>FORMA</th><th>TIPO</th><th>GRABADO</th>
-            <th>TOUCH</th><th>DESEMPAÑANTE</th><th>HORA Y TEMP</th><th>BLUETOOTH</th><th>TONO LUZ</th><th>CLIENTE</th>
+            <th>TOUCH</th><th>DESEMPAÑANTE</th><th>HORA Y TEMP</th><th>BLUETOOTH</th><th>TONO LUZ</th><th>CLIENTE</th>{conHecho && <th>HECHO</th>}
           </tr>
         </thead>
         <tbody>
-          {filas.map((f) => (
-            <tr key={f.id}>
+          {filas.map((f, i) => (
+            <Fragment key={`${f.grupo}|${f.id}`}>
+            {f.grupo && f.grupo !== filas[i - 1]?.grupo && <tr className="dg-hld-sep"><td colSpan={cols}>{f.grupo}</td></tr>}
+            <tr>
               <td>{f.ancho}</td><td>{f.alto}</td><td>{f.cant}</td><td>{f.pulido}</td><td>{f.forma}</td>
               <td><span className={`dg-hld-tipo dg-hld-tipo-${f.claseTipo}`}>{f.tipo}</span></td>
               {/* Con aclaración: un solo renglón a lo ancho de las funciones (y del
@@ -8668,9 +8679,11 @@ function HojaListaDelDia({ items = [], fecha = "", titulo = "LISTA DE PEDIDOS" }
                 </>
               )}
               <td>{f.tono}</td><td>{f.cliente}</td>
+              {conHecho && <td><span className="dg-hld-check">{f.hecho ? "✓" : ""}</span></td>}
             </tr>
+            </Fragment>
           ))}
-          {filas.length === 0 && <tr><td colSpan={13}>No hay espejos en la lista de hoy.</td></tr>}
+          {filas.length === 0 && <tr><td colSpan={cols}>No hay espejos en la lista de hoy.</td></tr>}
         </tbody>
       </table>
     </div>
@@ -22276,11 +22289,73 @@ function seccionesDeUnDia(pedidos, orden, hoyIso, fecha, copia, idsDemorados) {
   return secciones;
 }
 // Un día que ya pasó: la copia de ese día, con los datos que tenía entonces.
-function seccionesDeCopia(foto, fecha) {
+function seccionesDeCopia(foto, fecha, pedidos = []) {
+  const porId = new Map(pedidos.map((p) => [p.id, p]));
+  const terminado = (id) => { const p = porId.get(id); return !p || p.estado === "Cancelado" || pedidoEstaListo(p); };
   return LISTAS_CON_DIAS.map((id) => ({
     id, lista: id, titulo: infoPestana(id).label, dia: "", fecha,
-    items: (foto?.listas?.[id]?.items || []).map((x) => ({ pedido: { ...(x.espejo || {}), id: x.id }, unidades: Math.max(1, Number(x.unidades) || 1), hecho: false })),
+    items: (foto?.listas?.[id]?.items || []).map((x) => ({ pedido: { ...(x.espejo || {}), id: x.id }, unidades: Math.max(1, Number(x.unidades) || 1), hecho: terminado(x.id) })),
   })).filter((s) => s.items.length);
+}
+// Lo que quedó sin terminar: todo lo que tenía un día que ya pasó (de esta
+// semana o de antes) y los demorados que no tienen día. Va por día, lo más
+// viejo primero, y sale en una sola hoja (26/12/2026, Facundo: «es lo que más
+// me importa»). `demorados` son los mismos del filtro «Demorados».
+function seccionesAtrasadas(pedidos, hoyIso, demorados, unidadesDe) {
+  const porDia = new Map();
+  const vistos = new Set();
+  LISTAS_CON_DIAS.forEach((lista) => {
+    planTaller(pedidos, hoyIso, lista).filter((d) => d.fecha < hoyIso).forEach((d) => {
+      juntarPorPedido([...(d.items || []), ...(d.porEmbalar || [])]).forEach((x) => {
+        vistos.add(x.pedido.id);
+        if (!porDia.has(d.fecha)) porDia.set(d.fecha, []);
+        porDia.get(d.fecha).push(x);
+      });
+    });
+  });
+  const base = { lista: "atrasados", titulo: "Demorados y días pasados", fecha: hoyIso };
+  const secciones = [...porDia.keys()].sort().map((f) => ({ ...base, id: `atraso|${f}`, dia: nombreDiaTaller(f, hoyIso), items: porDia.get(f) }));
+  const sinDia = (demorados || []).filter((p) => !vistos.has(p.id));
+  TALLER_PESTANAS.forEach((t) => {
+    const items = sinDia.filter((p) => pestanaTaller(p) === t.id).map((p) => ({ pedido: p, unidades: unidadesDe?.get(p.id) || Math.max(1, Number(p.cant) || 1) }));
+    if (items.length) secciones.push({ ...base, id: `atraso|${t.id}`, dia: `Demorados · ${t.label}`, items });
+  });
+  return secciones;
+}
+// En un listado con varias listas y días, cada espejo va UNA vez: el mismo
+// pedido puede estar en la lista guardada de varios días, en lo atrasado y en
+// su pestaña. Mandan los días elegidos (del más viejo al más nuevo), después lo
+// atrasado y al final las otras listas. Un pedido partido entre dos días sí
+// sale en los dos, hasta completar su cantidad.
+function sinRepetirEspejos(secciones) {
+  const puestos = new Map();
+  const peso = (s) => (s.hoja === "atrasados" ? 1 : s.esDia ? 0 : 2);
+  const listas = new Map();
+  (secciones || []).map((s, i) => [s, i]).sort((a, b) => peso(a[0]) - peso(b[0]) || a[1] - b[1]).forEach(([s]) => {
+    listas.set(s.id, s.items.flatMap((x) => {
+      const id = x.pedido.id;
+      const total = Math.max(x.unidades, Number(x.pedido.cant) || 1);
+      const unidades = Math.min(x.unidades, total - (puestos.get(id) || 0));
+      if (unidades <= 0) return [];
+      puestos.set(id, (puestos.get(id) || 0) + unidades);
+      return [{ ...x, unidades }];
+    }));
+  });
+  return (secciones || []).map((s) => ({ ...s, items: listas.get(s.id) })).filter((s) => s.items.length);
+}
+// Todo seguido en un solo listado, o cada lista (y cada día) en su hoja. Los
+// renglones amarillos dicen de qué lista o día es cada tanda.
+function hojasDeSecciones(secciones, aparte) {
+  const hojas = [];
+  (secciones || []).forEach((s) => {
+    const clave = aparte ? s.hoja : "listado";
+    let hoja = hojas.find((h) => h.clave === clave);
+    if (!hoja) { hoja = { clave, titulo: aparte ? s.tituloHoja : "LISTADO DEL TALLER", fecha: s.fecha, tandas: 0, items: [] }; hojas.push(hoja); }
+    hoja.tandas += 1;
+    if (hoja.fecha !== s.fecha) hoja.fecha = "";
+    hoja.items.push(...s.items.map((x) => ({ ...x, grupo: s.nombre })));
+  });
+  return hojas;
 }
 const espejosDeSecciones = (secciones) => (secciones || []).reduce((t, s) => t + s.items.reduce((u, x) => u + x.unidades, 0), 0);
 function paginaDeListas(cuerpo) {
@@ -22288,7 +22363,6 @@ function paginaDeListas(cuerpo) {
   :root { --dg-r-detalle:4px; }
   @page { size:A4 landscape; margin:10mm; }
   body { margin:0; background:#fff; }
-  .dg-print-lista-dia + .dg-print-lista-dia { margin-top:18px; }
   .dg-impr-corte { break-before:page; }
   ${ESTILO_HOJA_LISTA}
 </style></head><body>${cuerpo}
@@ -22296,51 +22370,86 @@ function paginaDeListas(cuerpo) {
 </body></html>`;
 }
 
-function ImprimirListasModal({ pedidos, ordenFabrica, hoyIso, copiaHoy, idsDemorados, onCerrar }) {
-  const primerDia = primerDiaTaller(hoyIso);
-  const [modo, setModo] = useState("todo"); // todo | dia | elegir
-  const [fecha, setFecha] = useState(primerDia);
-  const [foto, setFoto] = useState({}); // { fecha, copia, error } del día pasado que se mira
+function ImprimirListasModal({ pedidos, ordenFabrica, hoyIso, copiaHoy, idsDemorados, demorados, unidadesDemorado, onCerrar }) {
+  const [lunes, setLunes] = useState(() => lunesDeLaSemana(primerDiaTaller(hoyIso)));
+  const [dias, setDias] = useState([]);
+  const [listas, setListas] = useState(["atrasados"]); // atrasados, y las que no van por día
+  const [copias, setCopias] = useState({}); // { fecha: { copia, error } } de los días pasados que se miran
+  const [soloFalta, setSoloFalta] = useState(false);
   const [tocados, setTocados] = useState({});
   const [abiertas, setAbiertas] = useState({});
-  const [aparte, setAparte] = useState(true);
+  const [aparte, setAparte] = useState(false);
   const hojaRef = useRef(null);
-  const esPasado = modo === "dia" && fecha < hoyIso;
+  const pedidas = useRef(new Set());
+  const pasados = dias.filter((f) => f < hoyIso);
+  const claveDias = pasados.join();
   useEffect(() => {
-    if (!esPasado) return undefined;
-    let vivo = true;
-    storage.get(CLAVE_FOTO_LISTAS(fecha), true)
-      .then((fila) => { if (vivo) setFoto({ fecha, copia: fila && fila.value ? JSON.parse(fila.value) : null }); })
-      .catch(() => { if (vivo) setFoto({ fecha, copia: null, error: true }); });
-    return () => { vivo = false; };
-  }, [esPasado, fecha]);
-  const cargando = esPasado && foto.fecha !== fecha;
-  const secciones = modo !== "dia" ? seccionesPendientes(pedidos, ordenFabrica, hoyIso, idsDemorados)
-    : esPasado ? (cargando ? [] : seccionesDeCopia(foto.copia, fecha))
-      : seccionesDeUnDia(pedidos, ordenFabrica, hoyIso, fecha, copiaHoy, idsDemorados);
-  // Lo ya hecho arranca sin marcar, salvo que esté todo hecho.
-  const todoHecho = secciones.every((s) => s.items.every((x) => x.hecho));
+    claveDias.split(",").filter((f) => f && !pedidas.current.has(f)).forEach((f) => {
+      pedidas.current.add(f);
+      storage.get(CLAVE_FOTO_LISTAS(f), true)
+        .then((fila) => setCopias((c) => ({ ...c, [f]: { copia: fila && fila.value ? JSON.parse(fila.value) : null } })))
+        .catch(() => { pedidas.current.delete(f); setCopias((c) => ({ ...c, [f]: { copia: null, error: true } })); });
+    });
+  }, [claveDias]);
+  const cargando = pasados.some((f) => !copias[f]);
+  const semana = [0, 1, 2, 3, 4, 5].map((n) => { const d = new Date(`${lunes}T12:00:00`); d.setDate(d.getDate() + n); return isoLocal(d); });
+
+  // Lo que se puede sumar: lo atrasado, los días y las listas que no van por día.
+  const atrasadas = seccionesAtrasadas(pedidos, hoyIso, demorados, unidadesDemorado)
+    .map((s) => ({ ...s, hoja: "atrasados", tituloHoja: "DEMORADOS Y DÍAS PASADOS", nombre: s.id.includes("-") ? `Quedó del ${s.dia.toLowerCase()}` : s.dia }));
+  const pendientes = seccionesPendientes(pedidos, ordenFabrica, hoyIso, idsDemorados);
+  const otras = pendientes.filter((s) => s.lista !== "simples" || s.id === "simples|sin-dia")
+    .map((s) => { const nombre = s.dia ? `${s.titulo} · ${s.dia}` : s.titulo; return { ...s, hoja: s.id, tituloHoja: nombre.toUpperCase(), nombre }; });
+  const delDia = (f) => (f < hoyIso ? seccionesDeCopia(copias[f]?.copia, f, pedidos) : seccionesDeUnDia(pedidos, ordenFabrica, hoyIso, f, copiaHoy, idsDemorados))
+    .map((s) => ({ ...s, id: `${f}|${s.id}`, esDia: true, hoja: f, tituloHoja: `LISTA DEL ${diaCortoTaller(f)}`.toUpperCase(), nombre: `${nombreDiaTaller(f, hoyIso)} · ${s.titulo}` }));
+  const deDias = [...dias].sort().flatMap(delDia);
+  const secciones = sinRepetirEspejos([
+    ...(listas.includes("atrasados") ? atrasadas : []),
+    ...deDias,
+    ...otras.filter((s) => listas.includes(s.id)),
+  ]);
+  const opciones = [
+    ...(atrasadas.length ? [{ id: "atrasados", label: "Demorados y días pasados", n: espejosDeSecciones(atrasadas) }] : []),
+    ...otras.map((s) => ({ id: s.id, label: s.nombre, n: espejosDeSecciones([s]) })),
+  ];
+  const vacios = cargando ? [] : [...dias].sort().filter((f) => !secciones.some((s) => s.esDia && s.fecha === f));
+  const motivoVacio = (f) => (deDias.some((s) => s.fecha === f) ? "los mismos espejos ya están en otro día." : f >= hoyIso ? "todavía sin espejos." : copias[f]?.error ? "no se pudo leer. Revisá la conexión." : f < "2026-11-20" ? "no quedó copia, las listas se guardan desde el 20/11/2026." : "no quedó guardada ninguna lista.");
+  const motivosVacios = [...vacios.reduce((m, f) => m.set(motivoVacio(f), [...(m.get(motivoVacio(f)) || []), f]), new Map())];
+
   const clave = (s, x) => `${s.id}::${x.pedido.id}`;
-  const va = (s, x) => {
-    if (modo === "todo") return true;
-    const t = tocados[clave(s, x)];
-    return t !== undefined ? t : modo === "elegir" ? false : todoHecho || !x.hecho;
-  };
+  const va = (s, x) => { const t = tocados[clave(s, x)]; return t !== undefined ? t : !soloFalta || !x.hecho; };
   const aImprimir = secciones.map((s) => ({ ...s, items: s.items.filter((x) => va(s, x)) })).filter((s) => s.items.length);
   const total = espejosDeSecciones(aImprimir);
-  const variasListas = new Set(aImprimir.map((s) => s.lista)).size > 1;
+  const hojas = hojasDeSecciones(aImprimir, aparte);
+  const hayHechos = secciones.some((s) => s.items.some((x) => x.hecho));
+  const variasHojas = new Set(aImprimir.map((s) => s.hoja)).size > 1;
 
-  function irA(m) { setModo(m); setTocados({}); setAbiertas({}); }
-  function irAlDia(f) { if (!f) return; setFecha(f); setTocados({}); setAbiertas({}); }
-  function mover(paso) {
-    const d = new Date(`${fecha}T12:00:00`);
-    d.setDate(d.getDate() + paso);
-    if (d.getDay() === 0) d.setDate(d.getDate() + paso);
-    irAlDia(isoLocal(d));
+  // Todo lo pendiente: lo atrasado, los días que vienen y las demás listas.
+  const diasPendientes = pendientes.filter((s) => s.lista === "simples" && s.id.startsWith("simples|2") && s.fecha >= hoyIso).map((s) => s.fecha);
+  const estaTodo = opciones.every((o) => listas.includes(o.id)) && diasPendientes.every((f) => dias.includes(f));
+  function sumarTodo() {
+    setTocados({});
+    if (estaTodo) { setListas([]); setDias([]); setSoloFalta(false); return; }
+    setListas(opciones.map((o) => o.id));
+    setDias((d) => [...new Set([...d, ...diasPendientes])]);
+    setSoloFalta(true);
   }
+  const alternar = (lista, x) => (lista.includes(x) ? lista.filter((y) => y !== x) : [...lista, x]);
+  function moverSemana(paso) {
+    const d = new Date(`${lunes}T12:00:00`);
+    d.setDate(d.getDate() + paso * 7);
+    setLunes(isoLocal(d));
+  }
+  function irAlDia(f) {
+    if (!f || f < "2025") return; // mientras se escribe el año
+    const dia = primerDiaTaller(f);
+    setLunes(lunesDeLaSemana(dia));
+    setDias((d) => (d.includes(dia) ? d : [...d, dia]));
+  }
+  const semanaEntera = semana.every((f) => dias.includes(f));
   function marcar(s, items, valor) { setTocados((t) => ({ ...t, ...Object.fromEntries(items.map((x) => [clave(s, x), valor])) })); }
   function imprimir() {
-    if (!total || !hojaRef.current) return;
+    if (!total || cargando || !hojaRef.current) return;
     abrirParaImprimir(paginaDeListas(hojaRef.current.innerHTML));
     onCerrar();
   }
@@ -22353,65 +22462,73 @@ function ImprimirListasModal({ pedidos, ordenFabrica, hoyIso, copiaHoy, idsDemor
           <div className="dg-modal-title">Imprimir listas del taller</div>
           <button type="button" className="dg-icon-btn" onClick={onCerrar} aria-label="Cerrar"><X size={18} /></button>
         </div>
-        <div className="dg-impr-modos" role="tablist" aria-label="Qué imprimir">
-          {[["todo", "Todo"], ["dia", "Por día"], ["elegir", "Elegir"]].map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={modo === id} className={modo === id ? "dg-impr-modo-on" : ""} onClick={() => irA(id)}>{label}</button>
-          ))}
-        </div>
-        {modo === "dia" && (
-          <div className="dg-impr-dia">
-            <button type="button" className="dg-icon-btn" onClick={() => mover(-1)} aria-label="Día anterior"><ChevronLeft size={18} /></button>
-            <strong>{nombreDiaTaller(fecha, hoyIso)}</strong>
-            <button type="button" className="dg-icon-btn" onClick={() => mover(1)} aria-label="Día siguiente"><ChevronRight size={18} /></button>
-            <input type="date" value={fecha} onChange={(e) => irAlDia(e.target.value)} aria-label="Elegir el día" />
+        <div className="dg-impr-cuerpo">
+          <div className="dg-impr-titulo"><strong>Listas</strong>
+            <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={sumarTodo}>{estaTodo ? "Quitar todo" : "Todo lo pendiente"}</button>
           </div>
-        )}
-        <div className="dg-impr-listas">
-          {cargando && <div className="dg-loading" style={{ padding: 20 }}><Loader2 className="dg-spin" size={18} /><span>Buscando la lista…</span></div>}
-          {!cargando && !secciones.length && (
-            <div className="dg-empty">{modo !== "dia" ? "No hay nada pendiente en el taller."
-              : esPasado && foto.error ? "No se pudo leer ese día. Revisá la conexión."
-                : esPasado ? (fecha < "2026-11-20" ? "De ese día no quedó copia: las listas se guardan desde el 20/11/2026." : "No quedó guardada ninguna lista de ese día.")
-                  : "Ese día todavía no tiene espejos."}</div>
-          )}
-          {secciones.map((s) => {
-            const n = s.items.filter((x) => va(s, x)).length;
-            const abierta = !!abiertas[s.id];
-            const nombre = s.dia ? `${s.titulo} · ${s.dia}` : s.titulo;
-            const cuantos = espejosTxt(s.items.reduce((t, x) => t + x.unidades, 0));
-            if (modo === "todo") return <div className="dg-impr-lista" key={s.id}><div className="dg-impr-cab"><span className="dg-impr-nombre">{nombre}</span><small>{cuantos}</small></div></div>;
-            return (
-              <div className="dg-impr-lista" key={s.id}>
-                <div className="dg-impr-cab">
-                  <label className="dg-impr-tilde">
-                    <input type="checkbox" checked={n === s.items.length} ref={(el) => { if (el) el.indeterminate = n > 0 && n < s.items.length; }} onChange={() => marcar(s, s.items, n < s.items.length)} />
-                    <span className="dg-impr-nombre">{nombre}</span>
-                  </label>
-                  <button type="button" className="dg-impr-ver" aria-expanded={abierta} onClick={() => setAbiertas((a) => ({ ...a, [s.id]: !abierta }))}>{n > 0 && n < s.items.length ? `${n} de ${s.items.length}` : cuantos} <ChevronRight size={15} /></button>
+          <div className="dg-impr-modos" role="group" aria-label="Listas">
+            {opciones.map((o) => (
+              <button key={o.id} type="button" aria-pressed={listas.includes(o.id)} className={listas.includes(o.id) ? "dg-impr-modo-on" : ""} onClick={() => setListas((l) => alternar(l, o.id))}>{o.label}<small>{o.n}</small></button>
+            ))}
+          </div>
+          <div className="dg-impr-titulo"><strong>Días</strong>
+            <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setDias((d) => (semanaEntera ? d.filter((f) => !semana.includes(f)) : [...new Set([...d, ...semana])]))}>{semanaEntera ? "Quitar la semana" : "Toda la semana"}</button>
+          </div>
+          <div className="dg-impr-dia">
+            <button type="button" className="dg-icon-btn" onClick={() => moverSemana(-1)} aria-label="Semana anterior"><ChevronLeft size={18} /></button>
+            <span>Semana del {diaCortoTaller(lunes).split(" ")[1]}</span>
+            <button type="button" className="dg-icon-btn" onClick={() => moverSemana(1)} aria-label="Semana siguiente"><ChevronRight size={18} /></button>
+            <input type="date" onChange={(e) => irAlDia(e.target.value)} aria-label="Sumar una fecha" />
+          </div>
+          <div className="dg-impr-semana" role="group" aria-label="Días">
+            {semana.map((f) => (
+              <button key={f} type="button" aria-pressed={dias.includes(f)} className={dias.includes(f) ? "dg-impr-modo-on" : ""} onClick={() => setDias((d) => alternar(d, f))}>
+                <small>{f === hoyIso ? "Hoy" : diaCortoTaller(f).slice(0, 3)}</small>{Number(f.slice(8, 10))}
+              </button>
+            ))}
+          </div>
+          <div className="dg-impr-titulo dg-impr-titulo-lista"><strong>Tu listado</strong><span>{espejosTxt(total)}</span></div>
+          <div className="dg-impr-listas">
+            {cargando && <div className="dg-loading" style={{ padding: 20 }}><Loader2 className="dg-spin" size={18} /><span>Buscando las listas…</span></div>}
+            {!cargando && !secciones.length && !vacios.length && <div className="dg-empty">Tocá las listas y los días que querés imprimir.</div>}
+            {motivosVacios.map(([motivo, fechas]) => (
+              <div className="dg-impr-vacio" key={motivo}>{fechas.map((f) => diaCortoTaller(f)).join(", ")}: {motivo}</div>
+            ))}
+            {secciones.map((s) => {
+              const n = s.items.filter((x) => va(s, x)).length;
+              const abierta = !!abiertas[s.id];
+              return (
+                <div className="dg-impr-lista" key={s.id}>
+                  <div className="dg-impr-cab">
+                    <label className="dg-impr-tilde">
+                      <input type="checkbox" checked={n === s.items.length} ref={(el) => { if (el) el.indeterminate = n > 0 && n < s.items.length; }} onChange={() => marcar(s, s.items, n < s.items.length)} />
+                      <span className="dg-impr-nombre">{s.nombre}</span>
+                    </label>
+                    <button type="button" className="dg-impr-ver" aria-expanded={abierta} aria-label={`Ver los espejos de ${s.nombre}`} onClick={() => setAbiertas((a) => ({ ...a, [s.id]: !abierta }))}>{n > 0 && n < s.items.length ? `${n} de ${s.items.length}` : espejosTxt(espejosDeSecciones([s]))} <ChevronRight size={15} /></button>
+                  </div>
+                  {abierta && s.items.map((x) => (
+                    <label className="dg-impr-tilde dg-impr-espejo" key={x.pedido.id}>
+                      <input type="checkbox" checked={va(s, x)} onChange={(e) => marcar(s, [x], e.target.checked)} />
+                      <span><b>#{x.pedido.orden || "—"} {x.pedido.cliente || "Sin nombre"}</b><small>{[`${x.unidades > 1 ? `${x.unidades} de ` : ""}${medidaEspejo(x.pedido, { cm: false }) || "sin medida"}`, x.pedido.forma, x.pedido.tipo, x.hecho ? "ya está hecho" : ""].filter(Boolean).join(" · ")}</small></span>
+                    </label>
+                  ))}
                 </div>
-                {abierta && s.items.map((x) => (
-                  <label className="dg-impr-tilde dg-impr-espejo" key={x.pedido.id}>
-                    <input type="checkbox" checked={va(s, x)} onChange={(e) => marcar(s, [x], e.target.checked)} />
-                    <span><b>#{x.pedido.orden || "—"} {x.pedido.cliente || "Sin nombre"}</b><small>{[`${x.unidades > 1 ? `${x.unidades} de ` : ""}${medidaEspejo(x.pedido, { cm: false }) || "sin medida"}`, x.pedido.forma, x.pedido.tipo, x.hecho ? "ya está hecho" : ""].filter(Boolean).join(" · ")}</small></span>
-                  </label>
-                ))}
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+          {(hayHechos || soloFalta) && <label className="dg-impr-tilde dg-impr-aparte"><input type="checkbox" checked={soloFalta} onChange={(e) => { setSoloFalta(e.target.checked); setTocados({}); }} /> <span>Solo lo que todavía falta hacer</span></label>}
+          {variasHojas && <label className="dg-impr-tilde dg-impr-aparte"><input type="checkbox" checked={aparte} onChange={(e) => setAparte(e.target.checked)} /> <span>Cada lista en una hoja aparte</span></label>}
         </div>
-        {variasListas && (
-          <label className="dg-impr-tilde dg-impr-aparte"><input type="checkbox" checked={aparte} onChange={(e) => setAparte(e.target.checked)} /> <span>Cada lista en una hoja aparte</span></label>
-        )}
         <div className="dg-form-actions" style={{ marginTop: 14 }}>
           <button type="button" className="dg-btn-ghost" onClick={onCerrar}>Cancelar</button>
-          <button type="button" className="dg-btn-primary" disabled={!total} onClick={imprimir}><Printer size={15} /> {total ? `Imprimir ${espejosTxt(total)}` : "Imprimir"}</button>
+          <button type="button" className="dg-btn-primary" disabled={!total || cargando} onClick={imprimir}><Printer size={15} /> {total ? `Imprimir ${espejosTxt(total)}` : "Imprimir"}</button>
         </div>
         {/* La hoja se arma acá, escondida, y de acá sale la página que se imprime. */}
         <div ref={hojaRef} hidden>
-          {aImprimir.map((s, i) => (
-            <Fragment key={s.id}>
-              {i > 0 && aparte && aImprimir[i - 1].lista !== s.lista && <div className="dg-impr-corte" />}
-              <HojaListaDelDia items={s.items} fecha={s.fecha} titulo={(s.dia === "Demorados" || s.dia === "Sin día" ? `${s.titulo} · ${s.dia}` : s.titulo).toUpperCase()} />
+          {hojas.map((h, i) => (
+            <Fragment key={h.clave}>
+              {i > 0 && <div className="dg-impr-corte" />}
+              <HojaListaDelDia conHecho items={h.items} fecha={h.fecha || hoyIso} titulo={h.titulo} />
             </Fragment>
           ))}
         </div>
@@ -23536,10 +23653,10 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
           </div>
         )}
         <input className="dg-pedido-search" placeholder={PISTA_BUSCAR_PEDIDO} value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
-        <button type="button" className="dg-btn-ghost" onClick={() => setImprimiendo(true)}><Printer size={14} /> Imprimir listas</button>
+        <button type="button" className="dg-btn-primary" onClick={() => setImprimiendo(true)}><Printer size={14} /> Imprimir listas</button>
         <button className="dg-btn-ghost" onClick={() => window.print()}><Printer size={14} /> Imprimir esta vista</button>
       </div>
-      {imprimiendo && <ImprimirListasModal pedidos={pedidos} ordenFabrica={ordenFabrica} hoyIso={hoyTaller} copiaHoy={copiaHoy} idsDemorados={idsDemorados} onCerrar={() => setImprimiendo(false)} />}
+      {imprimiendo && <ImprimirListasModal pedidos={pedidos} ordenFabrica={ordenFabrica} hoyIso={hoyTaller} copiaHoy={copiaHoy} idsDemorados={idsDemorados} demorados={demorados} unidadesDemorado={unidadesDemorado} onCerrar={() => setImprimiendo(false)} />}
 
       {filtroEstado === "demorados" && visibles.length > 0 && (() => {
         const grupos = gruposDemorados(visibles).length;
@@ -28978,15 +29095,26 @@ function Style() {
       .dg-fle-otro { display:inline-flex; gap:8px; }
       .dg-fle-otro input { min-height:40px; width:170px; font-size:16px; }
       .dg-fle-sacar { font-size:13px; }
-      .dg-impr { width:min(560px, 100%); display:flex; flex-direction:column; }
-      .dg-impr-modos { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-bottom:12px; }
-      .dg-impr-modos button { min-height:46px; border:1px solid rgba(var(--dg-line-rgb),.25); border-radius:var(--dg-r-control); background:transparent; color:var(--dg-text); font-family:'Jost',sans-serif; font-size:15px; font-weight:600; cursor:pointer; }
+      .dg-impr { width:min(600px, 100%); display:flex; flex-direction:column; }
+      .dg-impr-cuerpo { flex:1; min-height:0; overflow-y:auto; }
+      .dg-impr-titulo { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:40px; margin-bottom:6px; font-size:16px; }
+      .dg-impr-titulo strong { font-weight:600; }
+      .dg-impr-titulo-lista { margin:8px 0 0; }
+      .dg-impr-titulo-lista span { font-size:14px; color:var(--dg-text-dim); }
+      .dg-impr-modos { display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; margin-bottom:12px; }
+      .dg-impr-modos button { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; text-align:left; line-height:1.25; min-height:46px; border:1px solid rgba(var(--dg-line-rgb),.25); border-radius:var(--dg-r-control); background:transparent; color:var(--dg-text); font-family:'Jost',sans-serif; font-size:15px; font-weight:600; cursor:pointer; }
       .dg-impr-modos .dg-impr-modo-on { border-color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),.18); }
       .dg-impr-modos button:focus-visible, .dg-impr-ver:focus-visible { outline:2px solid var(--dg-accent); outline-offset:2px; }
-      .dg-impr-dia { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; font-size:15px; }
-      .dg-impr-dia strong { min-width:150px; text-align:center; font-weight:600; }
+      .dg-impr-modos small { flex:none; font-size:14px; color:var(--dg-text-dim); }
+      .dg-impr-dia { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px; font-size:15px; }
+      .dg-impr-semana { display:grid; grid-template-columns:repeat(6, 1fr); gap:6px; margin-bottom:4px; }
+      .dg-impr-semana button { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:50px; border:1px solid rgba(var(--dg-line-rgb),.25); border-radius:var(--dg-r-control); background:transparent; color:var(--dg-text); font-family:'Jost',sans-serif; font-size:17px; font-weight:600; line-height:1.15; cursor:pointer; }
+      .dg-impr-semana small { font-size:12px; font-weight:500; text-transform:capitalize; color:var(--dg-text-dim); }
+      .dg-impr-semana .dg-impr-modo-on { border-color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),.22); }
+      .dg-impr-semana button:focus-visible { outline:2px solid var(--dg-accent); outline-offset:2px; }
+      .dg-impr-vacio { padding:11px 0; border-bottom:1px solid rgba(var(--dg-line-rgb),.14); font-size:14px; color:var(--dg-text-dim); }
       .dg-impr-dia input { margin-left:auto; width:auto; min-height:40px; font-size:16px; }
-      .dg-impr-listas { max-height:46vh; overflow-y:auto; border-top:1px solid rgba(var(--dg-line-rgb),.14); }
+      .dg-impr-listas { border-top:1px solid rgba(var(--dg-line-rgb),.14); }
       .dg-impr-lista { border-bottom:1px solid rgba(var(--dg-line-rgb),.14); }
       .dg-impr-cab { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:46px; }
       .dg-impr-cab small, .dg-impr-ver { flex:none; font-size:13px; color:var(--dg-text-dim); }
