@@ -5943,129 +5943,302 @@ function ventasDeFlete(items) {
   });
 }
 
-function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
-  const [verPagados, setVerPagados] = useState(false);
-  // «Sacados de la lista» (09/12/2026, pedido de Facundo): envíos viejos que
-  // no se van a liquidar (no se sabe quién los llevó). No se borra el pedido:
-  // queda marcado fleteDescartado y se puede volver a poner.
-  const [verSacados, setVerSacados] = useState(false);
-  const [aviso, setAviso] = useState(null);
-  const [soloDe, setSoloDe] = useState("");
+// Dónde está cada envío (24/12/2026): siempre en uno solo de estos lugares.
+//   falta: no se sabe quién lo llevó o quién cobró · pagar: se le debe
+//   cobro: ya lo cobró él · pagado: ya se le liquidó · sacado: no se liquida
+function lugarDeFlete(v) {
+  if (v.fleteDescartado) return "sacado";
+  if (v.fleteLiquidado) return "pagado";
+  if (!String(v.fletero || "").trim() || (!v.envioCobro && !v.envioSinCargo)) return "falta";
+  return fleteSeLePaga(v) && v.monto > 0 ? "pagar" : "cobro";
+}
+const LUGARES_FLETE = {
+  pagar: { titulo: "Para pagarle", vacio: "No se le debe nada." },
+  cobro: { titulo: "Ya lo cobró él", vacio: "No cobró ningún envío en la puerta." },
+  pagado: { titulo: "Ya pagados", vacio: "Todavía no se le pagó ninguno." },
+};
+function montoDeFlete(v) { return v.fleteLiquidado ? v.montoLiquidado : v.monto; }
+// Una entrada por fletero. «Gaston» y «Gastón» son la misma persona.
+function fletesPorFletero(ventas) {
+  const porClave = {};
+  const orden = (ventas || []).slice().sort((a, b) => String(b.entregadoFecha || "").localeCompare(String(a.entregadoFecha || "")));
+  orden.forEach((v) => {
+    const lugar = lugarDeFlete(v);
+    if (!LUGARES_FLETE[lugar]) return;
+    const nombre = String(v.fletero || "").trim() || SIN_FLETERO;
+    const clave = textoComparable(nombre);
+    if (!porClave[clave]) porClave[clave] = { clave, fletero: nombre, listas: { pagar: [], cobro: [], pagado: [] } };
+    porClave[clave].listas[lugar].push(v);
+  });
+  return Object.values(porClave).map((g) => {
+    g.listas.pagado.sort((a, b) => String(b.fleteLiquidadoFecha || "").localeCompare(String(a.fleteLiquidadoFecha || "")));
+    return { ...g, totales: Object.fromEntries(Object.entries(g.listas).map(([l, x]) => [l, x.reduce((t, v) => t + montoDeFlete(v), 0)])) };
+  }).sort((a, b) => a.fletero.localeCompare(b.fletero, "es"));
+}
+// Los que más llevan, para elegirlos de un toque. Los nombres que se usaron una
+// sola vez quedan afuera: suelen ser errores de carga.
+function fleterosFrecuentes(ventas) {
+  const m = {};
+  (ventas || []).forEach((v) => { const n = String(v.fletero || "").trim(); if (!n) return; const k = textoComparable(n); (m[k] = m[k] || { nombre: n, veces: 0 }).veces += 1; });
+  return Object.values(m).filter((x) => x.veces > 1).sort((a, b) => b.veces - a.veces).slice(0, 4).map((x) => x.nombre);
+}
+
+function CompletarFlete({ v, frecuentes, onCambiar, onSacar }) {
+  const [otro, setOtro] = useState(null);
+  const faltaQuien = !String(v.fletero || "").trim();
+  const guardarOtro = () => { const t = String(otro || "").trim(); if (t) onCambiar(v, { fletero: t }); };
+  return (
+    <div className="dg-fle-falta">
+      <div className="dg-fle-falta-cab">
+        <div><strong>#{v.orden} {v.cliente || "Sin nombre"}</strong><small className="dg-vxv-sub">{[v.barrio, v.entregadoFecha ? `entregado el ${fechaLargaCorta(String(v.entregadoFecha).slice(0, 10))}` : "", v.espejos > 1 ? `${v.espejos} espejos` : ""].filter(Boolean).join(" · ")}</small></div>
+        <strong className="dg-fle-monto">{money(v.monto)}</strong>
+      </div>
+      {faltaQuien ? (
+        <div className="dg-fle-pregunta">
+          <span>¿Quién lo llevó?</span>
+          <div className="dg-fle-opciones">
+            {frecuentes.map((n) => <button type="button" key={n} onClick={() => onCambiar(v, { fletero: n })}>{n}</button>)}
+            {otro === null
+              ? <button type="button" onClick={() => setOtro("")}>Otro</button>
+              : <span className="dg-fle-otro"><input autoFocus list="dg-fleteros-liquidar" value={otro} onChange={(e) => setOtro(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") guardarOtro(); }} placeholder="Escribí quién" aria-label={`Quién llevó el pedido ${v.orden}`} /><button type="button" onClick={guardarOtro}>Guardar</button></span>}
+          </div>
+        </div>
+      ) : <small className="dg-vxv-sub">Lo llevó {v.fletero}</small>}
+      {!v.envioCobro && !v.envioSinCargo && (
+        <div className="dg-fle-pregunta">
+          <span>¿Quién le cobró el envío al cliente?</span>
+          <div className="dg-fle-opciones">
+            <button type="button" onClick={() => onCambiar(v, { envioCobro: "anticipado" })}>Nosotros, por adelantado</button>
+            <button type="button" onClick={() => onCambiar(v, { envioCobro: "entrega" })}>{faltaQuien ? "El flete" : v.fletero}, en la entrega</button>
+          </div>
+        </div>
+      )}
+      <button type="button" className="dg-vxv-link dg-fle-sacar" onClick={() => onSacar([v])}>No se va a pagar, sacarlo de la lista</button>
+    </div>
+  );
+}
+
+function EditarFleteModal({ v, onGuardar, onCerrar }) {
+  const pagado = !!v.fleteLiquidado;
+  const fechaDe = (x) => String(x || "").slice(0, 10);
+  const inicial = { fletero: v.fletero || "", envioCobro: v.envioCobro || "", monto: String(montoDeFlete(v) || ""), fecha: fechaDe(pagado ? v.fleteLiquidadoFecha : v.entregadoFecha) };
+  const [d, setD] = useState(inicial);
+  const set = (k, x) => setD((a) => ({ ...a, [k]: x }));
+  // Solo se guarda lo que se tocó.
+  function guardar() {
+    const cambios = {};
+    const monto = Number(d.monto.replace(/[^0-9]/g, "")) || 0;
+    if (monto !== montoDeFlete(v)) cambios[pagado ? "fleteLiquidadoMonto" : "fletePago"] = monto;
+    if (d.fecha && d.fecha !== inicial.fecha) cambios[pagado ? "fleteLiquidadoFecha" : "entregadoFecha"] = d.fecha;
+    if (d.fletero.trim() !== inicial.fletero.trim()) cambios.fletero = d.fletero.trim();
+    if (d.envioCobro !== inicial.envioCobro) cambios.envioCobro = d.envioCobro;
+    onGuardar(v, cambios);
+  }
+  return (
+    <div className="dg-overlay" onClick={onCerrar}>
+      <div className="dg-modal" role="dialog" aria-label="Corregir el flete" onClick={(e) => e.stopPropagation()}>
+        <div className="dg-modal-head">
+          <div className="dg-modal-title">Corregir el flete · #{v.orden} {v.cliente}</div>
+          <button type="button" className="dg-icon-btn" onClick={onCerrar} aria-label="Cerrar"><X size={18} /></button>
+        </div>
+        <EnterFlow>
+          <div className="dg-form">
+            <Field label={pagado ? "Cuánto se le pagó" : "Cuánto se le paga"}><input inputMode="numeric" value={d.monto} onChange={(e) => set("monto", e.target.value)} /></Field>
+            <Field label={pagado ? "Qué día se le pagó" : "Qué día se entregó"}><input type="date" value={d.fecha} onChange={(e) => set("fecha", e.target.value)} /></Field>
+            <Field label="Quién lo llevó"><input list="dg-fleteros-liquidar" value={d.fletero} onChange={(e) => set("fletero", e.target.value)} /></Field>
+            {!pagado && !v.envioSinCargo && (
+              <Field label="Quién le cobró el envío al cliente">
+                <select value={d.envioCobro} onChange={(e) => set("envioCobro", e.target.value)}>
+                  <option value="">Sin definir</option>
+                  <option value="anticipado">Nosotros, por adelantado</option>
+                  <option value="entrega">El flete, en la entrega</option>
+                </select>
+              </Field>
+            )}
+          </div>
+        </EnterFlow>
+        {pagado && <p className="dg-hint">El gasto que ya se anotó en Compras no cambia solo: si corregís el monto, corregilo también ahí.</p>}
+        <div className="dg-form-actions" style={{ marginTop: 14 }}>
+          <button type="button" className="dg-btn-ghost" onClick={onCerrar}>Cancelar</button>
+          <button type="button" className="dg-btn-primary" onClick={guardar}><Check size={14} /> Guardar</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Administración › Fletes (rehecho el 24/12/2026): arriba lo que falta
+// completar, después una tarjeta por fletero con lo que se le debe, y abajo,
+// cerrado, todo lo que no pide nada.
+function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase, onRegistrar }) {
+  const [abierto, setAbierto] = useState(""); // "fletero|lugar"
+  const [todos, setTodos] = useState(false);
   const [busca, setBusca] = useState("");
-  // Editar el monto y la fecha de un envío (09/12/2026). Por liquidar: lo que se
-  // le paga al flete y el día que se entregó. Ya liquidados: lo que se le pagó y
-  // el día que se le pagó. Se guarda en todos los espejos de la venta.
-  const [editFila, setEditFila] = useState(null);
-  const sugeridos = fleterosUsados(pedidos);
+  const [editando, setEditando] = useState(null);
+  const [aviso, setAviso] = useState("");
+  const hoy = isoLocal(new Date());
+  const mes = hoy.slice(0, 7);
+  const PRIMEROS = 25;
 
-  // Una fila por venta, no por espejo (09/12/2026): antes un pedido de 2 espejos
-  // salía 2 veces y su flete se sumaba (y se liquidaba) dos veces.
-  const todasLasVentas = ventasDeFlete((pedidos || []).filter((p) => p.estado === "Entregado" && esPedidoConEnvio(p) && fleteConViaje(p)));
-  const entregados = todasLasVentas.filter((v) => !v.fleteDescartado);
-  const sacados = todasLasVentas.filter((v) => v.fleteDescartado);
-  const pendientes = entregados.filter((p) => !p.fleteLiquidado);
-  const pagados = entregados.filter((p) => p.fleteLiquidado);
-  const lista = verSacados ? [] : verPagados ? pagados : pendientes;
-  const nombreDe = (p) => String(p.fletero || "").trim() || SIN_FLETERO;
-
-  const porFletero = {};
-  lista.forEach((p) => { (porFletero[nombreDe(p)] = porFletero[nombreDe(p)] || []).push(p); });
-  const grupos = Object.entries(porFletero).map(([fletero, items]) => ({
-    fletero, items: items.slice().sort((a, b) => String(b.entregadoFecha || "").localeCompare(String(a.entregadoFecha || ""))),
-    // Lo que cobró él en la entrega ya es suyo; solo se le debe lo que cobramos nosotros.
-    aPagar: items.reduce((t, p) => t + (verPagados ? p.montoLiquidado : (fleteSeLePaga(p) ? p.monto : 0)), 0),
-    yaCobro: items.filter((p) => p.envioCobro === "entrega").reduce((t, p) => t + p.monto, 0),
-    sinDefinir: items.filter((p) => !p.envioCobro && !p.envioSinCargo).length,
-  })).sort((a, b) => (a.fletero === SIN_FLETERO) - (b.fletero === SIN_FLETERO) || b.aPagar - a.aPagar);
+  // Una fila por venta, no por espejo (09/12/2026).
+  const ventas = ventasDeFlete((pedidos || []).filter((p) => p.estado === "Entregado" && esPedidoConEnvio(p) && fleteConViaje(p)));
+  const faltan = ventas.filter((v) => lugarDeFlete(v) === "falta");
+  const sacados = ventas.filter((v) => lugarDeFlete(v) === "sacado").sort((a, b) => String(b.entregadoFecha || "").localeCompare(String(a.entregadoFecha || "")));
+  const fleteros = fletesPorFletero(ventas);
+  const conDeuda = fleteros.filter((g) => g.listas.pagar.length > 0);
+  const alDia = fleteros.filter((g) => !g.listas.pagar.length);
+  const totalAPagar = conDeuda.reduce((t, g) => t + g.totales.pagar, 0);
+  const pagadoMes = ventas.reduce((t, v) => t + (lugarDeFlete(v) === "pagado" && String(v.fleteLiquidadoFecha || "").startsWith(mes) ? v.montoLiquidado : 0), 0);
+  const frecuentes = fleterosFrecuentes(ventas);
   const buscado = textoComparable(busca);
-  const coincide = (p) => !buscado || textoComparable(`#${p.orden} ${p.orden} ${p.cliente || ""} ${p.barrio || ""} ${p.localidad || ""} ${p.detalleEntrega || ""}`).includes(buscado);
-  const visibles = (soloDe ? grupos.filter((g) => g.fletero === soloDe) : grupos)
-    .map((g) => ({ ...g, filas: g.items.filter(coincide) }))
-    .filter((g) => g.filas.length > 0);
+  const encontrados = buscado ? ventas.filter((v) => textoComparable(`#${v.orden} ${v.orden} ${v.cliente || ""} ${v.barrio || ""} ${v.localidad || ""} ${v.detalleEntrega || ""} ${v.fletero || ""}`).includes(buscado)) : [];
+  const enviosTxt = (n) => `${n} ${n === 1 ? "envío" : "envíos"}`;
+  const nombreVenta = (v) => `#${v.orden} — ${v.cliente || "Sin nombre"}`;
 
-  const totalAPagar = grupos.reduce((t, g) => t + g.aPagar, 0);
-  const hoy = () => isoLocal(hoyLocal());
-
-  // Se marcan todos los espejos de la venta con el mismo monto: al leerlo se
-  // toma uno solo (ventasDeFlete), así no se cuenta doble.
-  function marcar(ventas) {
-    const monto = new Map();
-    ventas.forEach((v) => v.ids.forEach((id) => monto.set(id, v.monto)));
-    onChangePedidos(pedidos.map((p) => (monto.has(p.id)
-      ? { ...p, fleteLiquidado: true, fleteLiquidadoMonto: monto.get(p.id), fleteLiquidadoFecha: hoy() }
-      : p)));
-  }
-  function liquidar(grupo) {
-    const items = grupo.items.filter(fleteSeLePaga);
-    if (grupo.aPagar <= 0 || !items.length) return;
-    marcar(items);
-    if (onCreatePurchase) {
-      onCreatePurchase({
-        id: uid(), concepto: `Fletes ${grupo.fletero} — ${items.length} entrega(s)`,
-        detalle: items.map((p) => `#${p.orden}`).join(", "),
-        monto: grupo.aPagar, tipo: "logistica", proveedor: grupo.fletero, sectorId: "logistica",
-        fecha: hoy(), estado: "pagado",
-      });
-    }
-    avisar(`Le liquidaste ${money(grupo.aPagar)} a ${grupo.fletero}. Quedó registrado como gasto en Compras.`);
-  }
-  function liquidarUno(p) {
-    const monto = p.monto;
-    if (!(monto > 0) || !fleteSeLePaga(p)) return;
-    marcar([p]);
-    if (onCreatePurchase) {
-      onCreatePurchase({
-        id: uid(), concepto: `Flete #${p.orden} ${p.cliente || ""} — ${nombreDe(p)}`.replace(/\s+/g, " ").trim(),
-        monto, tipo: "logistica", proveedor: nombreDe(p), sectorId: "logistica",
-        fecha: hoy(), estado: "pagado",
-      });
-    }
-    avisar(`Le liquidaste ${money(monto)} a ${nombreDe(p)} por el pedido #${p.orden}. Quedó registrado como gasto en Compras.`);
-  }
-  function avisar(t) { setAviso(t); setTimeout(() => setAviso(null), 5000); }
-  function revertir(v) {
-    const ids = new Set(v.ids);
-    onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, fleteLiquidado: false, fleteLiquidadoMonto: 0, fleteLiquidadoFecha: "" } : p)));
-  }
-  function empezarEdicion(v) {
-    setEditFila(verPagados
-      ? { id: v.id, fecha: String(v.fleteLiquidadoFecha || "").slice(0, 10), monto: String(v.montoLiquidado || "") }
-      : { id: v.id, fecha: String(v.entregadoFecha || "").slice(0, 10), monto: String(v.monto || "") });
-  }
-  function guardarEdicion(v) {
-    if (!editFila) return;
-    const monto = ((x) => Number(String(x).replace(/[^0-9]/g, "")) || 0)(editFila.monto);
-    if (verPagados) cambiar(v, { fleteLiquidadoMonto: monto, ...(editFila.fecha ? { fleteLiquidadoFecha: editFila.fecha } : {}) });
-    else cambiar(v, { fletePago: monto, ...(editFila.fecha ? { entregadoFecha: editFila.fecha } : {}) });
-    setEditFila(null);
-  }
-  function sacarDeLaLista(ventas) {
-    if (!ventas.length) return;
-    const n = ventas.length;
-    if (!window.confirm(`¿Sacar ${n === 1 ? "este envío" : `estos ${n} envíos`} de la lista de Fletes?\n\nNo se borra ningún pedido: ${n === 1 ? "queda" : "quedan"} en «Sacados de la lista» y se ${n === 1 ? "puede" : "pueden"} volver a poner.`)) return;
-    const ids = new Set(ventas.flatMap((v) => v.ids));
-    onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, fleteDescartado: true, fleteDescartadoFecha: hoy() } : p)));
-    avisar(`Listo: ${n === 1 ? "se sacó 1 envío" : `se sacaron ${n} envíos`} de la lista.`);
-  }
-  function volverALaLista(v) {
-    const ids = new Set(v.ids);
-    onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, fleteDescartado: false, fleteDescartadoFecha: "" } : p)));
-  }
-  function cambiar(v, campos) {
-    const ids = new Set(v.ids);
+  function avisar(t) { setAviso(t); window.setTimeout(() => setAviso(""), 6000); }
+  // Todo cambio va a los espejos de la venta entera.
+  function cambiar(vs, campos) {
+    const ids = new Set(vs.flatMap((v) => v.ids));
     onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, ...campos } : p)));
+  }
+  function completar(v, campos) {
+    cambiar([v], campos);
+    const l = lugarDeFlete({ ...v, ...campos });
+    const quien = String(campos.fletero || v.fletero || "").trim();
+    if (l !== "falta") avisar(`${nombreVenta(v)}: ${l === "pagar" ? `se le debe a ${quien}` : `ya lo cobró ${quien}, no hay que pagarle`}.`);
+  }
+  function liquidar(g, lista) {
+    const monto = lista.reduce((t, v) => t + v.monto, 0);
+    if (!(monto > 0) || lista.some((v) => lugarDeFlete(v) !== "pagar")) return;
+    const uno = lista.length === 1 ? lista[0] : null;
+    if (!window.confirm(`¿Pagarle ${money(monto)} a ${g.fletero}?\n\n${uno ? `Por el envío ${nombreVenta(uno)}.` : `Por ${enviosTxt(lista.length)}.`} Queda como pagado y el gasto se anota en Compras.`)) return;
+    // El monto va en todos los espejos; al leerlo se toma uno solo.
+    const montos = new Map(lista.flatMap((v) => v.ids.map((id) => [id, v.monto])));
+    onChangePedidos(pedidos.map((p) => (montos.has(p.id)
+      ? { ...p, fleteLiquidado: true, fleteLiquidadoMonto: montos.get(p.id), fleteLiquidadoFecha: hoy }
+      : p)));
+    if (onCreatePurchase) {
+      onCreatePurchase({
+        id: uid(), concepto: uno ? `Flete #${uno.orden} ${uno.cliente || ""} — ${g.fletero}`.replace(/\s+/g, " ").trim() : `Fletes ${g.fletero} — ${enviosTxt(lista.length)}`,
+        ...(uno ? {} : { detalle: lista.map((v) => `#${v.orden}`).join(", ") }),
+        monto, tipo: "logistica", proveedor: g.fletero, sectorId: "logistica",
+        fecha: hoy, estado: "pagado",
+      });
+    }
+    if (onRegistrar) onRegistrar("Pagó fletes", `${g.fletero} — ${money(monto)} — ${lista.map((v) => `#${v.orden}`).join(", ")}`);
+    avisar(`Le pagaste ${money(monto)} a ${g.fletero}. El gasto quedó en Compras.`);
+  }
+  function deshacer(v) {
+    if (!window.confirm(`¿Deshacer el pago de ${money(v.montoLiquidado)} a ${v.fletero || "quien lo llevó"} por ${nombreVenta(v)}?\n\nVuelve a quedar sin pagar. El gasto que se anotó en Compras no se corrige solo: si hace falta, cambialo ahí.`)) return;
+    cambiar([v], { fleteLiquidado: false, fleteLiquidadoMonto: 0, fleteLiquidadoFecha: "" });
+    if (onRegistrar) onRegistrar("Deshizo el pago de un flete", `${nombreVenta(v)} — ${money(v.montoLiquidado)}`);
+  }
+  function sacar(vs) {
+    if (!vs.length) return;
+    if (!window.confirm(`¿Sacar ${vs.length === 1 ? nombreVenta(vs[0]) : enviosTxt(vs.length)} de la lista de Fletes?\n\nNo se borra ningún pedido: queda en «Sacados de la lista», abajo de todo, y se puede volver a poner.`)) return;
+    cambiar(vs, { fleteDescartado: true, fleteDescartadoFecha: hoy });
+    if (onRegistrar) onRegistrar("Sacó envíos de Fletes", vs.map((v) => `#${v.orden}`).join(", "));
+    avisar(vs.length === 1 ? "Quedó en «Sacados de la lista»." : "Quedaron en «Sacados de la lista».");
+  }
+  function volver(v) {
+    cambiar([v], { fleteDescartado: false, fleteDescartadoFecha: "" });
+    if (onRegistrar) onRegistrar("Volvió un envío a Fletes", nombreVenta(v));
+    avisar(`${nombreVenta(v)} volvió a Fletes.`);
+  }
+  function guardarEdicion(v, cambios) {
+    setEditando(null);
+    if (!Object.keys(cambios).length) return;
+    cambiar([v], cambios);
+    if (onRegistrar) onRegistrar("Corrigió un flete", nombreVenta(v));
+    avisar(`${nombreVenta(v)}: corregido.`);
+  }
+
+  function fila(v, g) {
+    const lugar = lugarDeFlete(v);
+    const nota = lugar === "cobro" ? (v.envioCobro === "entrega" && !v.envioSinCargo ? "" : "este viaje no se cobra") : v.envioSinCargo ? "sin cargo para el cliente" : "";
+    const estado = lugar === "falta" ? "Falta completar" : lugar === "sacado" ? "Sacado de la lista" : LUGARES_FLETE[lugar].titulo;
+    return (
+      <tr key={v.id}>
+        <td>
+          <div className="dg-vxv-venta-quien dg-vxv-sin-sangria">
+            <strong>#{v.orden} {v.cliente || "Sin nombre"}</strong>
+            <small className="dg-vxv-sub">{[v.barrio, v.entregadoFecha ? `entregado el ${fechaLargaCorta(String(v.entregadoFecha).slice(0, 10))}` : "", v.espejos > 1 ? `${v.espejos} espejos` : "", nota].filter(Boolean).join(" · ")}</small>
+          </div>
+        </td>
+        {!g && <td data-label="Dónde está">{estado}<small className="dg-vxv-sub">{v.fletero || SIN_FLETERO}</small></td>}
+        <td className="dg-num" data-label="Flete"><strong>{money(montoDeFlete(v))}</strong></td>
+        <td className="dg-vxv-acciones">
+          <div className="dg-vxv-acciones-btns">
+            {lugar === "pagar" && g && g.listas.pagar.length > 1 && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => liquidar(g, [v])}><Check size={13} /> Pagar este</button>}
+            {lugar === "pagado" && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => deshacer(v)}><RotateCcw size={13} /> Deshacer</button>}
+            {lugar === "sacado"
+              ? <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => volver(v)}><RotateCcw size={13} /> Volver a la lista</button>
+              : <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setEditando(v)} aria-label={`Corregir el flete del pedido ${v.orden}`}><Pencil size={13} /> Corregir</button>}
+          </div>
+        </td>
+      </tr>
+    );
+  }
+  function tabla(lista, g, lugar) {
+    const aMostrar = todos ? lista : lista.slice(0, PRIMEROS);
+    return (
+      <div className="dg-com-detalle">
+        <div className="dg-flete-scroll">
+          <table className="dg-flete-tabla dg-vxv-tabla dg-com-tabla dg-fle-tabla">
+            <thead><tr><th>Envío</th>{!g && <th>Dónde está</th>}<th className="dg-num">Flete</th><th /></tr></thead>
+            <tbody>
+              {aMostrar.map((v, i) => {
+                const dia = String(v.fleteLiquidadoFecha || "").slice(0, 10);
+                if (lugar !== "pagado" || (i > 0 && String(aMostrar[i - 1].fleteLiquidadoFecha || "").slice(0, 10) === dia)) return fila(v, g);
+                const delDia = lista.filter((x) => String(x.fleteLiquidadoFecha || "").slice(0, 10) === dia);
+                return (
+                  <Fragment key={`dia-${v.id}`}>
+                    <tr className="dg-com-pago"><td colSpan={3}><strong>{dia ? `Pagado el ${fechaLargaCorta(dia)}` : "Sin fecha de pago"}</strong> · {enviosTxt(delDia.length)} · <strong>{money(delDia.reduce((t, x) => t + x.montoLiquidado, 0))}</strong></td></tr>
+                    {fila(v, g)}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {!todos && lista.length > PRIMEROS && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setTodos(true)}>Ver los {lista.length}</button>}
+      </div>
+    );
+  }
+  function tarjeta(g) {
+    const [quien, lugarAbierto] = abierto.split("|");
+    return (
+      <div className="dg-section-card dg-com" key={g.clave}>
+        <div className="dg-com-cab">
+          <h3>{g.fletero}</h3>
+          {g.totales.pagar > 0 && <button type="button" className="dg-btn-primary" onClick={() => liquidar(g, g.listas.pagar)}><CircleDollarSign size={15} /> Pagarle {money(g.totales.pagar)}</button>}
+        </div>
+        <div className="dg-com-lugares dg-fle-lugares">
+          {Object.entries(LUGARES_FLETE).map(([l, d]) => {
+            const on = quien === g.clave && lugarAbierto === l;
+            return (
+              <button type="button" key={l} className={`dg-com-lugar dg-fle-${l}${on ? " dg-com-on" : ""}`} aria-expanded={on} onClick={() => { setAbierto(on ? "" : `${g.clave}|${l}`); setTodos(false); }}>
+                <span>{d.titulo}</span>
+                <strong>{money(g.totales[l])}</strong>
+                <small>{enviosTxt(g.listas[l].length)}</small>
+              </button>
+            );
+          })}
+        </div>
+        {quien === g.clave && LUGARES_FLETE[lugarAbierto] && (g.listas[lugarAbierto].length ? tabla(g.listas[lugarAbierto], g, lugarAbierto) : <div className="dg-empty">{LUGARES_FLETE[lugarAbierto].vacio}</div>)}
+      </div>
+    );
   }
 
   return (
-    <div className="dg-page dg-fletes">
-      {aviso && <div className="dg-aviso-ok">{aviso}</div>}
-      <div className="dg-crm-filters">
-        <Filter size={14} />
-        <div className="dg-periodo-toggle">
-          <button type="button" className={verPagados || verSacados ? "" : "dg-periodo-on"} onClick={() => { setVerPagados(false); setVerSacados(false); setSoloDe(""); }}>Por liquidar ({pendientes.length})</button>
-          <button type="button" className={verPagados && !verSacados ? "dg-periodo-on" : ""} onClick={() => { setVerPagados(true); setVerSacados(false); setSoloDe(""); }}>Ya liquidados ({pagados.length})</button>
-          {(sacados.length > 0 || verSacados) && <button type="button" className={verSacados ? "dg-periodo-on" : ""} onClick={() => { setVerSacados(true); setVerPagados(false); setSoloDe(""); }}>Sacados de la lista ({sacados.length})</button>}
-        </div>
+    <div className="dg-page dg-vxv dg-com-pagina">
+      {aviso && <div className="dg-comision-banner" role="status" style={{ background: "rgba(var(--dg-success-rgb),0.1)", borderColor: "rgba(var(--dg-success-rgb),0.35)", color: "var(--dg-success)" }}><Check size={15} /> {aviso}</div>}
+      <datalist id="dg-fleteros-liquidar">{fleterosUsados(pedidos).map((n) => (<option key={n} value={n} />))}</datalist>
+      <div className="dg-fle-arriba">
+        <p className="dg-com-resumen">
+          <strong>{totalAPagar > 0 ? `${money(totalAPagar)} para pagar` : "No se le debe a ningún flete"}</strong>
+          <span>{money(pagadoMes)} pagados en {nombreMesLargo(mes).toLowerCase()}</span>
+        </p>
         <label className="dg-tdeu-buscar dg-fletes-buscar">
           <Search size={14} />
           <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar cliente, barrio o número" aria-label="Buscar cliente, barrio o número de pedido" />
@@ -6073,150 +6246,39 @@ function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase }) {
         </label>
       </div>
 
-      {grupos.length > 0 && (
-        <div className="dg-fletes-quien">
-          <div className="dg-fletes-quien-tit">{verPagados ? "Lo que se le pagó a cada uno" : "A quién hay que pagarle"}</div>
-          <div className="dg-fletes-quien-fila">
-            {grupos.map((g) => (
-              <button type="button" key={g.fletero}
-                className={`dg-fletes-quien-card ${soloDe === g.fletero ? "dg-fletes-quien-on" : ""} ${g.fletero === SIN_FLETERO ? "dg-fletes-quien-falta" : ""}`}
-                onClick={() => setSoloDe(soloDe === g.fletero ? "" : g.fletero)} aria-pressed={soloDe === g.fletero}>
-                <span className="dg-fletes-quien-nombre"><Truck size={14} /> {g.fletero}</span>
-                <strong>{money(g.aPagar)}</strong>
-                <small>{g.items.length} {g.items.length === 1 ? "envío" : "envíos"}{!verPagados && g.yaCobro > 0 ? ` · ya cobró ${money(g.yaCobro)}` : ""}</small>
-              </button>
-            ))}
-            {!verPagados && (
-              <div className="dg-fletes-quien-card dg-fletes-quien-total">
-                <span className="dg-fletes-quien-nombre">Total a pagar</span>
-                <strong>{money(totalAPagar)}</strong>
-                <small>Solo lo que cobramos nosotros por adelantado</small>
+      {buscado ? (
+        encontrados.length ? <div className="dg-section-card dg-com">{tabla(encontrados, null, "")}</div> : <div className="dg-empty">Ningún envío coincide con «{busca.trim()}».</div>
+      ) : (
+        <>
+          {faltan.length > 0 && (
+            <div className="dg-section-card dg-com dg-fle-faltan">
+              <div className="dg-com-cab">
+                <h3>Falta completar <small>{enviosTxt(faltan.length)}</small></h3>
+                {faltan.length > 1 && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => sacar(faltan)}><X size={13} /> Sacar todos</button>}
               </div>
-            )}
-          </div>
-          {soloDe && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setSoloDe("")}><X size={13} /> Ver todos</button>}
-        </div>
-      )}
-
-      {grupos.length > 0 && visibles.length === 0 && buscado && <div className="dg-empty">Ningún envío coincide con «{busca.trim()}».</div>}
-      {verSacados && (() => {
-        const filas = sacados.filter(coincide);
-        if (!sacados.length) return <div className="dg-empty">No hay envíos sacados de la lista.</div>;
-        return (
-          <div className="dg-section-card dg-flete-grupo">
-            <p className="dg-hint" style={{ marginTop: 0 }}>Envíos que no se van a liquidar. Los pedidos siguen igual en todos lados; solo no aparecen en Fletes.</p>
-            {!filas.length && <div className="dg-empty">Ningún envío coincide con «{busca.trim()}».</div>}
-            {filas.length > 0 && (
-              <div className="dg-flete-scroll">
-                <table className="dg-tabla dg-flete-liq-tabla">
-                  <thead><tr><th>Pedido</th><th>Entregado</th><th>Cliente</th><th>Quién lo llevó</th><th className="dg-num">Flete</th><th /></tr></thead>
-                  <tbody>
-                    {filas.map((v) => (
-                      <tr key={v.id}>
-                        <td data-label="Pedido">#{v.orden}{v.espejos > 1 ? <small className="dg-flete-barrio">{v.espejos} espejos</small> : null}</td>
-                        <td data-label="Entregado">{v.entregadoFecha ? fechaEntregaCorta(String(v.entregadoFecha).slice(0, 10)) : "—"}</td>
-                        <td data-label="Cliente">{v.cliente || "—"}{v.barrio ? <small className="dg-flete-barrio">{v.barrio}</small> : null}</td>
-                        <td data-label="Quién lo llevó">{nombreDe(v)}</td>
-                        <td className="dg-num" data-label="Flete">{money(v.monto)}</td>
-                        <td className="dg-flete-accion"><button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => volverALaLista(v)}><RotateCcw size={12} /> Volver a la lista</button></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        );
-      })()}
-      {grupos.length === 0 && !verSacados && <div className="dg-empty">{verPagados ? "Todavía no liquidaste ningún flete." : "No hay entregas con flete para liquidar."}</div>}
-
-      <datalist id="dg-fleteros-liquidar">{sugeridos.map((n) => (<option key={n} value={n} />))}</datalist>
-      {visibles.map((g) => (
-        <div className={`dg-section-card dg-flete-grupo ${g.fletero === SIN_FLETERO ? "dg-flete-grupo-falta" : ""}`} key={g.fletero}>
-          <div className="dg-flete-grupo-head">
-            <div className="dg-section-header" style={{ margin: 0 }}><Truck size={14} /> {g.fletero}</div>
-            {!verPagados && g.fletero === SIN_FLETERO && (
-              <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => sacarDeLaLista(g.items)}>
-                <X size={13} /> Sacar todos de la lista
-              </button>
-            )}
-            {!verPagados && g.aPagar > 0 && g.fletero !== SIN_FLETERO && (
-              <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => liquidar(g)}>
-                <CircleDollarSign size={14} /> Liquidar todo · {money(g.aPagar)}
-              </button>
-            )}
-          </div>
-          {g.fletero === SIN_FLETERO && !verPagados && (
-            <p className="dg-hint" style={{ marginTop: 6 }}>A estos envíos les falta quién los llevó. Escribilo en cada fila y pasan solos a la lista de ese fletero. Si no se van a liquidar, sacalos de la lista.</p>
+              {faltan.map((v) => <CompletarFlete key={v.id} v={v} frecuentes={frecuentes} onCambiar={completar} onSacar={sacar} />)}
+            </div>
           )}
-          <div className="dg-flete-resumen">
-            <span><small>{verPagados ? "Se le pagó" : "Se le debe"}</small><strong style={{ color: g.aPagar > 0 && !verPagados ? "var(--dg-warning)" : "var(--dg-text)" }}>{money(g.aPagar)}</strong></span>
-            {!verPagados && <span><small>Ya cobró en la entrega</small><strong>{money(g.yaCobro)}</strong></span>}
-            <span><small>Envíos</small><strong>{g.items.length}</strong></span>
-            {!verPagados && g.sinDefinir > 0 && <span><small>Sin definir quién cobró</small><strong style={{ color: "var(--dg-danger)" }}>{g.sinDefinir}</strong></span>}
-          </div>
-          <div className="dg-flete-scroll">
-            <table className="dg-tabla dg-flete-liq-tabla">
-              <thead><tr><th>Pedido</th><th>{verPagados ? "Pagado el" : "Entregado"}</th><th>Cliente</th><th>Quién lo llevó</th><th>Quién cobró</th><th className="dg-num">Flete</th><th /></tr></thead>
-              <tbody>
-                {g.filas.map((p) => {
-                  const edit = editFila && editFila.id === p.id ? editFila : null;
-                  const teclas = (ev) => { if (ev.key === "Enter") guardarEdicion(p); if (ev.key === "Escape") setEditFila(null); };
-                  const fechaVer = verPagados ? (p.fleteLiquidadoFecha || p.entregadoFecha) : p.entregadoFecha;
-                  return (
-                  <tr key={p.id}>
-                    <td data-label="Pedido">#{p.orden}{p.espejos > 1 ? <small className="dg-flete-barrio">{p.espejos} espejos</small> : null}</td>
-                    <td data-label={verPagados ? "Pagado el" : "Entregado"}>{edit
-                      ? <input type="date" className="dg-flete-input" value={edit.fecha} onChange={(ev) => setEditFila({ ...edit, fecha: ev.target.value })} onKeyDown={teclas} aria-label={verPagados ? "Día que se le pagó" : "Día que se entregó"} />
-                      : fechaVer ? fechaEntregaCorta(String(fechaVer).slice(0, 10)) : "—"}</td>
-                    <td data-label="Cliente">{p.cliente || "—"}{p.barrio ? <small className="dg-flete-barrio">{p.barrio}</small> : null}</td>
-                    <td data-label="Quién lo llevó">
-                      {verPagados ? nombreDe(p) : (
-                        <input className="dg-flete-input" list="dg-fleteros-liquidar" defaultValue={p.fletero || ""} placeholder="Escribí quién"
-                          onBlur={(e) => { const v = e.target.value.trim(); if (v !== String(p.fletero || "").trim()) cambiar(p, { fletero: v }); }}
-                          onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} aria-label={`Quién llevó el pedido ${p.orden}`} />
-                      )}
-                    </td>
-                    <td data-label="Quién cobró">
-                      {p.envioSinCargo ? "Sin cargo para el cliente" : verPagados ? (p.envioCobro === "anticipado" ? "Nosotros, por adelantado" : p.envioCobro === "entrega" ? "Él, en la entrega" : "—") : (
-                        <select className={`dg-flete-input ${p.envioCobro ? "" : "dg-flete-falta"}`} value={p.envioCobro || ""} onChange={(e) => cambiar(p, { envioCobro: e.target.value })} aria-label={`Quién cobró el envío del pedido ${p.orden}`}>
-                          <option value="">Sin definir</option>
-                          <option value="anticipado">Nosotros, por adelantado</option>
-                          <option value="entrega">Él, en la entrega</option>
-                        </select>
-                      )}
-                    </td>
-                    <td className="dg-num" data-label="Flete">{edit
-                      ? <input className="dg-flete-input dg-flete-monto-input" inputMode="numeric" value={edit.monto} autoFocus onChange={(ev) => setEditFila({ ...edit, monto: ev.target.value })} onKeyDown={teclas} aria-label="Monto del flete" />
-                      : money(verPagados ? p.montoLiquidado : p.monto)}</td>
-                    <td className="dg-flete-accion">
-                      {edit ? (
-                        <span className="dg-flete-edit-btns">
-                          <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => guardarEdicion(p)}><Check size={12} /> Guardar</button>
-                          <button type="button" className="dg-icon-btn" onClick={() => setEditFila(null)} title="Cancelar" aria-label="Cancelar"><X size={13} /></button>
-                        </span>
-                      ) : (
-                      <span className="dg-flete-edit-btns">
-                      <button type="button" className="dg-icon-btn" onClick={() => empezarEdicion(p)} title="Editar monto y fecha" aria-label={`Editar monto y fecha del pedido ${p.orden}`}><Pencil size={13} /></button>
-                      {verPagados
-                        ? <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => revertir(p)}><RotateCcw size={12} /> Deshacer</button>
-                        : fleteSeLePaga(p) && String(p.fletero || "").trim()
-                          ? <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => liquidarUno(p)}><Check size={12} /> Liquidar</button>
-                          : <span className="dg-flete-nota">{p.envioCobro === "entrega" ? "Ya lo cobró él" : !String(p.fletero || "").trim() ? "Falta quién" : "Falta quién cobró"}</span>}
-                      {!verPagados && !String(p.fletero || "").trim() && (
-                        <button type="button" className="dg-icon-btn" onClick={() => sacarDeLaLista([p])} title="Sacar de la lista" aria-label={`Sacar el pedido ${p.orden} de la lista de Fletes`}><X size={13} /></button>
-                      )}
-                      </span>
-                      )}
-                    </td>
-                  </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ))}
+          {ventas.length === 0 && <div className="dg-empty">Todavía no hay entregas con flete.</div>}
+          {conDeuda.map(tarjeta)}
+          {alDia.length > 0 && (
+            <details className="dg-com-sin">
+              <summary>Al día, no se les debe nada: {alDia.map((g) => g.fletero).join(", ")} <ChevronRight size={15} /></summary>
+              {alDia.map(tarjeta)}
+            </details>
+          )}
+          {sacados.length > 0 && (
+            <details className="dg-com-sin">
+              <summary>Sacados de la lista ({sacados.length}) <ChevronRight size={15} /></summary>
+              <div className="dg-section-card dg-com">
+                <p className="dg-hint" style={{ marginTop: 0 }}>No se van a pagar. Los pedidos siguen igual en todos lados.</p>
+                {tabla(sacados, null, "")}
+              </div>
+            </details>
+          )}
+        </>
+      )}
+      {editando && <EditarFleteModal v={editando} onCerrar={() => setEditando(null)} onGuardar={guardarEdicion} />}
     </div>
   );
 }
@@ -8527,7 +8589,35 @@ function filasHojaListaDia(items) {
     };
   });
 }
-function HojaListaDelDia({ items = [], fecha = "" }) {
+// Los estilos de la hoja: los usa la app al imprimir y la página aparte que
+// abre «Imprimir listas».
+const ESTILO_HOJA_LISTA = `
+        .dg-print-lista-dia { padding:0 !important; font-family: Arial, Helvetica, sans-serif !important; }
+        .dg-print-lista-dia, .dg-print-lista-dia * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .dg-hld { width:100%; border-collapse:collapse; table-layout:fixed; font-family: Arial, Helvetica, sans-serif; font-size:10.5px; color:#000; }
+        .dg-hld th, .dg-hld td { border:1px solid #CFCFCF; padding:5px 3px; text-align:center; vertical-align:middle; font-weight:400; overflow-wrap:normal; word-break:normal; hyphens:none; }
+        .dg-hld-cols th { white-space:nowrap; font-size:10px; letter-spacing:0; }
+        .dg-hld th:first-child, .dg-hld td:first-child { border-left:2px solid #555; }
+        .dg-hld th:last-child, .dg-hld td:last-child { border-right:2px solid #555; }
+        .dg-hld-tit { font-size:13px; padding:7px 3px !important; background:#FFF; }
+        .dg-hld-banda { font-size:13px; padding:7px 3px !important; background:#C9DAF8 !important; }
+        .dg-hld-meta td { padding:6px 3px; }
+        .dg-hld-cols th { background:#D9D9D9 !important; border-bottom:2px solid #444; }
+        .dg-hld tbody td { height:22px; }
+        .dg-hld tbody tr { break-inside:avoid; }
+        .dg-hld-izq { text-align:left !important; }
+        .dg-hld-acl { white-space:nowrap; overflow:hidden; }
+        .dg-hld-acl-media { font-size:9.5px; }
+        .dg-hld-acl-chica { font-size:8.5px; }
+        .dg-hld-acl-larga { font-size:8.5px; white-space:normal; line-height:1.25; }
+        .dg-hld-acl b { font-weight:700; }
+        .dg-hld-tipo { display:inline-block; min-width:78%; padding:1px 6px; border-radius:var(--dg-r-detalle); background:#D9EAD3; color:#137333; }
+        .dg-hld-tipo-esm { background:#E6DEF3; color:#5B3E96; }
+        .dg-hld-tipo-bisel { background:#D6E6F5; color:#1E5A8C; }
+        .dg-hld-tipo-sinled { background:#ECECEC; color:#444; }
+        .dg-hld-tipo-import { background:#FCE8D2; color:#9A5512; }
+`;
+function HojaListaDelDia({ items = [], fecha = "", titulo = "LISTA DE PEDIDOS" }) {
   const filas = filasHojaListaDia(items);
   const d = fecha ? new Date(`${fecha}T12:00:00`) : null;
   const fechaTxt = d && !Number.isNaN(d.getTime()) ? `${d.toLocaleDateString("es-AR", { weekday: "long" })} ${d.getDate()}/${d.getMonth() + 1}` : "";
@@ -8541,7 +8631,7 @@ function HojaListaDelDia({ items = [], fecha = "" }) {
         </colgroup>
         <thead>
           <tr><th colSpan={12} className="dg-hld-tit">LISTA DE PEDIDOS</th><th className="dg-hld-tit" /></tr>
-          <tr><th colSpan={13} className="dg-hld-banda">LISTA DE PEDIDOS</th></tr>
+          <tr><th colSpan={13} className="dg-hld-banda">{titulo}</th></tr>
           <tr className="dg-hld-meta">
             <td colSpan={2}><u>Lista pasada:</u></td><td colSpan={2}>{fechaTxt}</td>
             <td><u>Entrega:</u></td><td /><td colSpan={7} />
@@ -22119,8 +22209,220 @@ function FotosDeListasPanel({ pedidos, hoyIso, listaInicial }) {
   );
 }
 
+// ===== IMPRIMIR LISTAS DEL TALLER (26/12/2026) ===============================
+// Facundo: «una opción para poder elegir qué imprimir de las listas del taller,
+// una para imprimir todo y una para imprimir por día, incluso los días pasados».
+// Cada sección es una tabla de la hoja: { id, lista, titulo, dia, fecha, items }.
+function juntarPorPedido(partes) {
+  const m = new Map();
+  (partes || []).forEach((x) => {
+    if (!x?.pedido?.id) return;
+    const u = Math.max(1, Number(x.unidades) || 1);
+    if (m.has(x.pedido.id)) m.get(x.pedido.id).unidades += u;
+    else m.set(x.pedido.id, { pedido: x.pedido, unidades: u, hecho: !!x.hecho });
+  });
+  return [...m.values()];
+}
+// Todo lo que está pendiente, lista por lista. Pedidos Simples va separado por día.
+function seccionesPendientes(pedidos, orden, hoyIso, idsDemorados) {
+  const activos = (pedidos || []).filter((p) => p.estado !== "Sin pasar a fábrica" && p.estado !== "Cancelado" && !pedidoEstaListo(p));
+  const entero = (p) => ({ pedido: p, unidades: Math.max(1, Number(p.cant) || 1) });
+  const secciones = [];
+  pestanasOrdenadas(orden).forEach((t) => {
+    const dela = activos.filter((p) => pestanaTaller(p) === t.id);
+    if (t.id !== "simples") {
+      const items = aplicarOrdenGuardado(dela.slice().sort(ordenPorDefectoPlana), orden?.listas?.[t.id]).map(entero);
+      if (items.length) secciones.push({ id: t.id, lista: t.id, titulo: t.label, dia: "", fecha: hoyIso, items });
+      return;
+    }
+    const ids = new Set(dela.map((p) => p.id));
+    const vistos = new Set();
+    const demorados = [];
+    const dias = [];
+    planTaller(pedidos, hoyIso, "simples").forEach((d) => {
+      const delDia = juntarPorPedido([...(d.items || []), ...(d.porEmbalar || [])]).filter((x) => ids.has(x.pedido.id));
+      delDia.forEach((x) => vistos.add(x.pedido.id));
+      demorados.push(...delDia.filter((x) => idsDemorados.has(x.pedido.id)));
+      const items = delDia.filter((x) => !idsDemorados.has(x.pedido.id));
+      if (items.length) dias.push({ id: `simples|${d.fecha}`, lista: "simples", titulo: t.label, dia: nombreDiaTaller(d.fecha, hoyIso), fecha: d.fecha, items });
+    });
+    const sueltos = dela.filter((p) => !vistos.has(p.id));
+    const atrasados = juntarPorPedido([...demorados, ...sueltos.filter((p) => idsDemorados.has(p.id)).map(entero)]);
+    const sinDia = sueltos.filter((p) => !idsDemorados.has(p.id)).map(entero);
+    if (atrasados.length) secciones.push({ id: "simples|demorados", lista: "simples", titulo: t.label, dia: "Demorados", fecha: hoyIso, items: atrasados });
+    secciones.push(...dias);
+    if (sinDia.length) secciones.push({ id: "simples|sin-dia", lista: "simples", titulo: t.label, dia: "Sin día", fecha: hoyIso, items: sinDia });
+  });
+  return secciones;
+}
+// La lista de hoy o de un día que viene, como se ve en Fábrica: los simples de
+// ese día y lo que se le sumó de otras listas. Lo ya hecho va marcado.
+function seccionesDeUnDia(pedidos, orden, hoyIso, fecha, copia, idsDemorados) {
+  const plan = conDiasDeSumados(planTaller(pedidos, hoyIso, "simples"), orden, hoyIso);
+  const dia = plan.find((d) => d.fecha === fecha);
+  if (!dia) return [];
+  const enOtroDia = new Set();
+  plan.forEach((d) => { if (d.fecha !== fecha) [...(d.items || []), ...(d.porEmbalar || [])].forEach((x) => enOtroDia.add(x.pedido.id)); });
+  const quieta = listaQuietaDelDia(copia?.fecha === fecha ? copia?.listas?.simples : null, dia, pedidos, sacadosDelDia(orden, "simples", fecha), enOtroDia) || [];
+  const simples = juntarPorPedido(quieta.map((x) => ({ ...x, hecho: x.estadoQuieto === "hecho" }))).filter((x) => !idsDemorados.has(x.pedido.id));
+  const secciones = simples.length ? [{ id: "simples", lista: "simples", titulo: infoPestana("simples").label, dia: "", fecha, items: simples }] : [];
+  const ya = new Set(simples.map((x) => x.pedido.id));
+  LISTAS_PARA_SUMAR.forEach((desde) => {
+    const items = sumadosDelDia(orden, "simples", fecha).filter((x) => x.desde === desde && !ya.has(x.id))
+      .map((x) => (pedidos || []).find((p) => p.id === x.id)).filter((p) => p && p.estado !== "Cancelado")
+      .map((p) => ({ pedido: p, unidades: Math.max(1, Number(p.cant) || 1), hecho: pedidoEstaListo(p) }));
+    if (items.length) secciones.push({ id: desde, lista: desde, titulo: TITULO_SUMADOS[desde], dia: "", fecha, items });
+  });
+  return secciones;
+}
+// Un día que ya pasó: la copia de ese día, con los datos que tenía entonces.
+function seccionesDeCopia(foto, fecha) {
+  return LISTAS_CON_DIAS.map((id) => ({
+    id, lista: id, titulo: infoPestana(id).label, dia: "", fecha,
+    items: (foto?.listas?.[id]?.items || []).map((x) => ({ pedido: { ...(x.espejo || {}), id: x.id }, unidades: Math.max(1, Number(x.unidades) || 1), hecho: false })),
+  })).filter((s) => s.items.length);
+}
+const espejosDeSecciones = (secciones) => (secciones || []).reduce((t, s) => t + s.items.reduce((u, x) => u + x.unidades, 0), 0);
+function paginaDeListas(cuerpo) {
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Listas del taller</title><style>
+  :root { --dg-r-detalle:4px; }
+  @page { size:A4 landscape; margin:10mm; }
+  body { margin:0; background:#fff; }
+  .dg-print-lista-dia + .dg-print-lista-dia { margin-top:18px; }
+  .dg-impr-corte { break-before:page; }
+  ${ESTILO_HOJA_LISTA}
+</style></head><body>${cuerpo}
+  <script>window.onload = () => setTimeout(() => window.print(), 300);</script>
+</body></html>`;
+}
+
+function ImprimirListasModal({ pedidos, ordenFabrica, hoyIso, copiaHoy, idsDemorados, onCerrar }) {
+  const primerDia = primerDiaTaller(hoyIso);
+  const [modo, setModo] = useState("todo"); // todo | dia | elegir
+  const [fecha, setFecha] = useState(primerDia);
+  const [foto, setFoto] = useState({}); // { fecha, copia, error } del día pasado que se mira
+  const [tocados, setTocados] = useState({});
+  const [abiertas, setAbiertas] = useState({});
+  const [aparte, setAparte] = useState(true);
+  const hojaRef = useRef(null);
+  const esPasado = modo === "dia" && fecha < hoyIso;
+  useEffect(() => {
+    if (!esPasado) return undefined;
+    let vivo = true;
+    storage.get(CLAVE_FOTO_LISTAS(fecha), true)
+      .then((fila) => { if (vivo) setFoto({ fecha, copia: fila && fila.value ? JSON.parse(fila.value) : null }); })
+      .catch(() => { if (vivo) setFoto({ fecha, copia: null, error: true }); });
+    return () => { vivo = false; };
+  }, [esPasado, fecha]);
+  const cargando = esPasado && foto.fecha !== fecha;
+  const secciones = modo !== "dia" ? seccionesPendientes(pedidos, ordenFabrica, hoyIso, idsDemorados)
+    : esPasado ? (cargando ? [] : seccionesDeCopia(foto.copia, fecha))
+      : seccionesDeUnDia(pedidos, ordenFabrica, hoyIso, fecha, copiaHoy, idsDemorados);
+  // Lo ya hecho arranca sin marcar, salvo que esté todo hecho.
+  const todoHecho = secciones.every((s) => s.items.every((x) => x.hecho));
+  const clave = (s, x) => `${s.id}::${x.pedido.id}`;
+  const va = (s, x) => {
+    if (modo === "todo") return true;
+    const t = tocados[clave(s, x)];
+    return t !== undefined ? t : modo === "elegir" ? false : todoHecho || !x.hecho;
+  };
+  const aImprimir = secciones.map((s) => ({ ...s, items: s.items.filter((x) => va(s, x)) })).filter((s) => s.items.length);
+  const total = espejosDeSecciones(aImprimir);
+  const variasListas = new Set(aImprimir.map((s) => s.lista)).size > 1;
+
+  function irA(m) { setModo(m); setTocados({}); setAbiertas({}); }
+  function irAlDia(f) { if (!f) return; setFecha(f); setTocados({}); setAbiertas({}); }
+  function mover(paso) {
+    const d = new Date(`${fecha}T12:00:00`);
+    d.setDate(d.getDate() + paso);
+    if (d.getDay() === 0) d.setDate(d.getDate() + paso);
+    irAlDia(isoLocal(d));
+  }
+  function marcar(s, items, valor) { setTocados((t) => ({ ...t, ...Object.fromEntries(items.map((x) => [clave(s, x), valor])) })); }
+  function imprimir() {
+    if (!total || !hojaRef.current) return;
+    abrirParaImprimir(paginaDeListas(hojaRef.current.innerHTML));
+    onCerrar();
+  }
+  const espejosTxt = (n) => `${n} ${n === 1 ? "espejo" : "espejos"}`;
+
+  return (
+    <div className="dg-overlay" onClick={onCerrar}>
+      <div className="dg-modal dg-impr" role="dialog" aria-label="Imprimir listas del taller" onClick={(e) => e.stopPropagation()}>
+        <div className="dg-modal-head">
+          <div className="dg-modal-title">Imprimir listas del taller</div>
+          <button type="button" className="dg-icon-btn" onClick={onCerrar} aria-label="Cerrar"><X size={18} /></button>
+        </div>
+        <div className="dg-impr-modos" role="tablist" aria-label="Qué imprimir">
+          {[["todo", "Todo"], ["dia", "Por día"], ["elegir", "Elegir"]].map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={modo === id} className={modo === id ? "dg-impr-modo-on" : ""} onClick={() => irA(id)}>{label}</button>
+          ))}
+        </div>
+        {modo === "dia" && (
+          <div className="dg-impr-dia">
+            <button type="button" className="dg-icon-btn" onClick={() => mover(-1)} aria-label="Día anterior"><ChevronLeft size={18} /></button>
+            <strong>{nombreDiaTaller(fecha, hoyIso)}</strong>
+            <button type="button" className="dg-icon-btn" onClick={() => mover(1)} aria-label="Día siguiente"><ChevronRight size={18} /></button>
+            <input type="date" value={fecha} onChange={(e) => irAlDia(e.target.value)} aria-label="Elegir el día" />
+          </div>
+        )}
+        <div className="dg-impr-listas">
+          {cargando && <div className="dg-loading" style={{ padding: 20 }}><Loader2 className="dg-spin" size={18} /><span>Buscando la lista…</span></div>}
+          {!cargando && !secciones.length && (
+            <div className="dg-empty">{modo !== "dia" ? "No hay nada pendiente en el taller."
+              : esPasado && foto.error ? "No se pudo leer ese día. Revisá la conexión."
+                : esPasado ? (fecha < "2026-11-20" ? "De ese día no quedó copia: las listas se guardan desde el 20/11/2026." : "No quedó guardada ninguna lista de ese día.")
+                  : "Ese día todavía no tiene espejos."}</div>
+          )}
+          {secciones.map((s) => {
+            const n = s.items.filter((x) => va(s, x)).length;
+            const abierta = !!abiertas[s.id];
+            const nombre = s.dia ? `${s.titulo} · ${s.dia}` : s.titulo;
+            const cuantos = espejosTxt(s.items.reduce((t, x) => t + x.unidades, 0));
+            if (modo === "todo") return <div className="dg-impr-lista" key={s.id}><div className="dg-impr-cab"><span className="dg-impr-nombre">{nombre}</span><small>{cuantos}</small></div></div>;
+            return (
+              <div className="dg-impr-lista" key={s.id}>
+                <div className="dg-impr-cab">
+                  <label className="dg-impr-tilde">
+                    <input type="checkbox" checked={n === s.items.length} ref={(el) => { if (el) el.indeterminate = n > 0 && n < s.items.length; }} onChange={() => marcar(s, s.items, n < s.items.length)} />
+                    <span className="dg-impr-nombre">{nombre}</span>
+                  </label>
+                  <button type="button" className="dg-impr-ver" aria-expanded={abierta} onClick={() => setAbiertas((a) => ({ ...a, [s.id]: !abierta }))}>{n > 0 && n < s.items.length ? `${n} de ${s.items.length}` : cuantos} <ChevronRight size={15} /></button>
+                </div>
+                {abierta && s.items.map((x) => (
+                  <label className="dg-impr-tilde dg-impr-espejo" key={x.pedido.id}>
+                    <input type="checkbox" checked={va(s, x)} onChange={(e) => marcar(s, [x], e.target.checked)} />
+                    <span><b>#{x.pedido.orden || "—"} {x.pedido.cliente || "Sin nombre"}</b><small>{[`${x.unidades > 1 ? `${x.unidades} de ` : ""}${medidaEspejo(x.pedido, { cm: false }) || "sin medida"}`, x.pedido.forma, x.pedido.tipo, x.hecho ? "ya está hecho" : ""].filter(Boolean).join(" · ")}</small></span>
+                  </label>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+        {variasListas && (
+          <label className="dg-impr-tilde dg-impr-aparte"><input type="checkbox" checked={aparte} onChange={(e) => setAparte(e.target.checked)} /> <span>Cada lista en una hoja aparte</span></label>
+        )}
+        <div className="dg-form-actions" style={{ marginTop: 14 }}>
+          <button type="button" className="dg-btn-ghost" onClick={onCerrar}>Cancelar</button>
+          <button type="button" className="dg-btn-primary" disabled={!total} onClick={imprimir}><Printer size={15} /> {total ? `Imprimir ${espejosTxt(total)}` : "Imprimir"}</button>
+        </div>
+        {/* La hoja se arma acá, escondida, y de acá sale la página que se imprime. */}
+        <div ref={hojaRef} hidden>
+          {aImprimir.map((s, i) => (
+            <Fragment key={s.id}>
+              {i > 0 && aparte && aImprimir[i - 1].lista !== s.lista && <div className="dg-impr-corte" />}
+              <HojaListaDelDia items={s.items} fecha={s.fecha} titulo={(s.dia === "Demorados" || s.dia === "Sin día" ? `${s.titulo} · ${s.dia}` : s.titulo).toUpperCase()} />
+            </Fragment>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeBorrar = true, session, onRegistrar, editorListas = "", trabasTaller = {}, onCambiarTrabas, auditoria = [], ordenFabrica = {}, onChangeOrdenFabrica }) {
   const [quienPaso, setQuienPaso] = useState(null);
+  const [imprimiendo, setImprimiendo] = useState(false);
   // Todo cambio que sale de Fábrica le anota el día al espejo que empezaron a
   // trabajar (ver fijarDiaAlTrabajar): así no se cambia de día por marcarlo.
   const onChange = (next) => onChangeSinDia(fijarDiaAlTrabajar(pedidos, next, isoLocal(new Date())));
@@ -23234,8 +23536,10 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
           </div>
         )}
         <input className="dg-pedido-search" placeholder={PISTA_BUSCAR_PEDIDO} value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+        <button type="button" className="dg-btn-ghost" onClick={() => setImprimiendo(true)}><Printer size={14} /> Imprimir listas</button>
         <button className="dg-btn-ghost" onClick={() => window.print()}><Printer size={14} /> Imprimir esta vista</button>
       </div>
+      {imprimiendo && <ImprimirListasModal pedidos={pedidos} ordenFabrica={ordenFabrica} hoyIso={hoyTaller} copiaHoy={copiaHoy} idsDemorados={idsDemorados} onCerrar={() => setImprimiendo(false)} />}
 
       {filtroEstado === "demorados" && visibles.length > 0 && (() => {
         const grupos = gruposDemorados(visibles).length;
@@ -28239,7 +28543,7 @@ function SectorPage({
       )}
 
       {subpage === "fletes" && (
-        isAdmin ? <FletesPanel pedidos={pedidos} onChangePedidos={onChangePedidos} onCreatePurchase={onCreatePurchase} />
+        isAdmin ? <FletesPanel pedidos={pedidos} onChangePedidos={onChangePedidos} onCreatePurchase={onCreatePurchase} onRegistrar={onRegistrar} />
           : <LockedPage label="Fletes" onLogin={onRequestLogin} />
       )}
 
@@ -28655,6 +28959,48 @@ function Style() {
       .dg-com-porque .dg-vxv-link { color:var(--dg-text); text-align:left; }
       .dg-com-nota { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:0 0 10px; font-size:13px; color:var(--dg-text-dim); }
       .dg-com-nota .dg-btn-ghost { display:inline-flex; align-items:center; gap:5px; }
+      .dg-fle-lugares { grid-template-columns:repeat(3, minmax(0,1fr)); }
+      .dg-fle-pagar { --tono:var(--dg-accent); } .dg-fle-pagado { --tono:var(--dg-success); }
+      .dg-vxv .dg-fle-tabla { min-width:520px; }
+      .dg-fle-arriba { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin-bottom:14px; }
+      .dg-fle-arriba .dg-com-resumen { margin:0; }
+      .dg-fle-faltan { border-color:rgba(var(--dg-warning-rgb),.55); }
+      .dg-fle-faltan .dg-com-cab { margin-bottom:4px; }
+      .dg-fle-falta { display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:13px 0; border-top:1px solid rgba(var(--dg-line-rgb),.12); }
+      .dg-fle-falta-cab { display:flex; justify-content:space-between; gap:12px; width:100%; font-size:15px; }
+      .dg-fle-monto { font-size:17px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .dg-fle-pregunta { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+      .dg-fle-pregunta > span { font-size:14px; color:var(--dg-text-dim); }
+      .dg-fle-opciones { display:flex; flex-wrap:wrap; gap:8px; }
+      .dg-fle-opciones button { min-height:40px; padding:6px 15px; border:1px solid rgba(var(--dg-line-rgb),.28); border-radius:var(--dg-r-control); background:rgba(var(--dg-line-rgb),.04); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:14px; font-weight:500; cursor:pointer; }
+      .dg-fle-opciones button:hover { border-color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),.12); }
+      .dg-fle-opciones button:focus-visible { outline:2px solid var(--dg-accent); outline-offset:2px; }
+      .dg-fle-otro { display:inline-flex; gap:8px; }
+      .dg-fle-otro input { min-height:40px; width:170px; font-size:16px; }
+      .dg-fle-sacar { font-size:13px; }
+      .dg-impr { width:min(560px, 100%); display:flex; flex-direction:column; }
+      .dg-impr-modos { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-bottom:12px; }
+      .dg-impr-modos button { min-height:46px; border:1px solid rgba(var(--dg-line-rgb),.25); border-radius:var(--dg-r-control); background:transparent; color:var(--dg-text); font-family:'Jost',sans-serif; font-size:15px; font-weight:600; cursor:pointer; }
+      .dg-impr-modos .dg-impr-modo-on { border-color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),.18); }
+      .dg-impr-modos button:focus-visible, .dg-impr-ver:focus-visible { outline:2px solid var(--dg-accent); outline-offset:2px; }
+      .dg-impr-dia { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; font-size:15px; }
+      .dg-impr-dia strong { min-width:150px; text-align:center; font-weight:600; }
+      .dg-impr-dia input { margin-left:auto; width:auto; min-height:40px; font-size:16px; }
+      .dg-impr-listas { max-height:46vh; overflow-y:auto; border-top:1px solid rgba(var(--dg-line-rgb),.14); }
+      .dg-impr-lista { border-bottom:1px solid rgba(var(--dg-line-rgb),.14); }
+      .dg-impr-cab { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:46px; }
+      .dg-impr-cab small, .dg-impr-ver { flex:none; font-size:13px; color:var(--dg-text-dim); }
+      .dg-impr-nombre { font-size:15px; font-weight:600; }
+      .dg-impr-ver { display:inline-flex; align-items:center; gap:4px; min-height:40px; padding:0 4px; border:0; background:none; font-family:'Jost',sans-serif; cursor:pointer; }
+      .dg-impr-ver svg { transition:transform .15s ease; }
+      .dg-impr-ver[aria-expanded="true"] svg { transform:rotate(90deg); }
+      .dg-impr-tilde { display:flex; align-items:center; gap:10px; min-height:44px; cursor:pointer; }
+      .dg-impr-cab .dg-impr-tilde { flex:1; }
+      .dg-impr-tilde input { flex:none; width:19px !important; height:19px !important; min-height:0 !important; margin:0; }
+      .dg-impr-espejo { padding:5px 0 5px 29px; }
+      .dg-impr-espejo b { font-size:14px; font-weight:600; }
+      .dg-impr-espejo small { display:block; font-size:12.5px; color:var(--dg-text-dim); }
+      .dg-impr-aparte { margin-top:8px; font-size:14px; }
       .dg-com-sin { margin-top:6px; }
       .dg-com-sin > summary { display:flex; align-items:center; gap:5px; min-height:40px; list-style:none; font-size:14px; color:var(--dg-text-dim); cursor:pointer; }
       .dg-com-sin > summary::-webkit-details-marker { display:none; }
@@ -28668,6 +29014,8 @@ function Style() {
       .dg-vxv-resumen td.dg-num { font-size:16px; }
       @media (max-width:680px) {
         .dg-com-lugares { grid-template-columns:1fr 1fr; }
+        .dg-fle-lugares > :first-child { grid-column:1 / -1; }
+        .dg-vxv .dg-fle-tabla { min-width:0; }
         .dg-com-cab .dg-btn-primary { width:100%; justify-content:center; min-height:46px; }
         .dg-com-porque { max-width:none; grid-column:1 / -1; }
         .dg-vxv .dg-com-tabla .dg-com-pago { display:block; padding:14px 0 6px; }
@@ -31814,30 +32162,7 @@ function Style() {
         .dg-print-table { display:table; width:100%; border-collapse:collapse; font-size:11px; }
         .dg-print-table th, .dg-print-table td { border-bottom:1px solid #ddd; padding:6px 8px; text-align:left; }
         .dg-print-table th { color:#555; font-weight:600; text-transform:uppercase; font-size:11px; }
-        .dg-print-lista-dia { padding:0 !important; font-family: Arial, Helvetica, sans-serif !important; }
-        .dg-print-lista-dia, .dg-print-lista-dia * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-        .dg-hld { width:100%; border-collapse:collapse; table-layout:fixed; font-family: Arial, Helvetica, sans-serif; font-size:10.5px; color:#000; }
-        .dg-hld th, .dg-hld td { border:1px solid #CFCFCF; padding:5px 3px; text-align:center; vertical-align:middle; font-weight:400; overflow-wrap:normal; word-break:normal; hyphens:none; }
-        .dg-hld-cols th { white-space:nowrap; font-size:10px; letter-spacing:0; }
-        .dg-hld th:first-child, .dg-hld td:first-child { border-left:2px solid #555; }
-        .dg-hld th:last-child, .dg-hld td:last-child { border-right:2px solid #555; }
-        .dg-hld-tit { font-size:13px; padding:7px 3px !important; background:#FFF; }
-        .dg-hld-banda { font-size:13px; padding:7px 3px !important; background:#C9DAF8 !important; }
-        .dg-hld-meta td { padding:6px 3px; }
-        .dg-hld-cols th { background:#D9D9D9 !important; border-bottom:2px solid #444; }
-        .dg-hld tbody td { height:22px; }
-        .dg-hld tbody tr { break-inside:avoid; }
-        .dg-hld-izq { text-align:left !important; }
-        .dg-hld-acl { white-space:nowrap; overflow:hidden; }
-        .dg-hld-acl-media { font-size:9.5px; }
-        .dg-hld-acl-chica { font-size:8.5px; }
-        .dg-hld-acl-larga { font-size:8.5px; white-space:normal; line-height:1.25; }
-        .dg-hld-acl b { font-weight:700; }
-        .dg-hld-tipo { display:inline-block; min-width:78%; padding:1px 6px; border-radius:var(--dg-r-detalle); background:#D9EAD3; color:#137333; }
-        .dg-hld-tipo-esm { background:#E6DEF3; color:#5B3E96; }
-        .dg-hld-tipo-bisel { background:#D6E6F5; color:#1E5A8C; }
-        .dg-hld-tipo-sinled { background:#ECECEC; color:#444; }
-        .dg-hld-tipo-import { background:#FCE8D2; color:#9A5512; }
+        ${ESTILO_HOJA_LISTA}
         .dg-print-total { margin-top:14px; font-family:'JetBrains Mono', monospace; font-size:15px; font-weight:700; color:#7C4A27; text-align:right; }
         /* ---- La hoja del presupuesto ---- */
         /* Va adentro del @media print: estos colores son tinta sobre papel
@@ -32786,28 +33111,6 @@ function Style() {
       .dg-mov-acciones > * { display:inline-flex; vertical-align:middle; }
 
       /* ===== Fletes: a quién hay que pagarle ===== */
-      .dg-fletes-quien { margin-bottom:14px; }
-      .dg-fletes-quien-tit { margin-bottom:8px; font-size:11px; font-weight:700; letter-spacing:.6px; text-transform:uppercase; color:var(--dg-text-dim); }
-      .dg-fletes-quien-fila { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px; margin-bottom:8px; }
-      .dg-fletes-quien-card { display:flex; flex-direction:column; gap:3px; padding:12px 14px; text-align:left; border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); color:var(--dg-text); font-family:'Jost', sans-serif; cursor:pointer; }
-      .dg-fletes-quien-card:hover { border-color:rgba(var(--dg-line-rgb),.28); }
-      .dg-fletes-quien-card strong { font-family:'JetBrains Mono', monospace; font-size:20px; line-height:1.15; color:var(--dg-warning); }
-      .dg-fletes-quien-card small { font-size:12px; color:var(--dg-text-dim); }
-      .dg-fletes-quien-nombre { display:flex; align-items:center; gap:6px; font-size:14px; font-weight:700; }
-      .dg-fletes-quien-on { border-color:var(--dg-accent); box-shadow:inset 0 0 0 1px var(--dg-accent); }
-      .dg-fletes-quien-falta { border-style:dashed; border-color:rgba(var(--dg-danger-rgb),.55); }
-      .dg-fletes-quien-falta strong { color:var(--dg-danger); }
-      .dg-fletes-quien-total { cursor:default; border-color:rgba(var(--dg-warning-rgb),.45); background:color-mix(in srgb, var(--dg-warning) 12%, var(--dg-surface-2)); }
-      .dg-fletes-quien-total:hover { border-color:rgba(var(--dg-warning-rgb),.45); }
-      .dg-flete-grupo-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px; }
-      .dg-flete-grupo-falta { border-color:rgba(var(--dg-danger-rgb),.35); }
-      .dg-flete-liq-tabla { min-width:760px; }
-      .dg-flete-input { min-width:150px; padding:5px 8px; font:inherit; font-size:13px; border:1px solid rgba(var(--dg-line-rgb),.22); border-radius:var(--dg-r-control); background:var(--dg-bg); color:var(--dg-text); box-sizing:border-box; }
-      select.dg-flete-input.dg-flete-falta { border-color:rgba(var(--dg-danger-rgb),.6); color:var(--dg-danger); }
-      .dg-flete-barrio { display:block; }
-      .dg-flete-accion { text-align:right; white-space:nowrap; width:1%; }
-      .dg-flete-accion .dg-mini-btn { display:inline-flex; }
-      .dg-flete-nota { font-size:12px; color:var(--dg-text-dim); white-space:nowrap; }
 
       /* ===== Calendario: qué se agrega en el día ===== */
       .dg-cal-clases { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; margin-bottom:10px; }
@@ -32839,17 +33142,6 @@ function Style() {
         .dg-mov-concepto small { max-width:none; }
 
         /* Fletes en el teléfono: fichas de dos columnas. */
-        .dg-flete-liq-tabla { min-width:0; }
-        .dg-flete-liq-tabla thead { display:none; }
-        .dg-flete-liq-tabla, .dg-flete-liq-tabla tbody { display:block; }
-        .dg-flete-liq-tabla tbody tr { display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; padding:12px 0; border-top:1px solid rgba(var(--dg-line-rgb),.1); }
-        .dg-flete-liq-tabla tbody tr:first-child { border-top:0; }
-        .dg-flete-liq-tabla td { display:block; padding:0; border:0; background:none !important; white-space:normal; }
-        .dg-flete-liq-tabla td:nth-child(3), .dg-flete-liq-tabla td:nth-child(4), .dg-flete-liq-tabla td:nth-child(5) { grid-column:1 / -1; }
-        .dg-flete-liq-tabla td.dg-num { text-align:left; }
-        .dg-flete-liq-tabla td.dg-flete-accion { width:auto; align-self:end; }
-        .dg-flete-liq-tabla td[data-label]::before { content:attr(data-label); display:block; margin-bottom:2px; font-size:10px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--dg-text-dim); }
-        .dg-flete-input { width:100%; font-size:16px; }
       }
       @media (max-width:520px) {
         .dg-cal-clases { grid-template-columns:1fr; }
@@ -33020,9 +33312,7 @@ function Style() {
         .dg-pf { grid-template-columns:minmax(0,1fr); }
       }
 
-      .dg-fletes-buscar { margin-left:auto; min-width:260px; }
-      .dg-flete-edit-btns { display:inline-flex; align-items:center; gap:6px; justify-content:flex-end; }
-      .dg-flete-monto-input { width:110px; text-align:right; }
+      .dg-fletes-buscar { margin-left:auto; min-width:290px; }
       .dg-mov-edit-input { width:140px; min-height:36px; padding:6px 8px; font-size:14px; }
       .dg-mov-edit-monto { width:120px; text-align:right; display:block; margin-left:auto; }
       .dg-mov-acciones { white-space:nowrap; }
