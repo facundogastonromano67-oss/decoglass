@@ -422,8 +422,8 @@ function totalSueldosDelMes(mes, empleados, liquidaciones, pedidos) {
   if (!empleados || !liquidaciones) return 0;
   return empleados.reduce((acc, emp) => {
     const fila = liquidaciones.find((l) => l.empleadoId === emp.id && l.periodo === mes && l.semanas) || null;
-    const comisionAutomatica = emp.sector !== "Taller" ? (resumenComisionesLiquidadas(pedidos || [], emp, mes)?.total || 0) : 0;
-    return acc + totalesFila(emp, fila, comisionAutomatica).total;
+    const comision = emp.sector !== "Taller" ? resumenComisionesLiquidadas(pedidos || [], emp, mes) : null;
+    return acc + resumenSueldo(emp, fila, mes, comision).total;
   }, 0);
 }
 
@@ -6485,25 +6485,7 @@ function emptyEmpleadoSueldo() {
 }
 
 const SEMANAS = [1, 2, 3, 4, 5];
-const MESES_NOM = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 
-function periodoActual() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-function periodoLabel(per) {
-  const [y, m] = per.split("-");
-  return `${MESES_NOM[parseInt(m, 10) - 1]} ${y}`;
-}
-function periodosCercanos() {
-  const out = [];
-  const d = new Date();
-  for (let i = 3; i >= -1; i--) {
-    const dt = new Date(d.getFullYear(), d.getMonth() - i, 1);
-    out.push(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`);
-  }
-  return out.reverse();
-}
 function celdaVacia() { return { horas: "", ventas: "", he: "", adelanto: "", ajusteComision: "" }; }
 function filaVacia(empleadoId, periodo) {
   const semanas = {};
@@ -6535,420 +6517,557 @@ function totalesFila(emp, fila, comisionAutomatica = 0) {
   return { horas, ventas, he, adelantos, pagoHoras, pagoComision, ajusteComision, ajusteComisionGeneral, ajusteComisionSemanal, pagoHE, complementoNeto, total };
 }
 
-function totalSemanaOficina(emp, fila, numero, resumenComision) {
-  const horas = nnum(fila?.semanas?.[numero]?.horas);
-  const pagoHoras = horas * nnum(emp?.valorHora);
-  const comisionAutomatica = nnum(resumenComision?.semanas?.[numero]?.total);
-  const ajusteComision = nnum(fila?.semanas?.[numero]?.ajusteComision);
-  const pagoComision = comisionAutomatica + ajusteComision;
-  return { horas, pagoHoras, comisionAutomatica, ajusteComision, pagoComision, total: pagoHoras + pagoComision };
+// ===== SUELDOS, UNA LÍNEA POR PERSONA (26/12/2026) =========================
+// Cada persona en un renglón: cuánto le toca en el mes y si ya se le pagó. Al
+// tocarla se abre el detalle, donde se cargan las horas, las extras y los
+// adelantos. Las cuentas son las de siempre (totalesFila): lo nuevo es partir
+// ese total en los pagos que se hacen de verdad y anotar cuándo se hizo cada uno.
+//
+// La planilla guarda el mes en bloques de siete días (1 al 7, 8 al 14…). Cada
+// uno tiene un solo sábado, que es el día en que se paga el local: por eso se
+// nombran por su sábado y no como «Semana 1». Los días que quedan después del
+// 28 solo tienen sábado en los meses de cinco sábados.
+const SUELDOS_PAGOS_DESDE = "2026-12"; // antes de este mes no se marcaba lo pagado
+
+function sabadoDeSemana(periodo, numero) {
+  const [y, m] = String(periodo).split("-").map(Number);
+  const hasta = Math.min(numero * 7, ultimoDiaMes(y, m - 1));
+  for (let d = (numero - 1) * 7 + 1; d <= hasta; d++) {
+    const dia = new Date(y, m - 1, d);
+    if (dia.getDay() === 6) return isoLocal(dia);
+  }
+  return "";
+}
+function nombreSemanaSueldo(periodo, numero) {
+  const sabado = sabadoDeSemana(periodo, numero);
+  if (sabado) return `Sáb ${Number(sabado.slice(8))}`;
+  const [y, m] = String(periodo).split("-").map(Number);
+  const desde = (numero - 1) * 7 + 1;
+  const ultimo = ultimoDiaMes(y, m - 1);
+  return desde > ultimo ? "" : desde === ultimo ? `Día ${desde}` : `${desde} al ${ultimo}`;
 }
 
-function rangoSemanaLabel(periodo, numero) {
-  const [year, month] = String(periodo).split("-").map(Number);
-  const ultimoDia = new Date(year, month, 0).getDate();
-  const desde = ((numero - 1) * 7) + 1;
-  const hasta = Math.min(numero * 7, ultimoDia);
-  return `${desde}–${hasta}`;
+// El sueldo del mes partido en los pagos que se hacen:
+//  · Local: uno por sábado, con la comisión que se le liquidó esa semana.
+//  · Taller: la transferencia (del 28 al 31), el complemento en efectivo (el
+//    último sábado: el fijo menos los adelantos) y las horas extra, que se
+//    pagan aparte y por eso llevan su marca en cada semana.
+// La suma de las partes da siempre el total de totalesFila. «desde» es el día en
+// que se empieza a ofrecer: lo de un sábado, desde el jueves (más de una vez se
+// pagó un viernes).
+function partesDelSueldo(emp, fila, periodo, comision) {
+  const [y, m] = String(periodo).split("-").map(Number);
+  const dosDiasAntes = (iso) => isoLocal(new Date(y, m - 1, Number(iso.slice(8)) - 2));
+  const armar = ({ clave, titulo, dia, desde, con, valor, comision: com = 0 }) => {
+    const pago = fila?.pagos?.[clave] || null;
+    // Lo pagado queda como se pagó, aunque después aumente el valor de la hora.
+    // Si lo que cambió son las horas o los adelantos, la diferencia sí se ve.
+    const monto = pago ? nnum(pago.monto) + valor(con) - valor({ ...con, ...pago.con }) : valor(con);
+    const falta = pago ? monto - nnum(pago.monto) : Math.abs(monto) >= 1 ? monto + com : 0;
+    return { clave, titulo, dia, desde, con, pago, monto, comision: com, total: monto + com, falta: Math.abs(falta) < 1 ? 0 : falta };
+  };
+  const t = totalesFila(emp, fila, comision?.total || 0);
+  const fechasDe = (n) => {
+    const sabado = sabadoDeSemana(periodo, n);
+    const ultimo = `${periodo}-${ultimoDiaMes(y, m - 1)}`;
+    return { dia: sabado || ultimo, desde: sabado ? dosDiasAntes(sabado) : ultimo };
+  };
+  if (emp?.sector === "Taller") {
+    const ultimoSabado = sabadoDeSemana(periodo, 5) || sabadoDeSemana(periodo, 4);
+    return [
+      armar({ clave: "transferencia", titulo: "Transferencia", dia: `${periodo}-28`, desde: `${periodo}-28`, con: {}, valor: () => nnum(emp.sueldoBase) }),
+      armar({ clave: "complemento", titulo: "Complemento", dia: ultimoSabado, desde: dosDiasAntes(ultimoSabado), con: { adelantos: t.adelantos }, valor: (c) => nnum(emp.complementoFijo) - nnum(c.adelantos) }),
+      ...SEMANAS.map((n) => armar({
+        clave: `he${n}`, titulo: `Horas extra del ${nombreSemanaSueldo(periodo, n).toLowerCase()}`, ...fechasDe(n),
+        con: { he: nnum(fila?.semanas?.[n]?.he) }, valor: (c) => nnum(c.he) * nnum(emp.valorHoraExtra),
+      })),
+    ];
+  }
+  return [
+    ...SEMANAS.map((n) => armar({
+      clave: String(n), titulo: nombreSemanaSueldo(periodo, n), ...fechasDe(n),
+      con: { horas: nnum(fila?.semanas?.[n]?.horas), ajuste: nnum(fila?.semanas?.[n]?.ajusteComision) },
+      valor: (c) => nnum(c.horas) * nnum(emp?.valorHora) + nnum(c.ajuste),
+      comision: nnum(comision?.semanas?.[n]?.total),
+    })),
+    armar({ clave: "ajuste", titulo: "Ajuste", dia: `${periodo}-01`, desde: `${periodo}-01`, con: { ajuste: t.ajusteComisionGeneral }, valor: (c) => nnum(c.ajuste) }),
+  ];
+}
+function resumenSueldo(emp, fila, periodo, comision) {
+  const partes = partesDelSueldo(emp, fila, periodo, comision);
+  const total = partes.reduce((t, p) => t + p.total, 0);
+  const falta = partes.reduce((t, p) => t + p.falta, 0);
+  return { partes, total, falta, pagado: total - falta };
 }
 
-function CargarSemanasModal({ empleado, periodo, fila, resumenComision, onGuardar, onClose }) {
-  const esOficina = empleado.sector === "Oficina/Ventas";
-  const [semanas, setSemanas] = useState(() => {
-    const base = {};
-    SEMANAS.forEach((n) => { base[n] = { ...celdaVacia(), ...(fila?.semanas?.[n] || {}) }; });
-    return base;
-  });
-  const [ajusteComision, setAjusteComision] = useState(fila?.ajusteComision ?? "");
-  const [nota, setNota] = useState(fila?.nota ?? "");
-
-  function setCampo(n, campo, valor) {
-    setSemanas((prev) => ({ ...prev, [n]: { ...prev[n], [campo]: valor } }));
+// Qué se muestra en el renglón de alguien del local: lo que hay que pagarle, que
+// falta cargarle las horas del sábado que llega, o que está al día.
+function estadoDelLocal(partes, fila, periodo, hoy) {
+  const aPagar = partes.filter((p) => p.falta !== 0 && p.desde <= hoy);
+  const monto = aPagar.reduce((t, p) => t + p.falta, 0);
+  if (Math.abs(monto) >= 1) return { estado: monto > 0 ? "pagar" : "demas", partes: aPagar, monto };
+  const ultima = [...partes].reverse().find((p) => sabadoDeSemana(periodo, Number(p.clave)) && p.desde <= hoy);
+  if (ultima && periodo >= hoy.slice(0, 7) && !ultima.pago && String(fila?.semanas?.[ultima.clave]?.horas ?? "") === "") return { estado: "cargar", parte: ultima };
+  const pagadas = partes.filter((p) => p.pago && p.clave !== "ajuste");
+  if (pagadas.length) return { estado: "pagado", parte: pagadas[pagadas.length - 1] };
+  const proxima = partes.find((p) => sabadoDeSemana(periodo, Number(p.clave)) && p.desde > hoy);
+  return proxima ? { estado: "espera", parte: proxima } : { estado: "nada" };
+}
+// Las horas extra del taller: todo lo cargado sin pagar va en un solo botón, sea
+// lo de una semana o lo del mes entero.
+const esHoraExtra = (parte) => parte.clave.startsWith("he");
+function estadoDeExtras(partes, hoy) {
+  const extras = partes.filter(esHoraExtra);
+  const aPagar = extras.filter((p) => p.falta !== 0);
+  const monto = aPagar.reduce((t, p) => t + p.falta, 0);
+  if (Math.abs(monto) >= 1) return { estado: monto > 0 ? "pagar" : "demas", partes: aPagar, monto, esAhora: aPagar.some((p) => p.desde <= hoy) };
+  const pagadas = extras.filter((p) => p.pago);
+  return pagadas.length ? { estado: "pagado", parte: pagadas[pagadas.length - 1] } : { estado: "nada" };
+}
+function nombreDelPago(partes) {
+  if (partes.every(esHoraExtra)) {
+    if (partes.some((p) => p.pago)) return partes.every((p) => p.pago) ? "Horas extra: diferencia" : "Horas extra + diferencia";
+    const horas = partes.reduce((t, p) => t + p.con.he, 0);
+    return horas === 1 ? "1 hora extra" : `${textoDeHoras(horas)} horas extra`;
   }
-  function guardar() {
-    onGuardar({ semanas, ajusteComision, nota });
-    onClose();
+  const semanas = partes.filter((p) => !p.pago && p.clave !== "ajuste");
+  const base = semanas.length === 1 ? semanas[0].titulo : semanas.length ? `${semanas.length} sábados` : "";
+  const mas = [partes.some((p) => p.pago) && "diferencia", partes.some((p) => !p.pago && p.clave === "ajuste") && "ajuste", semanas.some((p) => p.comision > 0) && "comisión"].filter(Boolean);
+  const texto = [base, ...mas].filter(Boolean).join(" + ");
+  return texto.charAt(0).toUpperCase() + texto.slice(1);
+}
+// Para los avisos: «sáb 5, sáb 12 y ajuste», «horas extra del sáb 12 y del sáb 19».
+function listaDePagos(partes) {
+  const nombres = partes.map((p, i) => { const t = p.titulo.toLowerCase(); return i && esHoraExtra(p) ? t.replace("horas extra ", "") : t; });
+  return nombres.length > 1 ? `${nombres.slice(0, -1).join(", ")} y ${nombres[nombres.length - 1]}` : nombres.join("");
+}
+// La comisión ya cobrada por la empresa que todavía no se le liquidó en
+// Comisiones: se paga junto con el sueldo de la semana.
+function comisionSinLiquidar(pedidos, emp, empleados) {
+  if (!(nnum(emp?.comisionPct) > 0)) return 0;
+  return (pedidos || []).reduce((t, p) => (estadoDeComision(p) === "liquidar" && vendedorCoincideConEmpleado(p.vendedor, emp) ? t + comisionMonto(p, empleados) : t), 0);
+}
+
+// Lo que se escribe en las celdas: «43,5» o «43.5» son horas; «20.000» es plata.
+function horasDeTexto(texto) {
+  const s = String(texto ?? "").trim().replace(",", ".");
+  if (!s) return "";
+  const n = Number(s);
+  return Number.isFinite(n) && n >= 0 ? String(n) : null;
+}
+function plataDeTexto(texto) {
+  const s = String(texto ?? "").trim().replace(/,\d{1,2}$/, "");
+  if (!s) return "";
+  if (!/\d/.test(s)) return null;
+  const n = Number(s.replace(/[^0-9]/g, ""));
+  return String(/^[-−–]/.test(s) ? -n : n);
+}
+const textoDeHoras = (v) => String(v ?? "").replace(".", ",");
+const textoDePlata = (v) => (v === "" || v === null || v === undefined ? "" : nnum(v).toLocaleString("es-AR"));
+
+// Una celda para escribir. Se guarda sola al salir o con Enter; Escape la deja
+// como estaba.
+function CeldaSueldo({ valor, onGuardar, plata, conSigno, etiqueta, enfocar }) {
+  const [texto, setTexto] = useState(null); // null: no se está escribiendo
+  const ref = useRef(null);
+  const aTexto = plata ? textoDePlata : textoDeHoras;
+  const aValor = plata ? plataDeTexto : horasDeTexto;
+  useEffect(() => { if (enfocar && ref.current) { ref.current.focus(); ref.current.select(); } }, [enfocar]);
+  function terminar() {
+    if (texto === null) return;
+    const nuevo = aValor(texto);
+    setTexto(null);
+    if (nuevo !== null && nuevo !== aValor(aTexto(valor))) onGuardar(nuevo);
   }
-
-  const filaPreview = { ...(fila || {}), semanas, ajusteComision };
-  const preview = totalesFila(empleado, filaPreview, resumenComision?.total || 0);
-
   return (
-    <div className="dg-overlay" onClick={onClose}>
-      <div className="dg-modal dg-modal-semanas" onClick={(e) => e.stopPropagation()}>
-        <div className="dg-modal-head">
-          <div>
-            <div className="dg-modal-title">{esOficina ? "Horas y comisiones" : "Horas extra y adelantos"} — {empleado.nombre}</div>
-            <div className="dg-modal-sub">{periodoLabel(periodo)}</div>
-          </div>
-          <button type="button" className="dg-icon-btn" aria-label="Cerrar carga de sueldo" onClick={onClose}><X size={18} /></button>
-        </div>
-
-        <EnterFlow onSubmit={guardar} autoFocus={false}>
-          <div className="dg-sueldo-semanas-form">
-            {SEMANAS.map((n) => (
-              <div className="dg-sueldo-semana-bloque" key={n}>
-                <div className="dg-sueldo-semana-num"><span>Semana {n}</span><small>Días {rangoSemanaLabel(periodo, n)}</small></div>
-                {esOficina ? (
-                  <>
-                    <div className="dg-field-grid">
-                      <Field label="Horas trabajadas">
-                        <input type="number" inputMode="decimal" value={semanas[n].horas} onChange={(e) => setCampo(n, "horas", e.target.value)} placeholder="0" />
-                      </Field>
-                      <Field label="Ajuste de comisión ($)">
-                        <input type="number" inputMode="decimal" value={semanas[n].ajusteComision || ""} onChange={(e) => setCampo(n, "ajusteComision", e.target.value)} placeholder="0" />
-                      </Field>
-                    </div>
-                    <div className="dg-sueldo-semana-preview">
-                      <span>Sueldo {money(nnum(semanas[n].horas) * nnum(empleado.valorHora))}</span>
-                      <span>Comisión {money(nnum(resumenComision?.semanas?.[n]?.total) + nnum(semanas[n].ajusteComision))}</span>
-                      <strong>Total {money(totalSemanaOficina(empleado, filaPreview, n, resumenComision).total)}</strong>
-                    </div>
-                  </>
-                ) : (
-                  <div className="dg-field-grid">
-                    <Field label="Horas extra">
-                      <input type="number" inputMode="decimal" value={semanas[n].he} onChange={(e) => setCampo(n, "he", e.target.value)} placeholder="0" />
-                    </Field>
-                    <Field label="Adelanto ($)">
-                      <input type="number" inputMode="decimal" value={semanas[n].adelanto} onChange={(e) => setCampo(n, "adelanto", e.target.value)} placeholder="0" />
-                    </Field>
-                  </div>
-                )}
-              </div>
-            ))}
-
-            {esOficina && (
-              <div className="dg-sueldo-semana-bloque">
-                <Field label="Ajuste general del mes (opcional)">
-                  <input type="number" inputMode="decimal" value={ajusteComision} onChange={(e) => setAjusteComision(e.target.value)} placeholder="Solo si no corresponde a una semana" />
-                </Field>
-              </div>
-            )}
-
-            <div className="dg-sueldo-semana-bloque">
-              <Field label="Anotador (opcional)">
-                <input value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej: le debo 2,5 hs de la semana 3..." />
-              </Field>
-            </div>
-
-            <div className={`dg-sueldo-modal-summary ${esOficina ? "dg-sueldo-modal-summary-oficina" : "dg-sueldo-modal-summary-taller"}`}>
-              {esOficina ? (
-                <>
-                  <span><small>Horas</small><strong>{preview.horas} hs · {money(preview.pagoHoras)}</strong></span>
-                  <span><small>Comisiones</small><strong>{money(preview.pagoComision + preview.ajusteComision)}</strong></span>
-                  <span className="dg-sueldo-modal-total"><small>Total del mes</small><strong>{money(preview.total)}</strong></span>
-                </>
-              ) : (
-                <>
-                  <span><small>Sueldo por transferencia</small><strong>{money(empleado.sueldoBase)}</strong></span>
-                  <span><small>Complemento fijo</small><strong>{money(empleado.complementoFijo)}</strong></span>
-                  <span><small>Adelantos descontados</small><strong className="dg-td-neg">−{money(preview.adelantos)}</strong></span>
-                  <span><small>Complemento a pagar</small><strong>{money(preview.complementoNeto)}</strong></span>
-                  <span className="dg-sueldo-modal-total"><small>Total del mes + HE</small><strong>{money(preview.total)}</strong></span>
-                </>
-              )}
-            </div>
-          </div>
-        </EnterFlow>
-
-        <div className="dg-form-actions" style={{ marginTop: 14 }}>
-          <button type="button" className="dg-btn-ghost" onClick={onClose}>Cancelar</button>
-          <button type="button" className="dg-btn-primary" onClick={guardar}><Save size={14} /> Guardar mes</button>
-        </div>
-      </div>
-    </div>
+    <input
+      ref={ref} className={`dg-sue-celda${plata ? " dg-sue-celda-plata" : ""}`} aria-label={etiqueta} placeholder="0"
+      inputMode={conSigno ? "text" : plata ? "numeric" : "decimal"} autoComplete="off"
+      value={texto ?? aTexto(valor)} onFocus={(e) => e.target.select()} onChange={(e) => setTexto(e.target.value)}
+      onBlur={terminar} onKeyDown={(e) => { if (e.key === "Escape") setTexto(null); }}
+    />
+  );
+}
+function NotaSueldo({ valor, onGuardar, etiqueta, enfocar }) {
+  const [texto, setTexto] = useState(null);
+  return (
+    <input
+      className="dg-sue-nota-campo" aria-label={etiqueta} placeholder="Escribí la nota" autoFocus={enfocar}
+      value={texto ?? (valor || "")} onChange={(e) => setTexto(e.target.value)}
+      onBlur={() => { if (texto !== null && texto.trim() !== String(valor || "").trim()) onGuardar(texto.trim()); setTexto(null); }}
+    />
   );
 }
 
-function SueldosPanel({ empleados, onChangeEmpleados, liquidaciones, onChangeLiquidaciones, pedidos }) {
-  const [periodo, setPeriodo] = useState(periodoActual());
-  const [verEmpleados, setVerEmpleados] = useState(false);
-  const [editingEmp, setEditingEmp] = useState(null);
-  const [cargandoSemanas, setCargandoSemanas] = useState(null);
+function valoresDeSueldo(emp) {
+  if (emp.sector === "Taller") return `${money(emp.sueldoBase)} por transferencia, ${money(emp.complementoFijo)} de complemento, ${money(emp.valorHoraExtra)} la hora extra`;
+  return `${money(emp.valorHora)} la hora${nnum(emp.comisionPct) > 0 ? `, ${emp.comisionPct}% de comisión` : ""}`;
+}
 
-  const oficina = empleados.filter((e) => e.sector === "Oficina/Ventas");
+function SueldosPanel({ empleados, onChangeEmpleados, liquidaciones, onChangeLiquidaciones, pedidos, onRegistrar, onIrAComisiones }) {
+  const hoy = isoLocal(new Date());
+  const esteMes = hoy.slice(0, 7);
+  const [periodo, setPeriodo] = useState(esteMes);
+  const [abierto, setAbierto] = useState("");
+  const [enfocar, setEnfocar] = useState(""); // la celda que se abre lista para escribir
+  const [agregando, setAgregando] = useState(""); // "ajuste" o "nota" recién agregados
+  const [verEmpleados, setVerEmpleados] = useState(false); // la lista de empleados
+  const [editingEmp, setEditingEmp] = useState(null); // la persona que se está editando, o una nueva
+
+  const conPagos = periodo >= SUELDOS_PAGOS_DESDE;
+  const local = empleados.filter((e) => e.sector !== "Taller");
   const taller = empleados.filter((e) => e.sector === "Taller");
+  const primerMes = liquidaciones.reduce((t, l) => (l.semanas && l.periodo < t ? l.periodo : t), esteMes);
+  const mesTxt = nombreMesLargo(periodo).toLowerCase().replace(/ \d+$/, "");
 
-  function filaDe(empId) {
-    return liquidaciones.find((l) => l.empleadoId === empId && l.periodo === periodo && l.semanas) || null;
+  const filaDe = (empId, per = periodo, lista = liquidaciones) => lista.find((l) => l.empleadoId === empId && l.periodo === per && l.semanas) || null;
+  const comisionDe = (emp, per = periodo) => (emp.sector === "Taller" ? null : resumenComisionesLiquidadas(pedidos, emp, per));
+  const resumenDe = (emp, per = periodo) => resumenSueldo(emp, filaDe(emp.id, per), per, comisionDe(emp, per));
+
+  // Se parte siempre de lo último guardado: escribir las horas y tocar «Pagar»
+  // enseguida son dos cambios seguidos, y el segundo no tiene que pisar al primero.
+  const ultimas = useRef(liquidaciones);
+  ultimas.current = liquidaciones;
+  function cambiarFila(empId, cambio) {
+    const existe = filaDe(empId, periodo, ultimas.current);
+    const nueva = cambio(existe || filaVacia(empId, periodo));
+    const next = existe ? ultimas.current.map((l) => (l.id === existe.id ? nueva : l)) : [nueva, ...ultimas.current];
+    ultimas.current = next;
+    onChangeLiquidaciones(next);
   }
-  function setCampoFila(empId, campo, valor) {
-    const existe = filaDe(empId);
-    if (existe) onChangeLiquidaciones(liquidaciones.map((l) => (l.id === existe.id ? { ...l, [campo]: valor } : l)));
-    else onChangeLiquidaciones([{ ...filaVacia(empId, periodo), [campo]: valor }, ...liquidaciones]);
+  function cargar(empId, numero, campo, valor) {
+    cambiarFila(empId, (f) => ({ ...f, semanas: { ...f.semanas, [numero]: { ...celdaVacia(), ...f.semanas?.[numero], [campo]: valor } } }));
   }
-  function guardarSemanasDe(empId, datos) {
-    const existe = filaDe(empId);
-    if (existe) onChangeLiquidaciones(liquidaciones.map((l) => (l.id === existe.id ? { ...l, ...datos } : l)));
-    else onChangeLiquidaciones([{ ...filaVacia(empId, periodo), ...datos }, ...liquidaciones]);
+  function pagar(emp, partes) {
+    if (partes.length > 1 && !window.confirm(`¿Marcar todo esto como pagado?\n\n${emp.nombre}: ${listaDePagos(partes)}. Son ${money(partes.reduce((t, p) => t + p.falta, 0))}.`)) return;
+    const marcas = Object.fromEntries(partes.map((p) => [p.clave, { fecha: hoy, monto: Math.round(p.monto * 100) / 100, con: p.con }]));
+    cambiarFila(emp.id, (f) => ({ ...f, pagos: { ...f.pagos, ...marcas } }));
+    if (onRegistrar) onRegistrar("Marcó un sueldo como pagado", `${emp.nombre} — ${partes.every(esHoraExtra) ? "Horas extra" : nombreDelPago(partes)} de ${nombreMesLargo(periodo).toLowerCase()}`);
   }
+  function sacarPago(emp, partes) {
+    if (!window.confirm(`¿Sacar la marca de pagado?\n\nVuelve a quedar sin pagar lo de ${emp.nombre}: ${listaDePagos(partes)} de ${mesTxt}.`)) return;
+    cambiarFila(emp.id, (f) => { const pagos = { ...f.pagos }; partes.forEach((p) => delete pagos[p.clave]); return { ...f, pagos }; });
+    if (onRegistrar) onRegistrar("Sacó la marca de un sueldo pagado", `${emp.nombre} — ${listaDePagos(partes)} de ${nombreMesLargo(periodo).toLowerCase()}`);
+  }
+  // Lo que se pagó de un toque se desmarca de un toque.
+  const pagadoJunto = (partes, parte) => partes.filter((p) => p.pago?.fecha === parte.pago.fecha);
+  function abrir(empId, celda = "") {
+    setAbierto(abierto === empId && !celda ? "" : empId);
+    setEnfocar(celda);
+    setAgregando("");
+  }
+  function moverMes(k) { setPeriodo(fechaMasMeses(`${periodo}-01`, k, 1).slice(0, 7)); setEnfocar(""); setAgregando(""); }
+
   function saveEmpleado(emp) {
     const exists = empleados.some((e) => e.id === emp.id);
     onChangeEmpleados(exists ? empleados.map((e) => (e.id === emp.id ? emp : e)) : [...empleados, emp]);
     setEditingEmp(null);
-    setVerEmpleados(false);
   }
   function removeEmpleado(id, nombre) {
-    if (!window.confirm(`¿Borrar a ${nombre} de la planilla de sueldos?\n\nSus liquidaciones ya guardadas no se borran, pero dejará de aparecer en la grilla.`)) return;
+    if (!window.confirm(`¿Borrar a ${nombre} de Sueldos?\n\nLo que ya le cargaste no se borra, pero deja de aparecer en la lista.`)) return;
     onChangeEmpleados(empleados.filter((e) => e.id !== id));
-    if (editingEmp?.id === id) setEditingEmp(null);
   }
-  function editarEmpleado(emp) {
-    setEditingEmp(emp);
-    setVerEmpleados(true);
+  function cerrarEditorEmpleados() { setEditingEmp(null); setVerEmpleados(false); }
+
+  const resumenes = Object.fromEntries(empleados.map((e) => [e.id, resumenDe(e)]));
+  const sumar = (lista, campo) => lista.reduce((t, e) => t + (campo === "falta" ? Math.max(0, resumenes[e.id].falta) : resumenes[e.id][campo]), 0);
+  const total = sumar(empleados, "total");
+  const falta = sumar(empleados, "falta");
+  const mesAnterior = fechaMasMeses(`${esteMes}-01`, -1, 1).slice(0, 7);
+  const faltaAnterior = periodo === esteMes && mesAnterior >= SUELDOS_PAGOS_DESDE ? empleados.reduce((t, e) => t + Math.max(0, resumenDe(e, mesAnterior).falta), 0) : 0;
+
+  // Cada estado lleva su «key»: al salir de una celda se guardan las horas y el
+  // renglón cambia debajo del dedo. Así ese toque no cae en el botón nuevo.
+  function botonPago(emp, que, partes, monto, esAhora) {
+    return (
+      <button type="button" key="pagar" className={`dg-sue-marca${esAhora ? " dg-sue-toca" : ""}`} onClick={() => pagar(emp, partes)} aria-label={`Marcar como pagado a ${emp.nombre}: ${que}, ${money(monto)}`}>
+        <small>{que}</small><b>Pagar {money(monto)}</b>
+      </button>
+    );
   }
-  function cerrarEditorEmpleados() {
-    setEditingEmp(null);
-    setVerEmpleados(false);
+  function marcaPagado(emp, que, parte, juntas = [parte]) {
+    return (
+      <button type="button" key="pagado" className="dg-sue-marca dg-sue-pagado" onClick={() => sacarPago(emp, juntas)} title="Tocá para sacar la marca" aria-label={`${emp.nombre}: ${que}, pagado. Tocá para sacar la marca`}>
+        <small>{que}</small><b><Check size={15} /> Pagado {fechaDiaCorto(parte.pago.fecha).split(" ").pop()}</b>
+      </button>
+    );
+  }
+  function marcasLocal(emp) {
+    const { partes } = resumenes[emp.id];
+    const e = estadoDelLocal(partes, filaDe(emp.id), periodo, hoy);
+    if (e.estado === "pagar") return botonPago(emp, nombreDelPago(e.partes), e.partes, e.monto, true);
+    if (e.estado === "pagado") return marcaPagado(emp, `Hasta el ${e.parte.titulo.toLowerCase()}`, e.parte, pagadoJunto(partes, e.parte));
+    if (e.estado === "cargar") return <button type="button" key="cargar" className="dg-sue-marca dg-sue-cargar" onClick={() => abrir(emp.id, e.parte.clave)}><small>{e.parte.titulo}</small><b>Cargar horas</b></button>;
+    return <span className="dg-sue-nada">{e.estado === "demas" ? `Se le pagó ${money(-e.monto)} de más` : e.estado === "espera" ? `Se paga el ${e.parte.titulo.toLowerCase()}` : "Sin horas cargadas"}</span>;
+  }
+  function marcasTaller(emp) {
+    const { partes } = resumenes[emp.id];
+    const e = estadoDeExtras(partes, hoy);
+    return (
+      <>
+        {partes.slice(0, 2).map((p) => {
+          if (p.pago && p.falta <= 0) return <Fragment key={p.clave}>{marcaPagado(emp, p.falta < 0 ? `${money(-p.falta)} de más` : p.titulo, p)}</Fragment>;
+          if (p.falta <= 0) return <span className="dg-sue-nada" key={p.clave}>{p.falta < 0 ? `Se adelantó ${money(-p.falta)} de más` : `${p.titulo}: nada para pagar`}</span>;
+          return <Fragment key={p.clave}>{botonPago(emp, p.pago ? `${p.titulo}: diferencia` : p.titulo, [p], p.falta, p.desde <= hoy)}</Fragment>;
+        })}
+        {e.estado === "pagar" ? botonPago(emp, nombreDelPago(e.partes), e.partes, e.monto, e.esAhora)
+          : e.estado === "pagado" ? marcaPagado(emp, "Horas extra", e.parte, pagadoJunto(partes.filter(esHoraExtra), e.parte))
+          : e.estado === "demas" && <span className="dg-sue-nada">Horas extra: se pagó {money(-e.monto)} de más</span>}
+      </>
+    );
   }
 
-  const comisionesPorEmpleado = Object.fromEntries(oficina.map((emp) => [emp.id, resumenComisionesLiquidadas(pedidos, emp, periodo)]));
-  const totalEmpleado = (emp) => totalesFila(emp, filaDe(emp.id), comisionesPorEmpleado[emp.id]?.total || 0);
-  const oficinaPorSemana = Object.fromEntries(SEMANAS.map((numero) => {
-    const total = oficina.reduce((acum, emp) => {
-      const semana = totalSemanaOficina(emp, filaDe(emp.id), numero, comisionesPorEmpleado[emp.id]);
-      acum.horas += semana.horas;
-      acum.pagoHoras += semana.pagoHoras;
-      acum.pagoComision += semana.pagoComision;
-      acum.total += semana.total;
-      return acum;
-    }, { horas: 0, pagoHoras: 0, pagoComision: 0, total: 0 });
-    return [numero, total];
-  }));
-  const totOficina = oficina.reduce((a, e) => a + totalEmpleado(e).total, 0);
-  const totTaller = taller.reduce((a, e) => a + totalesFila(e, filaDe(e.id)).total, 0);
-  const totHorasOficina = oficina.reduce((a, e) => a + totalEmpleado(e).pagoHoras, 0);
-  const totComisionesOficina = oficina.reduce((a, e) => a + totalEmpleado(e).pagoComision + totalEmpleado(e).ajusteComision, 0);
-  const totSueldoTaller = taller.reduce((a, e) => a + nnum(e.sueldoBase), 0);
-  const totComplementoTaller = taller.reduce((a, e) => a + totalesFila(e, filaDe(e.id)).complementoNeto, 0);
-  const totHETaller = taller.reduce((a, e) => a + totalesFila(e, filaDe(e.id)).pagoHE, 0);
-  const totAdelantosTaller = taller.reduce((a, e) => a + totalesFila(e, filaDe(e.id)).adelantos, 0);
+  // La celda de «Pagado» del detalle: el día en que se pagó, o el botón.
+  function celdaPagado(emp, p, conMonto) {
+    if (p.pago && p.falta <= 0) return <button type="button" className="dg-sue-dia" onClick={() => sacarPago(emp, [p])} title="Tocá para sacar la marca"><Check size={14} /> {fechaEntregaCorta(p.pago.fecha)}</button>;
+    if (p.falta > 0) return <button type="button" className="dg-btn-ghost dg-mini-btn dg-sue-pagar" onClick={() => pagar(emp, [p])}>Pagar{p.pago ? <small>{money(p.falta)}</small> : conMonto && <small className="dg-sue-angosto">{money(p.falta)}</small>}</button>;
+    return p.comision > 0 ? <span className="dg-sue-dia">Pagada</span> : null;
+  }
+  function pieDetalle(emp, fila) {
+    const conNota = !!fila?.nota || agregando === "nota";
+    const conAjuste = emp.sector === "Taller" || nnum(fila?.ajusteComision) !== 0 || agregando === "ajuste";
+    return (
+      <>
+        {conNota && <label className="dg-sue-nota"><span>Nota</span><NotaSueldo valor={fila?.nota} etiqueta={`Nota de ${emp.nombre}`} enfocar={agregando === "nota"} onGuardar={(v) => cambiarFila(emp.id, (f) => ({ ...f, nota: v }))} /></label>}
+        <div className="dg-sue-pie">
+          {!conAjuste && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setAgregando("ajuste")}><Plus size={13} /> Ajuste</button>}
+          {!conNota && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setAgregando("nota")}><Plus size={13} /> Nota</button>}
+          <button type="button" className="dg-sue-valores" onClick={() => setEditingEmp(emp)}><span>{valoresDeSueldo(emp)}</span> <Pencil size={13} /></button>
+        </div>
+      </>
+    );
+  }
+  function detalleLocal(emp) {
+    const fila = filaDe(emp.id);
+    const partes = resumenes[emp.id].partes;
+    const semanas = partes.filter((p) => p.clave !== "ajuste" && (sabadoDeSemana(periodo, Number(p.clave)) || p.total !== 0 || p.con.horas > 0));
+    const ajuste = partes.find((p) => p.clave === "ajuste");
+    const conComision = nnum(emp.comisionPct) > 0 || partes.some((p) => p.comision > 0);
+    const sinLiquidar = periodo === esteMes ? comisionSinLiquidar(pedidos, emp, empleados) : 0;
+    return (
+      <>
+        <table className="dg-sue-tabla">
+          <thead><tr><th>Semana</th><th>Horas</th>{conComision && <><th className="dg-num dg-sue-ancho">Sueldo</th><th className="dg-num dg-sue-ancho">Comisión</th></>}<th className="dg-num">Total</th>{conPagos && <th className="dg-sue-col-pago">Pagado</th>}</tr></thead>
+          <tbody>
+            {semanas.map((p) => (
+              <tr key={p.clave}>
+                <td>{p.titulo}</td>
+                <td><CeldaSueldo valor={fila?.semanas?.[p.clave]?.horas} etiqueta={`Horas de ${emp.nombre}, ${p.titulo}`} enfocar={enfocar === p.clave} onGuardar={(v) => cargar(emp.id, p.clave, "horas", v)} /></td>
+                {conComision && <><td className="dg-num dg-sue-ancho">{money(p.monto)}</td><td className="dg-num dg-sue-ancho">{p.comision > 0 ? money(p.comision) : "—"}</td></>}
+                <td className="dg-num"><strong>{money(p.total)}</strong>{p.comision > 0 && <small className="dg-sue-angosto">comisión {money(p.comision)}</small>}</td>
+                {conPagos && <td className="dg-sue-col-pago">{celdaPagado(emp, p)}</td>}
+              </tr>
+            ))}
+            {(ajuste.total !== 0 || nnum(fila?.ajusteComision) !== 0 || agregando === "ajuste") && (
+              <tr>
+                <td>Ajuste</td>
+                <td><CeldaSueldo plata conSigno valor={fila?.ajusteComision} etiqueta={`Ajuste de ${emp.nombre}`} enfocar={agregando === "ajuste"} onGuardar={(v) => cambiarFila(emp.id, (f) => ({ ...f, ajusteComision: v }))} /></td>
+                {conComision && <><td className="dg-sue-ancho" /><td className="dg-sue-ancho" /></>}
+                <td className="dg-num"><strong>{money(ajuste.total)}</strong></td>
+                {conPagos && <td className="dg-sue-col-pago">{celdaPagado(emp, ajuste)}</td>}
+              </tr>
+            )}
+          </tbody>
+        </table>
+        {sinLiquidar >= 1 && <p className="dg-sue-aparte">Tiene {money(sinLiquidar)} de comisión sin liquidar. {onIrAComisiones && <button type="button" className="dg-vxv-link" onClick={onIrAComisiones}>Ir a Comisiones</button>}</p>}
+        {pieDetalle(emp, fila)}
+      </>
+    );
+  }
+  function detalleTaller(emp) {
+    const fila = filaDe(emp.id);
+    const { partes } = resumenes[emp.id];
+    const complemento = partes[1];
+    const { adelantos } = complemento.con;
+    return (
+      <>
+        <div className="dg-sue-taller">
+          <table className="dg-sue-tabla">
+            <thead><tr><th>Semana</th><th>Adelanto</th><th>Horas extra</th><th className={`dg-num${conPagos ? " dg-sue-ancho" : ""}`}>Importe</th>{conPagos && <th className="dg-sue-col-pago">Pagadas</th>}</tr></thead>
+            <tbody>
+              {SEMANAS.filter((n) => nombreSemanaSueldo(periodo, n)).map((n) => {
+                const extras = partes[n + 1];
+                return (
+                  <tr key={n}>
+                    <td>{nombreSemanaSueldo(periodo, n)}</td>
+                    <td><CeldaSueldo plata valor={fila?.semanas?.[n]?.adelanto} etiqueta={`Adelanto de ${emp.nombre}, ${nombreSemanaSueldo(periodo, n)}`} onGuardar={(v) => cargar(emp.id, n, "adelanto", v)} /></td>
+                    <td><CeldaSueldo valor={fila?.semanas?.[n]?.he} etiqueta={`Horas extra de ${emp.nombre}, ${nombreSemanaSueldo(periodo, n)}`} onGuardar={(v) => cargar(emp.id, n, "he", v)} /></td>
+                    <td className={`dg-num${conPagos ? " dg-sue-ancho" : ""}`}>{extras.total ? money(extras.total) : ""}</td>
+                    {conPagos && <td className="dg-sue-col-pago">{celdaPagado(emp, extras, true)}</td>}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {(adelantos > 0 || (complemento.pago && complemento.falta !== 0)) && (
+            <dl className="dg-sue-cuenta">
+              <div><dt>Complemento fijo</dt><dd>{money(complemento.total + adelantos)}</dd></div>
+              {adelantos > 0 && <div><dt>Adelantos</dt><dd>−{money(adelantos)}</dd></div>}
+              <div className="dg-sue-cuenta-total"><dt>{conPagos && !complemento.pago ? "Complemento a pagar" : complemento.pago && complemento.falta === 0 ? "Complemento pagado" : "Complemento"}</dt><dd>{money(complemento.total)}</dd></div>
+              {complemento.pago && complemento.falta !== 0 && (
+                <>
+                  <div><dt>Ya pagado</dt><dd>−{money(complemento.pago.monto)}</dd></div>
+                  <div className="dg-sue-cuenta-total"><dt>{complemento.falta > 0 ? "Falta pagar" : "Se pagó de más"}</dt><dd>{money(Math.abs(complemento.falta))}</dd></div>
+                </>
+              )}
+            </dl>
+          )}
+        </div>
+        {pieDetalle(emp, fila)}
+      </>
+    );
+  }
+
+  function persona(emp) {
+    const r = resumenes[emp.id];
+    const on = abierto === emp.id;
+    const nota = filaDe(emp.id)?.nota;
+    const esTaller = emp.sector === "Taller";
+    const sinLiquidar = !esTaller && periodo === esteMes ? comisionSinLiquidar(pedidos, emp, empleados) : 0;
+    return (
+      <div className={`dg-sue-persona${on ? " dg-sue-on" : ""}`} key={emp.id}>
+        <div className={`dg-sue-linea${conPagos ? "" : " dg-sue-linea-sola"}`}>
+          <button type="button" className="dg-sue-quien" aria-expanded={on} onClick={() => abrir(emp.id)}>
+            <ChevronRight size={16} />
+            <span className="dg-sue-nombre">
+              <strong>{emp.nombre}</strong>
+              {sinLiquidar >= 1 && <small>+ {money(sinLiquidar)} de comisión sin liquidar</small>}
+              {nota && <small>{nota}</small>}
+            </span>
+            <span className="dg-sue-total">{money(r.total)}</span>
+          </button>
+          {conPagos && <div className={`dg-sue-marcas${esTaller ? " dg-sue-marcas-taller" : ""}`}>{esTaller ? marcasTaller(emp) : marcasLocal(emp)}</div>}
+        </div>
+        {on && (
+          <EnterFlow className="dg-sue-detalle" autoFocus={false} onSubmit={() => { if (document.activeElement) document.activeElement.blur(); }}>
+            {esTaller ? detalleTaller(emp) : detalleLocal(emp)}
+          </EnterFlow>
+        )}
+      </div>
+    );
+  }
+  function grupo(titulo, lista, botones) {
+    if (!lista.length) return null;
+    return (
+      <section className="dg-section-card dg-sue-grupo" style={{ "--marcas": botones }}>
+        <h3>{titulo} <small>{money(sumar(lista, "total"))} en {mesTxt}</small></h3>
+        {lista.map(persona)}
+      </section>
+    );
+  }
 
   return (
-    <div className="dg-page">
-      <div className="dg-sueldo-topbar">
-        <div className="dg-periodo-sel">
-          <span>Mes:</span>
-          <select value={periodo} onChange={(e) => setPeriodo(e.target.value)}>
-            {periodosCercanos().map((p) => (<option key={p} value={p}>{periodoLabel(p)}</option>))}
-          </select>
+    <div className="dg-page dg-sue">
+      <div className="dg-gastos-head">
+        <button type="button" className="dg-icon-btn" onClick={() => moverMes(-1)} disabled={periodo <= primerMes} aria-label="Mes anterior"><ArrowLeft size={16} /></button>
+        <div className="dg-gastos-mes"><strong>{nombreMesLargo(periodo)}</strong></div>
+        <button type="button" className="dg-icon-btn" onClick={() => moverMes(1)} disabled={periodo > esteMes} aria-label="Mes siguiente"><ChevronRight size={16} /></button>
+        {periodo !== esteMes && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => { setPeriodo(esteMes); setEnfocar(""); setAgregando(""); }}>Volver a este mes</button>}
+        <div className="dg-sue-herramientas">
+          <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setVerEmpleados(true)} title="Empleados y valores" aria-label="Empleados y valores"><Settings2 size={16} /> <span>Empleados</span></button>
+          <button type="button" className="dg-icon-btn" onClick={() => abrirParaImprimir(hojaDeSueldos({ periodo, local, taller, resumenes, filaDe, conPagos, total, falta }))} title="Imprimir" aria-label="Imprimir los sueldos del mes"><Printer size={16} /></button>
         </div>
-        <button className="dg-btn-ghost" onClick={() => { setEditingEmp(null); setVerEmpleados(true); }}>
-          <Settings2 size={14} /> Empleados y valores
-        </button>
-        <button className="dg-btn-ghost" onClick={() => window.print()}><Printer size={14} /> Imprimir</button>
       </div>
 
-      <div className="dg-sueldo-resumen-head">
-        <div><small>Resumen mensual</small><h2>{periodoLabel(periodo)}</h2></div>
-        <div className="dg-sueldo-resumen-total"><small>Total general</small><strong>{money(totOficina + totTaller)}</strong></div>
-      </div>
+      <p className="dg-com-resumen">
+        <strong>{!conPagos ? money(total) : falta >= 1 ? `Falta pagar ${money(falta)}` : total > 0 ? "Está todo pagado" : "Todavía no hay nada cargado"}</strong>
+        {!conPagos ? <span>en total</span> : total - falta >= 1 && <span>{money(total - falta)} pagados de {money(total)}</span>}
+      </p>
+      {faltaAnterior >= 1 && <button type="button" className="dg-sue-anterior" onClick={() => moverMes(-1)}>De {nombreMesLargo(mesAnterior).toLowerCase().replace(/ \d+$/, "")} falta pagar {money(faltaAnterior)} <ChevronRight size={15} /></button>}
 
-      <div className="dg-sueldo-resumen-grid">
-        <article className="dg-sueldo-resumen-card dg-sueldo-resumen-oficina">
-          <div className="dg-sueldo-resumen-card-title"><Users size={15} /> Oficina / Ventas</div>
-          <div className="dg-sueldo-resumen-metricas">
-            <span><small>Sueldo por horas</small><strong>{money(totHorasOficina)}</strong></span>
-            <span><small>Comisiones</small><strong>{money(totComisionesOficina)}</strong></span>
-            <span className="dg-sueldo-resumen-card-total"><small>Total oficina</small><strong>{money(totOficina)}</strong></span>
-          </div>
-        </article>
-        <article className="dg-sueldo-resumen-card dg-sueldo-resumen-taller">
-          <div className="dg-sueldo-resumen-card-title"><Wrench size={15} /> Taller</div>
-          <div className="dg-sueldo-resumen-metricas">
-            <span><small>Sueldo por transferencia</small><strong>{money(totSueldoTaller)}</strong></span>
-            <span><small>Complemento neto</small><strong>{money(totComplementoTaller)}</strong></span>
-            <span><small>Horas extra</small><strong>{money(totHETaller)}</strong></span>
-            <span className="dg-sueldo-resumen-card-total"><small>Total taller</small><strong>{money(totTaller)}</strong></span>
-          </div>
-          {totAdelantosTaller > 0 && <div className="dg-sueldo-adelantos-aviso">Adelantos descontados del complemento: −{money(totAdelantosTaller)}</div>}
-        </article>
-      </div>
+      {empleados.length === 0 && <div className="dg-empty">Todavía no cargaste a nadie. Tocá «Empleados» para agregar a la primera persona.</div>}
+      {grupo("Local", local, 1)}
+      {grupo("Taller", taller, taller.some((e) => estadoDeExtras(resumenes[e.id].partes, hoy).estado !== "nada") ? 3 : 2)}
 
-      {verEmpleados && (
+      {(verEmpleados || editingEmp) && (
         <div className="dg-overlay" onClick={cerrarEditorEmpleados}>
           <div className="dg-modal dg-modal-empleados" onClick={(e) => e.stopPropagation()}>
             <div className="dg-modal-head">
-              <div>
-                <div className="dg-modal-title">Empleados y valores salariales</div>
-                <div className="dg-modal-sub">Todos los importes se pueden modificar cuando haya aumentos.</div>
-              </div>
-              <button type="button" className="dg-icon-btn" aria-label="Cerrar configuración de empleados" onClick={cerrarEditorEmpleados}><X size={18} /></button>
+              <div className="dg-modal-title">{!editingEmp ? "Empleados" : editingEmp.nombre || "Agregar empleado"}</div>
+              <button type="button" className="dg-icon-btn" aria-label="Cerrar" onClick={cerrarEditorEmpleados}><X size={18} /></button>
             </div>
-            <div className="dg-empleados-modal-body">
-              <div className="dg-sueldo-editor-form">
-                <div className="dg-section-header"><UserPlus size={14} /> {editingEmp ? `Editar a ${editingEmp.nombre}` : "Agregar empleado"}</div>
-                <EmpleadoForm key={editingEmp?.id || "nuevo"} empleado={editingEmp || emptyEmpleadoSueldo()} onSave={saveEmpleado} onCancel={editingEmp ? () => setEditingEmp(null) : null} />
-              </div>
-              <div className="dg-empleados-config-list">
+            {editingEmp ? (
+              <EmpleadoForm key={editingEmp.id} empleado={editingEmp} onSave={saveEmpleado} onCancel={() => setEditingEmp(null)} />
+            ) : (
+              <>
                 {empleados.map((e) => (
                   <div className="dg-empleado-config-row" key={e.id}>
-                    <div className="dg-empleado-config-nombre">
-                      <strong>{e.nombre}</strong>
-                      <span>{e.sector}</span>
+                    <div>
+                      <strong>{e.nombre} <small>{e.sector === "Taller" ? "Taller" : "Local"}</small></strong>
+                      <span>{valoresDeSueldo(e)}</span>
                     </div>
-                    <div className="dg-empleado-config-valores">
-                      {e.sector === "Oficina/Ventas"
-                        ? `${money(e.valorHora)}/hora · ${e.comisionPct}% comisión`
-                        : `${money(e.sueldoBase)} transferencia · ${money(e.complementoFijo)} complemento · HE ${money(e.valorHoraExtra)}`}
-                    </div>
-                    <div className="dg-empleado-config-actions">
-                      <button type="button" className="dg-icon-btn" aria-label={`Editar valores de ${e.nombre}`} title="Editar sueldo y valores" onClick={() => setEditingEmp(e)}><Pencil size={14} /></button>
-                      <button type="button" className="dg-icon-btn dg-task-del" aria-label={`Borrar a ${e.nombre}`} title="Borrar empleado" onClick={() => removeEmpleado(e.id, e.nombre)}><Trash2 size={14} /></button>
-                    </div>
+                    <button type="button" className="dg-icon-btn" aria-label={`Editar a ${e.nombre}`} title="Editar" onClick={() => setEditingEmp(e)}><Pencil size={16} /></button>
+                    <button type="button" className="dg-icon-btn dg-task-del" aria-label={`Borrar a ${e.nombre}`} title="Borrar" onClick={() => removeEmpleado(e.id, e.nombre)}><Trash2 size={16} /></button>
                   </div>
                 ))}
-              </div>
-            </div>
-            <div className="dg-form-actions dg-modal-sticky-actions">
-              <button type="button" className="dg-btn-ghost" onClick={cerrarEditorEmpleados}>Cerrar configuración</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ---- OFICINA / VENTAS ---- */}
-      <div className="dg-sueldo-block">
-        <div className="dg-sueldo-section-heading">
-          <div><small>Pago semanal</small><h3>Oficina / Ventas</h3></div>
-          <div><small>Total del mes</small><strong>{money(totOficina)}</strong></div>
-        </div>
-        <p className="dg-hint dg-sueldo-auto-note"><CircleDollarSign size={13} /><span>Cada comisión se asigna a la semana de su fecha de liquidación. El mes queda separado entre <strong>sueldo por horas</strong> y <strong>comisiones</strong>.</span></p>
-        {oficina.length > 0 && (
-          <div className="dg-sueldo-week-team-grid">
-            {SEMANAS.map((numero) => {
-              const semana = oficinaPorSemana[numero];
-              return (
-                <div className="dg-sueldo-week-team-card" key={numero}>
-                  <div><strong>Semana {numero}</strong><small>Días {rangoSemanaLabel(periodo, numero)}</small></div>
-                  <span><small>Horas</small><strong>{semana.horas} hs</strong></span>
-                  <span><small>Sueldo</small><strong>{money(semana.pagoHoras)}</strong></span>
-                  <span><small>Comisión</small><strong>{money(semana.pagoComision)}</strong></span>
-                  <span className="dg-sueldo-week-total"><small>Total</small><strong>{money(semana.total)}</strong></span>
+                <div className="dg-form-actions">
+                  <button type="button" className="dg-btn-ghost" onClick={() => setEditingEmp(emptyEmpleadoSueldo())}><UserPlus size={14} /> Agregar empleado</button>
                 </div>
-              );
-            })}
+              </>
+            )}
           </div>
-        )}
-        {oficina.length === 0 ? <div className="dg-empty">No hay empleados de Oficina/Ventas cargados.</div> : (
-          <div className="dg-payroll-list">
-            {oficina.map((e) => {
-              const fila = filaDe(e.id);
-              const resumenComision = comisionesPorEmpleado[e.id] || { cantidad: 0, total: 0, semanas: {} };
-              const t = totalEmpleado(e);
-              return (
-                <article className="dg-payroll-card" key={e.id}>
-                  <div className="dg-payroll-employee-head">
-                    <div className="dg-payroll-employee-name"><strong>{e.nombre}</strong><small>{money(e.valorHora)}/hora · {e.comisionPct}% comisión</small></div>
-                    <div className="dg-payroll-month-metrics">
-                      <span><small>Horas del mes</small><strong>{t.horas} hs</strong></span>
-                      <span><small>Sueldo</small><strong>{money(t.pagoHoras)}</strong></span>
-                      <span><small>Comisiones</small><strong>{money(t.pagoComision + t.ajusteComision)}</strong></span>
-                      <span className="dg-payroll-month-total"><small>Total mensual</small><strong>{money(t.total)}</strong></span>
-                    </div>
-                    <div className="dg-payroll-actions">
-                      <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => setCargandoSemanas(e)}><CalendarDays size={13} /> Cargar horas</button>
-                      <button type="button" className="dg-icon-btn" aria-label={`Editar valores de ${e.nombre}`} title="Editar valores" onClick={() => editarEmpleado(e)}><Pencil size={14} /></button>
-                    </div>
-                  </div>
-                  <div className="dg-payroll-week-table">
-                    <div className="dg-payroll-week-row dg-payroll-week-header"><span>Semana</span><span>Horas</span><span>Sueldo</span><span>Comisión</span><span>Total semanal</span></div>
-                    {SEMANAS.map((numero) => {
-                      const semana = totalSemanaOficina(e, fila, numero, resumenComision);
-                      return (
-                        <div className="dg-payroll-week-row" key={numero}>
-                          <span><strong>S{numero}</strong><small>{rangoSemanaLabel(periodo, numero)}</small></span>
-                          <span><small className="dg-payroll-mobile-label">Horas</small>{semana.horas || "—"}{semana.horas ? " hs" : ""}</span>
-                          <span><small className="dg-payroll-mobile-label">Sueldo</small>{money(semana.pagoHoras)}</span>
-                          <span className={semana.pagoComision ? "dg-payroll-positive" : ""}><small className="dg-payroll-mobile-label">Comisión</small>{money(semana.pagoComision)}{resumenComision.semanas?.[numero]?.cantidad > 0 && <small>{resumenComision.semanas[numero].cantidad} pedido(s)</small>}</span>
-                          <span className="dg-payroll-week-row-total"><small className="dg-payroll-mobile-label">Total semanal</small>{money(semana.total)}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {t.ajusteComisionGeneral !== 0 && <div className="dg-payroll-adjustment">Ajuste general del mes: {money(t.ajusteComisionGeneral)}</div>}
-                  {fila?.nota && <p className="dg-sueldo-nota-fija"><strong>Nota:</strong> {fila.nota}</p>}
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* ---- TALLER ---- */}
-      <div className="dg-sueldo-block">
-        <div className="dg-sueldo-section-heading dg-sueldo-section-heading-taller">
-          <div><small>Pago mensual</small><h3>Taller</h3></div>
-          <div><small>Total del mes</small><strong>{money(totTaller)}</strong></div>
         </div>
-        <p className="dg-hint dg-sueldo-adelanto-note"><Wallet size={13} /><span>Los adelantos se descuentan únicamente del <strong>complemento mensual en efectivo</strong>. El sueldo por transferencia permanece separado.</span></p>
-        {taller.length === 0 ? <div className="dg-empty">No hay empleados de Taller cargados.</div> : (
-          <div className="dg-payroll-list">
-            {taller.map((e) => {
-              const fila = filaDe(e.id);
-              const t = totalesFila(e, fila);
-              return (
-                <article className="dg-payroll-card dg-payroll-card-taller" key={e.id}>
-                  <div className="dg-payroll-employee-head dg-payroll-employee-head-taller">
-                    <div className="dg-payroll-employee-name"><strong>{e.nombre}</strong><small>Hora extra: {money(e.valorHoraExtra)}</small></div>
-                    <div className="dg-payroll-month-metrics dg-payroll-workshop-metrics">
-                      <span><small>Sueldo transferencia</small><strong>{money(e.sueldoBase)}</strong></span>
-                      <span><small>Complemento fijo</small><strong>{money(e.complementoFijo)}</strong></span>
-                      <span><small>Adelantos</small><strong className="dg-td-neg">−{money(t.adelantos)}</strong></span>
-                      <span className="dg-payroll-complement-net"><small>Complemento a pagar</small><strong>{money(t.complementoNeto)}</strong></span>
-                      <span><small>Horas extra</small><strong>{t.he} hs · {money(t.pagoHE)}</strong></span>
-                      <span className="dg-payroll-month-total"><small>Total mensual</small><strong>{money(t.total)}</strong></span>
-                    </div>
-                    <div className="dg-payroll-actions">
-                      <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => setCargandoSemanas(e)}><CalendarDays size={13} /> Cargar HE / adelanto</button>
-                      <button type="button" className="dg-icon-btn" aria-label={`Editar valores de ${e.nombre}`} title="Editar valores" onClick={() => editarEmpleado(e)}><Pencil size={14} /></button>
-                    </div>
-                  </div>
-                  <div className="dg-workshop-weeks">
-                    {SEMANAS.map((numero) => {
-                      const he = nnum(fila?.semanas?.[numero]?.he);
-                      const adelanto = nnum(fila?.semanas?.[numero]?.adelanto);
-                      return (
-                        <div className="dg-workshop-week" key={numero}>
-                          <div><strong>Semana {numero}</strong><small>Días {rangoSemanaLabel(periodo, numero)}</small></div>
-                          <span><small>Horas extra</small><strong>{he || 0} hs{he > 0 ? ` · ${money(he * nnum(e.valorHoraExtra))}` : ""}</strong></span>
-                          <span><small>Adelanto</small><strong className={adelanto ? "dg-td-neg" : ""}>{adelanto ? `−${money(adelanto)}` : money(0)}</strong></span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {t.adelantos > 0 && <div className="dg-payroll-deduction-line"><span>Complemento fijo {money(e.complementoFijo)}</span><span>− Adelantos {money(t.adelantos)}</span><strong>= Complemento a pagar {money(t.complementoNeto)}</strong></div>}
-                  {fila?.nota && <p className="dg-sueldo-nota-fija"><strong>Nota:</strong> {fila.nota}</p>}
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {cargandoSemanas && (
-        <CargarSemanasModal
-          empleado={cargandoSemanas}
-          periodo={periodo}
-          fila={filaDe(cargandoSemanas.id)}
-          resumenComision={comisionesPorEmpleado[cargandoSemanas.id]}
-          onGuardar={(datos) => guardarSemanasDe(cargandoSemanas.id, datos)}
-          onClose={() => setCargandoSemanas(null)}
-        />
       )}
     </div>
   );
+}
+
+// La hoja para imprimir: todo el mes en dos tablas.
+function hojaDeSueldos({ periodo, local, taller, resumenes, filaDe, conPagos, total, falta }) {
+  const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const semanas = SEMANAS.filter((n) => sabadoDeSemana(periodo, n) || local.some((e) => nnum(filaDe(e.id)?.semanas?.[n]?.horas) > 0));
+  const titulo = `Sueldos de ${nombreMesLargo(periodo).toLowerCase()}`;
+  const tabla = (nombre, columnas, lista, celdas) => {
+    if (!lista.length) return "";
+    const fin = conPagos ? ["Total", "Falta pagar"] : ["Total"];
+    const filas = lista.map((e) => {
+      const r = resumenes[e.id];
+      const nota = filaDe(e.id)?.nota;
+      const cierre = [`<b>${money(r.total)}</b>`, ...(conPagos ? [r.falta >= 1 ? money(r.falta) : r.total > 0 ? "Pagado" : ""] : [])];
+      return `<tr><td><b>${esc(e.nombre)}</b>${nota ? `<br><small>${esc(nota)}</small>` : ""}</td>${[...celdas(e, r.partes), ...cierre].map((c) => `<td class="n">${c}</td>`).join("")}</tr>`;
+    }).join("");
+    return `<table><thead><tr><th>${nombre}</th>${[...columnas, ...fin].map((c) => `<th class="n">${c}</th>`).join("")}</tr></thead><tbody>${filas}</tbody></table>`;
+  };
+  const conAjuste = local.some((e) => resumenes[e.id].partes[5].total !== 0);
+  const cuerpo = tabla("Local", [...semanas.map((n) => nombreSemanaSueldo(periodo, n)), "Sueldo", "Comisión", ...(conAjuste ? ["Ajuste"] : [])], local, (e, partes) => [
+    ...semanas.map((n) => { const horas = nnum(filaDe(e.id)?.semanas?.[n]?.horas); return horas ? `${textoDeHoras(horas)} hs` : ""; }),
+    money(partes.reduce((t, p) => t + (p.clave === "ajuste" ? 0 : p.monto), 0)),
+    partes.some((p) => p.comision) ? money(partes.reduce((t, p) => t + p.comision, 0)) : "",
+    ...(conAjuste ? [partes[5].total ? money(partes[5].total) : ""] : []),
+  ]) + tabla("Taller", ["Transferencia", "Complemento fijo", "Adelantos", conPagos ? "Complemento a pagar" : "Complemento", "Horas extra"], taller, (e, [transferencia, complemento, ...extras]) => {
+    const { adelantos } = complemento.con;
+    const horas = extras.reduce((t, p) => t + p.con.he, 0);
+    return [money(transferencia.total), money(complemento.total + adelantos), adelantos ? `−${money(adelantos)}` : "", money(complemento.total), horas ? `${textoDeHoras(horas)} hs · ${money(extras.reduce((t, p) => t + p.total, 0))}` : ""];
+  });
+  return `<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>${esc(titulo)}</title>
+<style>
+  @page { size: A4 landscape; margin: 10mm; }
+  body { font-family: Arial, Helvetica, sans-serif; color:#111; margin:12px; font-size:12px; }
+  h1 { font-size:17px; margin:0 0 14px; }
+  h1 small { margin-left:8px; font-size:13px; font-weight:400; color:#444; }
+  table { width:100%; border-collapse:collapse; margin-bottom:20px; }
+  th, td { padding:7px 8px; border-bottom:1px solid #bbb; text-align:left; vertical-align:top; }
+  th { border-bottom:2px solid #111; font-size:11px; }
+  .n { text-align:right; white-space:nowrap; }
+  td small { color:#444; }
+  @media print { body { margin:0; } }
+</style></head>
+<body>
+  <h1>DECOGLASS — ${esc(titulo)} <small>Total ${money(total)}${conPagos ? ` · Falta pagar ${money(falta)}` : ""}</small></h1>
+  ${cuerpo}
+  <script>window.onload = () => setTimeout(() => window.print(), 300);</script>
+</body></html>`;
 }
 
 function EmpleadoForm({ empleado, onSave, onCancel }) {
   const [draft, setDraft] = useState(empleado);
   function set(f, v) { setDraft((d) => ({ ...d, [f]: v })); }
   return (
-    <EnterFlow onSubmit={() => onSave(draft)} autoFocus={false}>
+    <EnterFlow onSubmit={() => { if (String(draft.nombre).trim()) onSave(draft); }} autoFocus={false}>
       <div className="dg-field-grid">
         <Field label="Nombre"><input value={draft.nombre} onChange={(e) => set("nombre", e.target.value)} /></Field>
-        <Field label="Sector"><select value={draft.sector} onChange={(e) => set("sector", e.target.value)}>{SUELDOS_SECTORES.map((s) => (<option key={s}>{s}</option>))}</select></Field>
+        <Field label="Sector"><select value={draft.sector} onChange={(e) => set("sector", e.target.value)}>{SUELDOS_SECTORES.map((s) => (<option key={s} value={s}>{s === "Taller" ? s : "Local"}</option>))}</select></Field>
       </div>
       {draft.sector === "Oficina/Ventas" ? (
         <div className="dg-field-grid" style={{ marginTop: 12 }}>
@@ -6957,14 +7076,14 @@ function EmpleadoForm({ empleado, onSave, onCancel }) {
         </div>
       ) : (
         <div className="dg-field-grid" style={{ marginTop: 12 }}>
-          <Field label="Sueldo de recibo"><input type="number" min="0" step="0.01" value={draft.sueldoBase} onChange={(e) => set("sueldoBase", e.target.value)} /></Field>
+          <Field label="Sueldo por transferencia"><input type="number" min="0" step="0.01" value={draft.sueldoBase} onChange={(e) => set("sueldoBase", e.target.value)} /></Field>
           <Field label="Complemento fijo"><input type="number" min="0" step="0.01" value={draft.complementoFijo} onChange={(e) => set("complementoFijo", e.target.value)} /></Field>
           <Field label="Valor hora extra"><input type="number" min="0" step="0.01" value={draft.valorHoraExtra} onChange={(e) => set("valorHoraExtra", e.target.value)} /></Field>
         </div>
       )}
       <div className="dg-form-actions">
-        {onCancel && <button type="button" className="dg-btn-ghost" onClick={onCancel}>Cancelar edición</button>}
-        <button type="button" className="dg-btn-primary" onClick={() => onSave(draft)}><Save size={14} /> Guardar empleado</button>
+        <button type="button" className="dg-btn-ghost" onClick={onCancel}>Cancelar</button>
+        <button type="button" className="dg-btn-primary" disabled={!String(draft.nombre).trim()} onClick={() => onSave(draft)}><Save size={14} /> Guardar</button>
       </div>
     </EnterFlow>
   );
@@ -28568,7 +28687,7 @@ function SectorPage({
       )}
 
       {subpage === "sueldos" && (
-        isAdmin ? <SueldosPanel empleados={empleadosSueldo} onChangeEmpleados={onChangeEmpleadosSueldo} liquidaciones={liquidaciones} onChangeLiquidaciones={onChangeLiquidaciones} pedidos={pedidos} />
+        isAdmin ? <SueldosPanel empleados={empleadosSueldo} onChangeEmpleados={onChangeEmpleadosSueldo} liquidaciones={liquidaciones} onChangeLiquidaciones={onChangeLiquidaciones} pedidos={pedidos} onRegistrar={onRegistrar} onIrAComisiones={() => setSubpage("comisiones")} />
           : <LockedPage label="Sueldos" onLogin={onRequestLogin} />
       )}
 
@@ -31291,124 +31410,114 @@ function Style() {
         .dg-fab-medida strong { font-size:18px; }
       }
 
-      /* ---- PLANILLA DE SUELDOS ---- */
-      .dg-sueldo-topbar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:14px; }
-      .dg-periodo-sel { display:flex; align-items:center; gap:8px; background:var(--dg-surface); border:1px solid rgba(var(--dg-line-rgb),0.1); border-radius:var(--dg-r-tarjeta); padding:7px 12px; font-size:13px; color:var(--dg-text-dim); }
-      .dg-periodo-sel select { background:transparent; border:none; color:var(--dg-accent); font-weight:700; font-size:13px; outline:none; }
-      .dg-sueldo-block { margin-bottom:26px; }
-      .dg-sueldo-auto-note { display:flex; align-items:flex-start; gap:6px; margin:-2px 0 9px; padding:7px 9px; border:1px solid rgba(var(--dg-success-rgb),.16); border-radius:var(--dg-r-control); background:rgba(var(--dg-success-rgb),.045); color:var(--dg-text-dim); line-height:1.35; }
-      .dg-sueldo-auto-note svg { flex:0 0 auto; margin-top:1px; color:var(--dg-success); }
-      .dg-td-neg { color:var(--dg-danger); }
-      .dg-sueldo-nota-fija { margin:8px 0 0; padding:9px 12px; background:rgba(var(--dg-warning-rgb),0.06); border:1px solid rgba(var(--dg-warning-rgb),0.2); border-radius:var(--dg-r-control); font-size:13px; color:var(--dg-text-dim); }
-      .dg-sueldo-nota-fija strong { color:var(--dg-warning); font-weight:700; }
+      /* ---- SUELDOS: una línea por persona (26/12/2026) ---- */
+      .dg-sue-herramientas { display:flex; align-items:center; gap:4px; margin-left:auto; }
+      .dg-sue-anterior { display:inline-flex; align-items:center; gap:5px; margin:0 0 14px; padding:8px 12px; border:1px solid rgba(var(--dg-warning-rgb),.45); border-radius:var(--dg-r-control); background:rgba(var(--dg-warning-rgb),.1); color:var(--dg-text); font-size:14px; cursor:pointer; }
+      .dg-sue .dg-sue-grupo { padding:15px 18px 5px; }
+      .dg-sue-grupo > h3 { display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin:0 0 9px; font-family:'Jost',sans-serif; font-size:17px; font-weight:600; }
+      .dg-sue-grupo > h3 small { font-size:13px; font-weight:500; color:var(--dg-text-dim); font-variant-numeric:tabular-nums; }
+      .dg-sue-persona { border-top:1px solid rgba(var(--dg-line-rgb),.12); }
+      .dg-sue-linea { display:grid; grid-template-columns:minmax(0,1fr) calc(var(--marcas, 1) * 180px - 8px); align-items:center; gap:18px; min-height:64px; }
+      .dg-sue-linea-sola { grid-template-columns:minmax(0,1fr); min-height:50px; }
+      .dg-sue-quien { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:9px; width:100%; min-height:48px; padding:6px 0; border:0; background:none; color:var(--dg-text); text-align:left; cursor:pointer; }
+      .dg-sue-quien > svg { color:var(--dg-text-dim); transition:transform .15s ease; }
+      .dg-sue-on .dg-sue-quien > svg { transform:rotate(90deg); }
+      .dg-sue-quien:hover .dg-sue-nombre strong { text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:4px; }
+      .dg-sue-quien:focus-visible, .dg-sue-marca:focus-visible, .dg-sue-dia:focus-visible, .dg-sue-valores:focus-visible, .dg-sue-anterior:focus-visible { outline:2px solid var(--dg-accent); outline-offset:2px; border-radius:var(--dg-r-control); }
+      .dg-sue-nombre { min-width:0; }
+      .dg-sue-nombre strong { display:block; font-size:16px; font-weight:600; line-height:1.3; }
+      .dg-sue-nombre small { display:block; overflow:hidden; font-size:12.5px; line-height:1.35; color:var(--dg-text-dim); text-overflow:ellipsis; white-space:nowrap; }
+      .dg-sue-total { font-size:17px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .dg-sue-marcas { display:flex; justify-content:flex-end; align-items:center; gap:8px; }
+      .dg-sue-marca { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:1px; width:172px; min-height:46px; padding:5px 12px; border:1px solid rgba(var(--dg-line-rgb),.28); border-radius:var(--dg-r-control); background:transparent; color:var(--dg-text); line-height:1.25; text-align:left; cursor:pointer; transition:background .15s ease, border-color .15s ease; }
+      .dg-sue-marca small { max-width:100%; overflow:hidden; font-size:12px; font-weight:500; text-overflow:ellipsis; white-space:nowrap; }
+      .dg-sue-marca b { display:inline-flex; align-items:center; gap:5px; font-size:15px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .dg-sue-marca:hover { border-color:rgba(var(--dg-line-rgb),.5); background:rgba(var(--dg-line-rgb),.05); }
+      .dg-sue-toca { border-color:rgba(var(--dg-accent-rgb),.55); background:rgba(var(--dg-accent-rgb),.13); }
+      .dg-sue-toca:hover { border-color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),.2); }
+      .dg-sue-pagado { border-color:transparent; background:rgba(var(--dg-success-rgb),.12); color:var(--dg-success); }
+      .dg-sue-pagado:hover { border-color:rgba(var(--dg-success-rgb),.4); background:rgba(var(--dg-success-rgb),.12); }
+      .dg-sue-cargar { border-style:dashed; color:var(--dg-text-dim); }
+      .dg-sue-nada { font-size:13px; line-height:1.3; color:var(--dg-text-dim); text-align:right; }
+      .dg-sue-marcas-taller { display:grid; grid-template-columns:repeat(var(--marcas), minmax(0,1fr)); }
+      .dg-sue-marcas-taller > * { width:auto; min-width:0; text-align:left; }
 
-      .dg-modal-semanas { max-width:420px; }
-      .dg-sueldo-semanas-form { display:flex; flex-direction:column; gap:12px; max-height:60vh; overflow-y:auto; padding-right:2px; }
-      .dg-sueldo-semana-bloque { padding:10px 12px; background:var(--dg-surface); border:1px solid rgba(var(--dg-line-rgb),0.08); border-radius:var(--dg-r-tarjeta); }
-      .dg-sueldo-semana-num { display:flex; align-items:center; justify-content:space-between; gap:10px; font-family:'Jost', sans-serif; font-weight:700; font-size:13px; color:var(--dg-accent); margin-bottom:8px; text-transform:uppercase; letter-spacing:0.3px; }
-      .dg-sueldo-semana-num small { color:var(--dg-text-faint); font-family:'Jost',sans-serif; font-size:11px; font-weight:600; letter-spacing:0; text-transform:none; }
-      .dg-sueldo-semana-preview { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin-top:8px; padding-top:8px; border-top:1px solid rgba(var(--dg-line-rgb),.08); }
-      .dg-sueldo-semana-preview span, .dg-sueldo-semana-preview strong { font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--dg-text-dim); white-space:nowrap; }
-      .dg-sueldo-semana-preview strong { color:var(--dg-success); text-align:right; }
-      .dg-sueldo-modal-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:12px; border:1px solid rgba(var(--dg-success-rgb),.2); border-radius:var(--dg-r-tarjeta); background:rgba(var(--dg-success-rgb),.055); }
-      .dg-sueldo-modal-summary > span { display:flex; flex-direction:column; gap:4px; min-width:0; }
-      .dg-sueldo-modal-summary small { color:var(--dg-text-faint); font-size:11px; text-transform:uppercase; letter-spacing:0.3px; }
-      .dg-sueldo-modal-summary strong { color:var(--dg-text); font-family:'JetBrains Mono',monospace; font-size:13px; }
-      .dg-sueldo-modal-total { grid-column:1/-1; padding-top:9px; border-top:1px solid rgba(var(--dg-success-rgb),.2); }
-      .dg-sueldo-modal-total strong { color:var(--dg-success); font-size:18px; }
+      .dg-sue-detalle { padding:2px 0 16px 25px; }
+      .dg-sue-tabla { width:100%; border-collapse:collapse; font-size:14px; }
+      .dg-sue-tabla th { padding:4px 10px 6px 0; font-size:12px; font-weight:500; color:var(--dg-text-dim); text-align:left; white-space:nowrap; }
+      .dg-sue-tabla td { padding:5px 10px 5px 0; border-top:1px solid rgba(var(--dg-line-rgb),.08); white-space:nowrap; }
+      .dg-sue-tabla :is(th, td):last-child { padding-right:0; }
+      .dg-sue-tabla .dg-num { text-align:right; font-variant-numeric:tabular-nums; }
+      .dg-sue-tabla strong { font-weight:600; }
+      .dg-sue-tabla .dg-sue-col-pago { width:118px; padding-right:0; text-align:right; }
+      .dg-sue-angosto { display:none; }
+      .dg-app .dg-sue-celda { width:78px; min-height:36px; padding:6px 9px; border:1px solid rgba(var(--dg-line-rgb),.24); border-radius:var(--dg-r-control); background:var(--dg-surface); color:var(--dg-text); font-size:15px; font-variant-numeric:tabular-nums; text-align:right; }
+      .dg-app .dg-sue-celda-plata { width:104px; }
+      .dg-app .dg-sue-celda:focus, .dg-app .dg-sue-nota-campo:focus { border-color:var(--dg-accent); outline:2px solid rgba(var(--dg-accent-rgb),.3); outline-offset:0; }
+      .dg-sue-dia { display:inline-flex; align-items:center; justify-content:flex-end; gap:4px; min-height:36px; padding:0; border:0; background:none; color:var(--dg-success); font-size:14px; font-weight:600; }
+      button.dg-sue-dia { cursor:pointer; }
+      button.dg-sue-dia:hover { text-decoration:underline; text-underline-offset:3px; }
+      .dg-sue .dg-sue-pagar { display:inline-flex; flex-direction:column; align-items:center; justify-content:center; gap:0; min-height:36px; padding:4px 12px; color:var(--dg-text); font-size:14px; line-height:1.2; }
+      .dg-sue-pagar small { font-size:12px; color:var(--dg-text-dim); font-variant-numeric:tabular-nums; }
+      .dg-sue-aparte { margin:10px 0 0; font-size:14px; color:var(--dg-text-dim); }
+      .dg-sue-aparte .dg-vxv-link { color:var(--dg-text); }
+      .dg-sue-nota { display:flex; align-items:center; gap:10px; margin-top:10px; font-size:14px; color:var(--dg-text-dim); }
+      .dg-app .dg-sue-nota-campo { flex:1; min-width:0; min-height:36px; padding:6px 10px; border:1px solid rgba(var(--dg-line-rgb),.24); border-radius:var(--dg-r-control); background:var(--dg-surface); color:var(--dg-text); font-size:15px; }
+      .dg-sue-pie { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; }
+      .dg-sue-pie .dg-btn-ghost { min-height:34px; }
+      .dg-sue-valores { display:inline-flex; align-items:center; gap:6px; min-height:34px; margin-left:auto; padding:0; border:0; background:none; color:var(--dg-text-dim); font-size:13px; text-align:right; cursor:pointer; }
+      .dg-sue-valores:hover { color:var(--dg-text); }
+      .dg-sue-valores svg { flex:none; }
+      .dg-sue-taller { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); align-items:start; gap:12px 34px; }
+      .dg-sue-cuenta { margin:27px 0 0; font-size:14px; font-variant-numeric:tabular-nums; }
+      .dg-sue-cuenta > div { display:flex; justify-content:space-between; gap:14px; padding:7px 0; border-top:1px solid rgba(var(--dg-line-rgb),.08); }
+      .dg-sue-cuenta dt { color:var(--dg-text-dim); }
+      .dg-sue-cuenta dd { margin:0; }
+      .dg-sue-cuenta .dg-sue-cuenta-total { border-top-color:rgba(var(--dg-line-rgb),.28); font-size:15px; font-weight:600; }
+      .dg-sue-cuenta-total dt { color:var(--dg-text); }
 
-      .dg-sueldo-resumen-head { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin:4px 0 12px; padding:2px 2px 0; }
-      .dg-sueldo-resumen-head small, .dg-sueldo-resumen-total small { display:block; color:var(--dg-text-faint); font-size:11px; font-weight:700; letter-spacing:0.6px; text-transform:uppercase; }
-      .dg-sueldo-resumen-head h2 { margin:3px 0 0; color:var(--dg-text); font-family:'Jost',sans-serif; font-size:24px; line-height:1.1; }
-      .dg-sueldo-resumen-total { text-align:right; }
-      .dg-sueldo-resumen-total strong { display:block; margin-top:3px; color:var(--dg-success); font-family:'JetBrains Mono',monospace; font-size:24px; line-height:1.05; }
-      .dg-sueldo-resumen-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:22px; }
-      .dg-sueldo-resumen-card { padding:14px; border:1px solid rgba(var(--dg-line-rgb),.12); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); box-shadow:0 10px 26px -24px var(--dg-shadow); }
-      .dg-sueldo-resumen-oficina { border-top:3px solid var(--dg-accent); }
-      .dg-sueldo-resumen-taller { border-top:3px solid var(--dg-warning); }
-      .dg-sueldo-resumen-card-title { display:flex; align-items:center; gap:7px; margin-bottom:11px; color:var(--dg-text); font-family:'Jost',sans-serif; font-size:13px; font-weight:700; }
-      .dg-sueldo-resumen-oficina .dg-sueldo-resumen-card-title svg { color:var(--dg-accent); }
-      .dg-sueldo-resumen-taller .dg-sueldo-resumen-card-title svg { color:var(--dg-warning); }
-      .dg-sueldo-resumen-metricas { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
-      .dg-sueldo-resumen-oficina .dg-sueldo-resumen-metricas { grid-template-columns:repeat(3,minmax(0,1fr)); }
-      .dg-sueldo-resumen-metricas > span { display:flex; flex-direction:column; gap:3px; min-width:0; padding:8px 9px; border-radius:var(--dg-r-control); background:var(--dg-surface-2); }
-      .dg-sueldo-resumen-metricas small { color:var(--dg-text-faint); font-size:11px; line-height:1.2; }
-      .dg-sueldo-resumen-metricas strong { overflow:hidden; color:var(--dg-text); font-family:'JetBrains Mono',monospace; font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
-      .dg-sueldo-resumen-card-total { background:rgba(var(--dg-success-rgb),.09) !important; }
-      .dg-sueldo-resumen-card-total strong { color:var(--dg-success); }
-      .dg-sueldo-adelantos-aviso { margin-top:9px; color:var(--dg-danger); font-size:11px; font-weight:600; text-align:right; }
+      .dg-modal-empleados { max-width:560px; }
+      .dg-modal-empleados .dg-modal-head { align-items:center; }
+      .dg-modal-empleados .dg-field-grid { align-items:start; }
+      .dg-modal-empleados :is(input, select) { height:46px; padding-top:0; padding-bottom:0; }
+      .dg-empleado-config-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:4px; padding:10px 0; border-top:1px solid rgba(var(--dg-line-rgb),.12); }
+      .dg-empleado-config-row strong { display:block; font-size:15px; font-weight:600; }
+      .dg-empleado-config-row small { margin-left:5px; font-size:12.5px; font-weight:400; color:var(--dg-text-dim); }
+      .dg-empleado-config-row span { display:block; margin-top:2px; font-size:13.5px; line-height:1.4; color:var(--dg-text-dim); font-variant-numeric:tabular-nums; }
 
-      .dg-sueldo-section-heading { display:flex; align-items:flex-end; justify-content:space-between; gap:14px; margin:0 0 10px; padding:0 2px 9px; border-bottom:1px solid rgba(var(--dg-accent-rgb),.28); }
-      .dg-sueldo-section-heading-taller { border-bottom-color:rgba(var(--dg-warning-rgb),.28); }
-      .dg-sueldo-section-heading small { display:block; color:var(--dg-text-faint); font-size:11px; font-weight:700; letter-spacing:0.6px; text-transform:uppercase; }
-      .dg-sueldo-section-heading h3 { margin:2px 0 0; color:var(--dg-text); font-family:'Jost',sans-serif; font-size:18px; }
-      .dg-sueldo-section-heading > div:last-child { text-align:right; }
-      .dg-sueldo-section-heading > div:last-child strong { display:block; margin-top:2px; color:var(--dg-success); font-family:'JetBrains Mono',monospace; font-size:18px; }
-      .dg-sueldo-adelanto-note { display:flex; align-items:flex-start; gap:6px; margin:-2px 0 10px; padding:8px 9px; border:1px solid rgba(var(--dg-warning-rgb),.2); border-radius:var(--dg-r-control); background:rgba(var(--dg-warning-rgb),.05); color:var(--dg-text-dim); line-height:1.35; }
-      .dg-sueldo-adelanto-note svg { flex:0 0 auto; margin-top:1px; color:var(--dg-warning); }
-      .dg-sueldo-week-team-grid { display:grid; grid-template-columns:repeat(5,minmax(150px,1fr)); gap:7px; margin:10px 0 12px; overflow-x:auto; padding-bottom:3px; }
-      .dg-sueldo-week-team-card { min-width:150px; padding:9px; border:1px solid rgba(var(--dg-line-rgb),.1); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); }
-      .dg-sueldo-week-team-card > div { display:flex; align-items:baseline; justify-content:space-between; gap:5px; margin-bottom:8px; padding-bottom:6px; border-bottom:1px solid rgba(var(--dg-line-rgb),.08); }
-      .dg-sueldo-week-team-card > div strong { color:var(--dg-text); font-size:11px; }
-      .dg-sueldo-week-team-card > div small { color:var(--dg-text-faint); font-size:11px; }
-      .dg-sueldo-week-team-card > span { display:flex; align-items:center; justify-content:space-between; gap:5px; margin-top:4px; }
-      .dg-sueldo-week-team-card > span small { color:var(--dg-text-faint); font-size:11px; }
-      .dg-sueldo-week-team-card > span strong { color:var(--dg-text-dim); font-family:'JetBrains Mono',monospace; font-size:11px; }
-      .dg-sueldo-week-team-card .dg-sueldo-week-total { margin-top:7px; padding-top:6px; border-top:1px solid rgba(var(--dg-success-rgb),.17); }
-      .dg-sueldo-week-team-card .dg-sueldo-week-total strong { color:var(--dg-success); font-size:11px; }
+      /* Cuando no entra en un renglón, los botones pasan abajo del nombre. El que
+         queda solo en su fila va en una línea: qué es a la izquierda, cuánto a la derecha. */
+      @media (max-width:900px) {
+        .dg-sue-linea { grid-template-columns:minmax(0,1fr); gap:4px; padding:4px 0 11px; }
+        .dg-sue-linea-sola { padding:0; }
+        .dg-sue-quien { min-height:42px; padding:4px 0; }
+        .dg-sue-marcas { justify-content:stretch; }
+        .dg-sue-marcas-taller { grid-template-columns:repeat(2, minmax(0,1fr)); }
+        .dg-sue-marca { width:auto; min-width:0; }
+        .dg-sue-marca:only-child, .dg-sue-marcas-taller > :nth-child(3) { flex:1; grid-column:1/-1; flex-direction:row; align-items:center; justify-content:space-between; gap:10px; min-height:44px; }
+        .dg-sue-marca:only-child small, .dg-sue-marcas-taller > :nth-child(3) small { font-size:13.5px; }
+        .dg-sue-nada { flex:1; text-align:left; }
+        .dg-sue-taller { grid-template-columns:minmax(0,1fr); }
+        .dg-sue-cuenta { margin-top:0; }
+      }
+      @media (max-width:760px) {
+        .dg-sue .dg-sue-grupo { padding:12px 13px 2px; }
+        .dg-sue .dg-gastos-mes { flex:0 1 auto; }
+        .dg-sue .dg-gastos-mes strong { white-space:nowrap; }
+        .dg-sue-herramientas .dg-btn-ghost { min-width:40px; justify-content:center; border-color:transparent; background:transparent; }
+        .dg-sue-herramientas .dg-btn-ghost span { display:none; }
+        .dg-sue-detalle { padding:0 0 14px; }
+        .dg-sue-ancho { display:none; }
+        .dg-sue-angosto { display:block; font-size:12px; color:var(--dg-text-dim); }
+        .dg-app .dg-sue-celda, .dg-app .dg-sue-nota-campo { min-height:40px; font-size:16px; }
+        .dg-app .dg-sue-celda { width:72px; }
+        .dg-app .dg-sue-celda-plata { width:98px; }
+        .dg-sue-tabla :is(th, td):not(:last-child) { padding-right:8px; }
+        .dg-sue-tabla .dg-sue-col-pago { width:68px; }
+        .dg-sue .dg-sue-pagar { min-height:40px; padding:4px 9px; }
+        .dg-sue-valores { margin-left:0; text-align:left; }
+      }
 
-      .dg-payroll-list { display:flex; flex-direction:column; gap:10px; }
-      .dg-payroll-card { overflow:hidden; border:1px solid rgba(var(--dg-line-rgb),.13); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); box-shadow:0 10px 24px -24px var(--dg-shadow); }
-      .dg-payroll-card-taller { border-left:3px solid rgba(var(--dg-warning-rgb),.62); }
-      .dg-payroll-employee-head { display:grid; grid-template-columns:minmax(160px,1fr) minmax(420px,2.2fr) auto; align-items:center; gap:12px; padding:12px 13px; background:var(--dg-surface-2); }
-      .dg-payroll-employee-name { min-width:0; }
-      .dg-payroll-employee-name strong { display:block; overflow:hidden; color:var(--dg-text); font-family:'Jost',sans-serif; font-size:15px; font-weight:700; text-overflow:ellipsis; white-space:nowrap; }
-      .dg-payroll-employee-name small { display:block; overflow:hidden; margin-top:3px; color:var(--dg-text-faint); font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
-      .dg-payroll-month-metrics { display:grid; grid-template-columns:repeat(4,minmax(90px,1fr)); gap:6px; }
-      .dg-payroll-workshop-metrics { grid-template-columns:repeat(3,minmax(115px,1fr)); }
-      .dg-payroll-month-metrics > span { display:flex; flex-direction:column; gap:3px; min-width:0; }
-      .dg-payroll-month-metrics small { color:var(--dg-text-faint); font-size:11px; line-height:1.15; }
-      .dg-payroll-month-metrics strong { overflow:hidden; color:var(--dg-text-dim); font-family:'JetBrains Mono',monospace; font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
-      .dg-payroll-month-total strong, .dg-payroll-complement-net strong { color:var(--dg-success); }
-      .dg-payroll-actions { display:flex; align-items:center; justify-content:flex-end; gap:5px; white-space:nowrap; }
-      .dg-payroll-actions .dg-mini-btn { min-height:30px; padding:6px 9px; font-size:11px; }
-      .dg-payroll-week-table { border-top:1px solid rgba(var(--dg-line-rgb),.08); }
-      .dg-payroll-week-row { display:grid; grid-template-columns:minmax(90px,1.1fr) repeat(4,minmax(90px,1fr)); align-items:center; min-height:35px; padding:0 13px; border-bottom:1px solid rgba(var(--dg-line-rgb),.055); }
-      .dg-payroll-week-row:last-child { border-bottom:none; }
-      .dg-payroll-week-row > span { min-width:0; padding:7px 8px; color:var(--dg-text-dim); font-family:'JetBrains Mono',monospace; font-size:11px; text-align:right; }
-      .dg-payroll-week-row > span:first-child { display:flex; align-items:baseline; gap:7px; padding-left:0; text-align:left; }
-      .dg-payroll-week-row > span:first-child strong { color:var(--dg-text); }
-      .dg-payroll-week-row small { display:block; color:var(--dg-text-faint); font-family:'Jost',sans-serif; font-size:11px; }
-      .dg-payroll-week-row > span:first-child small { display:inline; }
-      .dg-payroll-mobile-label { display:none !important; }
-      .dg-payroll-week-header { min-height:27px; background:rgba(var(--dg-line-rgb),.025); }
-      .dg-payroll-week-header > span { color:var(--dg-text-faint); font-family:'Jost',sans-serif; font-size:11px; font-weight:700; letter-spacing:0.3px; text-transform:uppercase; }
-      .dg-payroll-positive, .dg-payroll-week-row-total { color:var(--dg-success) !important; font-weight:700; }
-      .dg-payroll-adjustment { padding:7px 13px; border-top:1px dashed rgba(var(--dg-warning-rgb),.2); color:var(--dg-warning); font-size:11px; text-align:right; }
-
-      .dg-workshop-weeks { display:grid; grid-template-columns:repeat(5,minmax(130px,1fr)); gap:0; overflow-x:auto; border-top:1px solid rgba(var(--dg-line-rgb),.08); }
-      .dg-workshop-week { min-width:130px; padding:10px 11px; border-right:1px solid rgba(var(--dg-line-rgb),.065); }
-      .dg-workshop-week:last-child { border-right:none; }
-      .dg-workshop-week > div { display:flex; align-items:baseline; justify-content:space-between; gap:5px; margin-bottom:7px; }
-      .dg-workshop-week > div strong { color:var(--dg-text); font-size:11px; }
-      .dg-workshop-week > div small { color:var(--dg-text-faint); font-size:11px; }
-      .dg-workshop-week > span { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:4px; }
-      .dg-workshop-week > span small { color:var(--dg-text-faint); font-size:11px; }
-      .dg-workshop-week > span strong { color:var(--dg-text-dim); font-family:'JetBrains Mono',monospace; font-size:11px; }
-      .dg-payroll-deduction-line { display:flex; align-items:center; justify-content:flex-end; gap:12px; padding:8px 13px; border-top:1px dashed rgba(var(--dg-warning-rgb),.2); background:rgba(var(--dg-warning-rgb),.035); font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--dg-text-dim); }
-      .dg-payroll-deduction-line strong { color:var(--dg-success); }
-
-      .dg-modal-empleados { max-width:760px; overflow:hidden; }
-      .dg-empleados-modal-body { max-height:66vh; overflow-y:auto; padding-right:3px; }
-      .dg-sueldo-editor-form { padding:12px; border:1px solid rgba(var(--dg-line-rgb),.1); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); }
-      .dg-empleados-config-list { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
-      .dg-empleado-config-row { display:grid; grid-template-columns:170px minmax(0,1fr) auto; align-items:center; gap:10px; min-height:48px; padding:8px 10px; border:1px solid rgba(var(--dg-line-rgb),.09); border-radius:var(--dg-r-control); background:var(--dg-surface); }
-      .dg-empleado-config-nombre { min-width:0; }
-      .dg-empleado-config-nombre strong { display:block; overflow:hidden; color:var(--dg-text); font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
-      .dg-empleado-config-nombre span { display:block; margin-top:2px; color:var(--dg-text-faint); font-size:11px; }
-      .dg-empleado-config-valores { overflow:hidden; color:var(--dg-text-dim); font-family:'JetBrains Mono',monospace; font-size:11px; text-overflow:ellipsis; white-space:nowrap; }
-      .dg-empleado-config-actions { display:flex; align-items:center; gap:4px; }
-      .dg-modal-sticky-actions { margin:13px -20px -20px; padding:12px 20px; border-top:1px solid rgba(var(--dg-line-rgb),.1); background:var(--dg-surface-2); }
 
       .dg-chev-open { transform: rotate(90deg); }
       /* Confirmación de que el espejo anterior se guardó. Entra con una
@@ -32289,41 +32398,6 @@ function Style() {
         .dg-totales { gap:8px; }
         .dg-total-card { min-width:calc(50% - 4px); }
         .dg-task-table-row { padding:14px 12px; font-size:15px; }
-        .dg-sueldo-semanas-form { max-height:50vh; }
-        .dg-sueldo-topbar > * { flex:1 1 auto; }
-        .dg-sueldo-resumen-head { align-items:center; }
-        .dg-sueldo-resumen-total strong { font-size:18px; }
-        .dg-sueldo-resumen-grid { grid-template-columns:1fr; }
-        .dg-sueldo-resumen-metricas, .dg-sueldo-resumen-oficina .dg-sueldo-resumen-metricas { grid-template-columns:repeat(2,minmax(0,1fr)); }
-        .dg-sueldo-resumen-card-total { grid-column:1/-1; }
-        .dg-sueldo-week-team-grid { grid-template-columns:repeat(2,minmax(0,1fr)); overflow:visible; }
-        .dg-sueldo-week-team-card { min-width:0; }
-        .dg-sueldo-week-team-card:last-child:nth-child(odd) { grid-column:1/-1; }
-        .dg-payroll-employee-head, .dg-payroll-employee-head-taller { grid-template-columns:minmax(0,1fr) auto; gap:9px; }
-        .dg-payroll-month-metrics, .dg-payroll-workshop-metrics { grid-column:1/-1; grid-row:2; grid-template-columns:repeat(2,minmax(0,1fr)); padding-top:8px; border-top:1px solid rgba(var(--dg-line-rgb),.07); }
-        .dg-payroll-month-total { grid-column:1/-1; }
-        .dg-payroll-actions { grid-column:2; grid-row:1; }
-        .dg-payroll-actions .dg-btn-primary { padding:8px 9px; font-size:0; }
-        .dg-payroll-actions .dg-btn-primary svg { margin:0; }
-        .dg-payroll-week-table { overflow:visible; }
-        .dg-payroll-week-header { display:none; }
-        .dg-payroll-week-row:not(.dg-payroll-week-header) { grid-template-columns:repeat(3,minmax(0,1fr)); min-width:0; gap:4px 8px; padding:9px 11px; }
-        .dg-payroll-week-row:not(.dg-payroll-week-header) > span { padding:3px 0; text-align:left; }
-        .dg-payroll-week-row:not(.dg-payroll-week-header) > span:first-child { grid-column:1/3; grid-row:1; }
-        .dg-payroll-week-row:not(.dg-payroll-week-header) > span:nth-child(5) { grid-column:3; grid-row:1; text-align:right; }
-        .dg-payroll-week-row:not(.dg-payroll-week-header) > span:nth-child(2) { grid-column:1; grid-row:2; }
-        .dg-payroll-week-row:not(.dg-payroll-week-header) > span:nth-child(3) { grid-column:2; grid-row:2; }
-        .dg-payroll-week-row:not(.dg-payroll-week-header) > span:nth-child(4) { grid-column:3; grid-row:2; }
-        .dg-payroll-mobile-label { display:block !important; margin-bottom:2px; }
-        .dg-workshop-weeks { grid-template-columns:repeat(2,minmax(0,1fr)); overflow:visible; }
-        .dg-workshop-week { min-width:0; border-bottom:1px solid rgba(var(--dg-line-rgb),.065); }
-        .dg-workshop-week:last-child:nth-child(odd) { grid-column:1/-1; }
-        .dg-payroll-deduction-line { align-items:flex-end; flex-direction:column; gap:3px; }
-        .dg-modal-empleados { max-width:100%; }
-        .dg-empleado-config-row { grid-template-columns:minmax(0,1fr) auto; }
-        .dg-empleado-config-valores { grid-column:1/-1; grid-row:2; white-space:normal; }
-        .dg-empleado-config-actions { grid-column:2; grid-row:1; }
-        .dg-modal-sticky-actions { margin:13px -16px -16px; padding:11px 16px; }
         .dg-form-row { flex-direction:column; }
         .dg-charts { flex-direction:column; }
         .dg-quote-grid { flex-direction:column; }
@@ -32332,11 +32406,6 @@ function Style() {
       }
       @media (max-width:420px) {
         .dg-field-grid { grid-template-columns:1fr; }
-        .dg-sueldo-resumen-head h2 { font-size:18px; }
-        .dg-sueldo-resumen-total strong { font-size:15px; }
-        .dg-sueldo-resumen-metricas, .dg-sueldo-resumen-oficina .dg-sueldo-resumen-metricas { grid-template-columns:1fr 1fr; }
-        .dg-sueldo-semana-preview { grid-template-columns:1fr; }
-        .dg-sueldo-semana-preview strong { text-align:left; }
         .dg-quick-buttons { grid-template-columns:1fr !important; }
         .dg-total-card { min-width:100%; }
       }
@@ -33265,7 +33334,6 @@ function Style() {
       .dg-app[data-theme="light"] .dg-periodo-on { color:var(--dg-accent-2) !important; }
       .dg-app[data-theme="light"] .dg-comision-banner { color:var(--dg-text); }
       .dg-app:not([data-theme="light"]) .dg-sector-tab-on { color:color-mix(in srgb, var(--sc, var(--dg-accent-2)) 70%, var(--dg-text)); }
-      .dg-app:not([data-theme="light"]) .dg-sueldo-resumen-card-total small { color:var(--dg-text); }
       .dg-app[data-theme="light"] .dg-badge { color:color-mix(in srgb, var(--bc) 78%, var(--dg-text)); }
       .dg-app[data-theme="light"] .dg-cal-pie > .dg-cal-pie-pagado span { color:#17604A; }
       .dg-app:not([data-theme="light"]) .dg-flag-nuevo { color:var(--dg-on-accent) !important; }
