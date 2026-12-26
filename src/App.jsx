@@ -10,7 +10,7 @@ import {
   Instagram, MessageCircle, UserPlus, Users, Filter, ExternalLink, BarChart3,
   Wrench, Package, CheckCircle2, XCircle, CircleDollarSign, ArrowLeft, Download, PackagePlus, ChevronRight, CalendarDays, MoreVertical, Sun, Moon, Phone, MapPin, Bell, BellOff, Bluetooth, AlertCircle, Camera, Search, Send, MessageSquare,
   Mic, NotebookPen, CalendarClock, Clock, Undo2, Scissors, Ruler, ImageDown,
-  Landmark, Receipt, PiggyBank, CalendarRange, LayoutList, ChevronUp, ChevronDown, ChevronLeft, GripVertical, Eye, WifiOff
+  Landmark, Receipt, PiggyBank, CalendarRange, LayoutList, ChevronUp, ChevronDown, ChevronLeft, GripVertical, Eye, WifiOff, ListChecks, AlarmClock, Lightbulb
 } from "lucide-react";
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid,
@@ -756,15 +756,16 @@ function conDiasDeSumados(plan, orden, hoyIso, estaTrabado = () => false) {
 // Las listas que se pueden sumar a un día de Pedidos Simples.
 const LISTAS_PARA_SUMAR = ["int_embalar", "esm_armar", "esm_cortar"];
 const esPestanaDeArmar = (id) => infoPestana(id)?.cola === "armar";
-// ===== VUELTAS E INTERIOR SOLOS A UN DÍA (11/12/2026) =========================
+// ===== LO QUE ENTRA SOLO A UN DÍA (11/12/2026, cambiado el 26/12/2026) =======
 // Facundo: lo que vuelve del grabador (o de la biseladora) esperaba 15 días en
 // «Esm. p/armar», una lista sin día. Ahora la app lo suma sola al primer día
 // de Simples con lugar: hasta 3 por día, pero los espejos de un mismo cliente
-// van juntos aunque pasen de 3. Lo del interior para embalar va al sábado.
-// Usa los mismos «sumados» que «Mandar a una lista». Si alguien lo saca de un
-// día a mano, la app no lo vuelve a poner (orden.autoNo).
+// van juntos aunque pasen de 3. Los esmerilados para cortar van al martes, así
+// el jueves están listos para llevar a grabar. Lo que quedó sin hacer de un
+// día que ya pasó sigue hoy. Lo de Interior ya no va solo al sábado: tiene su
+// lista aparte, sin día. Usa los mismos «sumados» que «Mandar a una lista». Si
+// alguien lo saca de un día a mano, la app no lo vuelve a poner (orden.autoNo).
 const TOPE_VUELTAS_DIA = 3;
-const SUMADOS_AUTOMATICOS = ["esm_armar", "int_embalar"];
 let ORDEN_FABRICA_LEIDO = false;
 function marcarOrdenFabricaLeido() { ORDEN_FABRICA_LEIDO = true; }
 // Ya llegaron los datos de la base (no la copia del teléfono, 18/12/2026). Lo
@@ -777,28 +778,38 @@ function claveClienteVuelta(p) {
   return c ? "c:" + c : "i:" + p?.id;
 }
 function fechaVuelta(p) { return String(p?.grabadoRegresoFecha || p?.biseladoRegresoFecha || p?.pedidoVerificadoFecha || p?.fecha || ""); }
-function sabadoDesde(iso) {
+function martesDesde(iso) {
   const [y, m, d] = iso.split("-").map(Number);
-  const f = new Date(y, m - 1, d);
-  while (f.getDay() !== 6) f.setDate(f.getDate() + 1);
-  return isoLocal(f);
+  return isoLocal(new Date(y, m - 1, d + ((9 - new Date(y, m - 1, d).getDay()) % 7)));
 }
 function repartoAutomaticoSumados(pedidos, orden, hoyIso, trabas = {}) {
   const primero = primerDiaTaller(hoyIso);
   const sumados = {};
-  Object.entries(orden?.sumados || {}).forEach(([k, l]) => { if ((k.split("|")[1] || "") >= hoyIso) sumados[k] = Array.isArray(l) ? [...l] : []; });
+  const deAntes = new Set();
+  let quitados = 0;
+  Object.entries(orden?.sumados || {}).forEach(([k, l]) => {
+    const [listaK, dia = ""] = k.split("|");
+    const items = Array.isArray(l) ? l.filter((x) => x && x.id) : [];
+    if (dia < hoyIso) { if (listaK === "simples") items.forEach((x) => deAntes.add(`${x.desde}|${x.id}`)); return; }
+    sumados[k] = items.filter((x) => !(x.auto && x.desde === "int_embalar"));
+    quitados += items.length - sumados[k].length;
+  });
   const no = new Set(orden?.autoNo || []);
   const fechaDe = new Map();
-  Object.entries(sumados).forEach(([k, l]) => { if (k.startsWith("simples|")) l.forEach((x) => { if (x && x.id) fechaDe.set(x.id, k.split("|")[1]); }); });
+  const vueltas = new Set(); // las que ya tienen día, para juntar las de un mismo cliente
+  const anotar = (x, fecha) => { fechaDe.set(x.id, fecha); if (x.desde === "esm_armar") vueltas.add(x.id); };
+  Object.entries(sumados).forEach(([k, l]) => { if (k.startsWith("simples|")) l.forEach((x) => anotar(x, k.split("|")[1])); });
   const vivos = (pedidos || []).filter((p) => p && p.id && p.estado !== "Cancelado" && p.estado !== "Sin pasar a fábrica" && !pedidoEstaListo(p));
   const candidatos = (desde) => vivos.filter((p) => pestanaTaller(p) === desde && !fechaDe.has(p.id) && !no.has(p.id));
   const agregados = [];
   const poner = (fecha, p, desde) => {
     const k = claveSumados("simples", fecha);
     sumados[k] = [...(sumados[k] || []), { id: p.id, desde, auto: true }];
-    fechaDe.set(p.id, fecha);
+    anotar({ id: p.id, desde }, fecha);
     agregados.push({ id: p.id, fecha, desde });
   };
+  // Lo que era de un día que ya pasó y no se hizo: hoy, esté trabado o no.
+  ["esm_cortar", "esm_armar"].forEach((desde) => candidatos(desde).filter((p) => deAntes.has(`${desde}|${p.id}`)).forEach((p) => poner(primero, p, desde)));
   const unidades = (p) => Math.max(1, Number(p.cant) || 1);
   const porId = new Map(vivos.map((p) => [p.id, p]));
   const usadoVueltas = (fecha) => (sumados[claveSumados("simples", fecha)] || [])
@@ -812,19 +823,19 @@ function repartoAutomaticoSumados(pedidos, orden, hoyIso, trabas = {}) {
     .forEach((p) => { const k = claveClienteVuelta(p); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
   grupos.forEach((lista, k) => {
     // Si otro espejo del mismo cliente ya tiene día (de hoy en adelante), va con él.
-    const hermano = vivos.find((q) => claveClienteVuelta(q) === k && fechaDe.has(q.id) && dias.includes(fechaDe.get(q.id)));
+    const hermano = vivos.find((q) => claveClienteVuelta(q) === k && vueltas.has(q.id) && dias.includes(fechaDe.get(q.id)));
     const tam = lista.reduce((t, p) => t + unidades(p), 0);
     const fecha = hermano ? fechaDe.get(hermano.id)
       : dias.find((f) => { const u = usadoVueltas(f); return u === 0 || u + tam <= TOPE_VUELTAS_DIA; });
     if (fecha) lista.forEach((p) => poner(fecha, p, "esm_armar"));
   });
-  // Interior para embalar: al sábado (hoy si es sábado).
-  const sabado = sabadoDesde(primero);
-  candidatos("int_embalar").forEach((p) => poner(sabado, p, "int_embalar"));
-  if (!agregados.length) return null;
-  return { sumados, agregados };
+  // Esmerilados para cortar: al martes (hoy, si es martes).
+  const martes = martesDesde(primero);
+  candidatos("esm_cortar").sort(ordenPorDefectoPlana).forEach((p) => poner(martes, p, "esm_cortar"));
+  if (!agregados.length && !quitados) return null;
+  return { sumados, agregados, quitados };
 }
-// ===== FIN VUELTAS E INTERIOR SOLOS A UN DÍA ==================================
+// ===== FIN LO QUE ENTRA SOLO A UN DÍA ========================================
 // En qué pestaña cae cada pedido.
 function pestanaTaller(pedido) {
   if (esperaEmbalajeInterior(pedido)) return "int_embalar";
@@ -2055,6 +2066,7 @@ function describirCambiosStock(antes, despues, textos) {
     const a = viejos.get(d.id);
     if (!a) { out.push({ accion: textos.nuevo, detalle: nombre(d) }); return; }
     if (a !== d && cambio(a, d, "cantidad")) out.push({ accion: textos.movio, detalle: `${nombre(d)}: ${a.cantidad ?? 0} → ${d.cantidad ?? 0}${d.unidad ? ` ${d.unidad}` : ""}` });
+    else if (a !== d && textos.conto && d.conteos?.[0]?.f !== a.conteos?.[0]?.f) out.push({ accion: textos.conto, detalle: `${nombre(d)}: ${d.cantidad ?? 0}${d.unidad ? ` ${d.unidad}` : ""}, igual que antes` });
   });
   const nuevos = new Set((despues || []).map((s) => s.id));
   (antes || []).forEach((a) => { if (!nuevos.has(a.id)) out.push({ accion: textos.borro, detalle: nombre(a) }); });
@@ -3188,7 +3200,7 @@ function App() {
   const persistStockEspejosAnotado = conRegistro(persistStockEspejos, () => stockEspejosRef.current,
     (a, b) => describirCambiosStock(a, b, { nuevo: "Cargó un espejo al stock", movio: "Movió el stock de espejos", borro: "Sacó un espejo del stock" }));
   const persistStockMaterialesAnotado = conRegistro(persistStockMateriales, () => stockMaterialesRef.current,
-    (a, b) => describirCambiosStock(a, b, { nuevo: "Cargó un material", movio: "Movió el stock de materiales", borro: "Borró un material" }));
+    (a, b) => describirCambiosStock(a, b, { nuevo: "Cargó un material", movio: "Movió el stock de materiales", conto: "Contó un material", borro: "Borró un material" }));
   const tituloDeTarea = (id) => {
     if (id === "auto-pendientes") return "Revisó lo pendiente de días anteriores";
     const todas = Object.values(tareasSector || {}).flatMap((x) => (Array.isArray(x) ? x : []));
@@ -9001,7 +9013,8 @@ function diasDelPlanTaller(pedidos, hoyIso) {
 // de demorados poder traer de vuelta espejos a las listas nuevas»). Los días
 // que vienen de SU lista (simples / esm. p/cortar / esm. p/armar). Un día
 // trabado solo lo ofrece al editor único, y entra como extra (arriba del cupo),
-// igual que «Sumar un espejo a este día».
+// igual que «Sumar un espejo a este día». La lista de hoy se le ofrece a todos,
+// aunque esté trabada (26/12/2026, Facundo: «dales la opción a todos»).
 function puedeVolverAUnDia(p) {
   return entraEnPlanTaller(p) && !esperaEmbalajeInterior(p) && LISTAS_CON_DIAS.includes(pestanaTaller(p));
 }
@@ -9009,10 +9022,11 @@ function diasParaTraerDemorado(p, hoyIso, trabas, puedeExtra, cuantos = 10) {
   if (!puedeVolverAUnDia(p)) return [];
   const lista = pestanaTaller(p);
   const dias = [];
-  let fecha = primerDiaTaller(hoyIso);
+  const primero = primerDiaTaller(hoyIso);
+  let fecha = primero;
   for (let i = 0; i < 40 && dias.length < cuantos; i++) {
     const trabado = (trabas || {})[claveTraba(lista, fecha)]?.estado === "trabada";
-    if (!trabado || puedeExtra) dias.push({ fecha, trabado });
+    if (!trabado || puedeExtra || fecha === primero) dias.push({ fecha, trabado });
     fecha = siguienteDiaTaller(fecha);
   }
   return dias;
@@ -10064,20 +10078,6 @@ function quedaTrabajoTaller(pedido) {
   porEmbalarPorDia(pedido).forEach((n) => { armados += n; });
   return unidadesPendientesTaller(pedido) - armados > 0;
 }
-// Los números del aviso de la mañana. "Sin hacer" ya NO es la fecha de entrega
-// vencida: ahora es lo que estaba en la lista de un día anterior y no se hizo.
-// Con listas de 10 por día, si cumplen el día no tiene que haber nada acá.
-function numerosDelDiaTaller(pedidos, hoyIso) {
-  let paraHoy = 0, sinHacer = 0;
-  ["simples", "esm_cortar", "esm_armar"].forEach((lista) => {
-    const plan = planTaller(pedidos, hoyIso, lista);
-    const hoy = diaDeHoyDelPlan(plan);
-    if (hoy) paraHoy += hoy.items.reduce((t, x) => t + x.unidades, 0);
-    plan.filter((d) => d.pasado).forEach((d) => { sinHacer += d.sinHacerU || 0; });
-  });
-  return { paraHoy, sinHacer };
-}
-
 // Los espejos de este pedido que están armados esperando el embalado,
 // contados por el día en que se armaron.
 function porEmbalarPorDia(pedido) {
@@ -19424,7 +19424,7 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
   );
 }
 
-function StockMaterialesPanel({ stock, onChange, canEdit, puedeBorrar = true }) {
+function StockMaterialesPanel({ stock, onChange, canEdit, puedeBorrar = true, session }) {
   const [nombre, setNombre] = useState("");
   const [categoria, setCategoria] = useState(MATERIAL_CATEGORIAS[0]);
   const [unidad, setUnidad] = useState("u");
@@ -19440,7 +19440,10 @@ function StockMaterialesPanel({ stock, onChange, canEdit, puedeBorrar = true }) 
     setNombre(""); setCantidad(""); setMinimo("");
     setAgregando(false);
   }
-  function update(id, patch) { onChange(stock.map((s) => (s.id === id ? { ...s, ...patch } : s))); }
+  // Anotar una cantidad vale como haberlo contado hoy (ver materialContado).
+  function update(id, patch) {
+    onChange(stock.map((s) => (s.id !== id ? s : "cantidad" in patch ? materialContado(s, patch.cantidad, isoLocal(new Date()), session?.nombre) : { ...s, ...patch })));
+  }
   function removeItem(id) { onChange(stock.filter((s) => s.id !== id)); }
   function cargarLista() {
     const existentes = new Set(stock.map((s) => s.nombre.toLowerCase()));
@@ -22593,7 +22596,518 @@ function ImprimirListasModal({ pedidos, ordenFabrica, hoyIso, copiaHoy, idsDemor
   );
 }
 
-function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeBorrar = true, session, onRegistrar, editorListas = "", trabasTaller = {}, onCambiarTrabas, auditoria = [], ordenFabrica = {}, onChangeOrdenFabrica }) {
+// ===== HOY, PASO A PASO (26/12/2026) =========================================
+// Facundo: «me gusta como está, pero también me interesa la idea del paso a
+// paso». El día del taller en el orden en que se trabaja: embalar lo de ayer,
+// los demorados, cortar, embalar Interior, contar insumos y armar. Los jueves,
+// además, llevar a grabar. Cada paso es una lista quieta: lo que se marca queda
+// en su lugar. «Todas las listas» es la pantalla de siempre.
+//
+// En qué paso está cada espejo del pedido. Con un solo espejo manda el pedido;
+// con varios, ninguno está antes de lo que dice el pedido (las unidades
+// guardadas pueden haber quedado atrasadas, ver esperaEmbalajeInterior).
+function espejosDelPedido(p) {
+  const cant = Math.max(1, Number(p?.cant) || 1);
+  if (cant === 1) return [{ i: 0, u: unidadesDePedido({ ...p, unidades: null })[0], pasos: pasosProduccionCompletados(p) }];
+  const minimo = pedidoEstaListo(p) ? PRODUCCION_PASOS.length : unidadPasosCompletados({ etapa: p?.produccionEtapa });
+  return unidadesDePedido(p).map((u, i) => {
+    const pasos = Math.max(minimo, unidadPasosCompletados(u));
+    if (pasos === unidadPasosCompletados(u)) return { i, u, pasos };
+    const alDia = { ...u, etapa: PRODUCCION_PASOS[pasos - 1].id };
+    PRODUCCION_PASOS.slice(0, pasos).forEach((x) => {
+      alDia[x.fechaCampo] = alDia[x.fechaCampo] || p[x.fechaCampo] || "";
+      alDia[x.responsableCampo] = alDia[x.responsableCampo] || p[x.responsableCampo] || "";
+    });
+    return { i, u: alDia, pasos };
+  });
+}
+// Un esmerilado que quedó cortado entero va al grabador, se marque de a uno o
+// todos juntos.
+function trasCortar(p, nuevo, pasoId) {
+  return pasoId === "cortado" && nuevo.produccionEtapa === "cortado" && pedidoProcesoTaller(p) === "esmerilados"
+    ? { ...nuevo, estado: "Mandar a grabar" } : nuevo;
+}
+// Un espejo del pedido llega hasta «pasoId». Si se había salteado un paso
+// (armar uno que nadie marcó cortado), quedan anotados los dos juntos.
+function avanzarEspejo(p, pasoId, indices, quien, ahora) {
+  const destino = PRODUCCION_PASOS.findIndex((x) => x.id === pasoId) + 1;
+  const todos = espejosDelPedido(p);
+  const elegido = todos.filter((e) => (!indices || indices.includes(e.i)) && e.pasos < destino)
+    .sort((a, b) => b.pasos - a.pasos || a.i - b.i)[0];
+  if (!elegido) return { pedido: p, pasos: [] };
+  const pasos = PRODUCCION_PASOS.slice(elegido.pasos, destino);
+  const campos = { etapa: pasoId };
+  pasos.forEach((x) => { campos[x.fechaCampo] = ahora; campos[x.responsableCampo] = quien; });
+  const base = {
+    ...p,
+    estado: p.estado === "Pasado a fábrica" ? "Verificado" : p.estado,
+    vistoFabrica: p.vistoFabrica || ahora, vistoFabricaPor: p.vistoFabricaPor || quien,
+  };
+  const unidades = todos.map((e) => (e.i === elegido.i ? { ...e.u, ...campos } : e.u));
+  if (todos.length > 1) return { pedido: trasCortar(p, sincronizarPedidoConUnidades(base, unidades, ahora), pasoId), pasos };
+  const { etapa, ...fechas } = campos;
+  const nuevo = { ...base, ...fechas, produccionEtapa: etapa, ...(Array.isArray(p.unidades) ? { unidades } : {}) };
+  if (pasoId !== "embalado") return { pedido: trasCortar(p, nuevo, pasoId), pasos };
+  return {
+    pedido: { ...nuevo, estado: "Espejo listo", produccionListaFecha: ahora, clienteAvisado: false, clienteAvisadoFecha: "", envioConfirmado: false, envioConfirmadoFecha: "" },
+    pasos,
+  };
+}
+// Qué espejos del pedido son de la lista de un día: los que le tocan si está
+// dividido en días; si no, todos menos los que ya estaban armados de antes (lo
+// que se hizo antes de su día sigue en su lista, tildado).
+function espejosDeLaFila(p, fila, fecha) {
+  const todos = espejosDelPedido(p);
+  const parte = parteDelDiaReparto(p, fecha);
+  if (parte) return todos.filter((e) => parte.espejos.includes(e.i));
+  const deHoy = todos.filter((e) => e.pasos < 2 || diaLocalDe(e.u?.produccionArmadoFecha) >= fecha);
+  if (!deHoy.length) return diaPuesto(p) === fecha ? todos : [];
+  if (!(fila?.partes > 1)) return deHoy;
+  const faltan = deHoy.filter((e) => e.pasos < 2).slice(0, fila.unidades);
+  return deHoy.filter((e) => e.pasos >= 2 || faltan.includes(e));
+}
+function hechosDeLaFila(p, fila) {
+  if (fila.pasoId === "grabado") return pedidoListaFabrica(p) === "mandar_grabar" ? 0 : fila.total;
+  const n = PRODUCCION_PASOS.findIndex((x) => x.id === fila.pasoId) + 1;
+  return espejosDelPedido(p).filter((e) => fila.indices.includes(e.i) && e.pasos >= n).length;
+}
+function filaDelPaso(p, pasoId, espejos) {
+  const anulado = p.estado === "Cancelado" || p.estado === "Sin pasar a fábrica";
+  const fila = { clave: p.id, pedido: p, pasoId, letra: LETRA_PASO[pasoId] || "G", indices: espejos.map((e) => e.i), total: anulado ? 0 : espejos.length, anulado };
+  fila.hechos = anulado ? 0 : hechosDeLaFila(p, fila);
+  const enSuMano = pasoId === "grabado" || (pedidoListaFabrica(p) === "armar"
+    && (pasoId === "cortado" || grupoListaArmar(p) !== "esmerilados_cortar")
+    && (pasoId !== "embalado" || espejos.some((e) => e.pasos === 2)));
+  fila.puede = fila.hechos < fila.total && enSuMano;
+  return fila;
+}
+// ¿Tocar una casilla ya marcada la puede desmarcar? Solo si lo último que se le
+// hizo al pedido fue eso (ver «Volver un paso»).
+function filaSePuedeVolver(fila) {
+  if (!fila.hechos) return false;
+  const previo = volverUnPaso(fila.pedido);
+  return previo !== fila.pedido && hechosDeLaFila(previo, fila) < fila.hechos;
+}
+function idsEnOtroDia(plan, fecha) {
+  const ids = new Set();
+  (plan || []).forEach((d) => { if (d.fecha !== fecha) [...(d.items || []), ...(d.porEmbalar || [])].forEach((x) => ids.add(x.pedido.id)); });
+  return ids;
+}
+// Un demorado pasa a la lista de un día. Si el pedido está dividido en días,
+// solo pasan los espejos que quedaron sin hacer: los otros días no se tocan.
+function traidoAlDia(p, dia, quien, extra, primero) {
+  const r = repartoTaller(p);
+  if (!r) return { ...p, diaTaller: dia, diaTallerPor: quien, diaTallerExtra: extra, diaPlan: "", repartoDias: [], repartoHechosAntes: 0 };
+  const falta = (i) => espejosDelPedido(p)[i].pasos < 2;
+  const deAntes = r.dias.filter((d) => d.dia < primero && d.espejos.some(falta));
+  const origen = deAntes.length ? deAntes : r.dias.filter((d) => d.dia !== dia && d.espejos.some(falta)).slice(0, 1);
+  const porDia = new Map();
+  r.dias.forEach((d) => d.espejos.forEach((i) => {
+    const va = origen.includes(d) && falta(i) ? dia : d.dia;
+    porDia.set(va, [...(porDia.get(va) || []), i]);
+  }));
+  return { ...p, repartoDias: [...porDia].sort((a, b) => a[0].localeCompare(b[0])).map(([d, espejos]) => ({ dia: d, n: espejos.length, espejos })) };
+}
+// El día (de `desde` en adelante) al que está sumado un espejo de otra lista.
+function diaSumadoDe(orden, id, desde) {
+  return Object.entries(orden?.sumados || {})
+    .filter(([k, l]) => k.startsWith("simples|") && k.split("|")[1] >= desde && Array.isArray(l) && l.some((x) => x.id === id))
+    .map(([k]) => k.split("|")[1]).sort()[0] || "";
+}
+// Pasa un espejo de otra lista a un día, y lo saca del otro en el que estaba.
+function sumadoAlDia(orden, id, desde, dia, hoyIso) {
+  const sumados = {};
+  Object.entries(orden?.sumados || {}).forEach(([k, l]) => { if ((k.split("|")[1] || "") >= hoyIso && Array.isArray(l)) sumados[k] = l.filter((x) => x.id !== id); });
+  const clave = claveSumados("simples", dia);
+  return { ...orden, sumados: { ...sumados, [clave]: [...(sumados[clave] || []), { id, desde }] } };
+}
+// Los demorados que se sumaron hoy, con el día del que eran: así siguen en la
+// lista de Demorados, ya resueltos («orden-fabrica».demoradosHoy).
+function conDemoradoDeHoy(orden, id, era, fecha) {
+  const previos = orden?.demoradosHoy?.fecha === fecha && Array.isArray(orden.demoradosHoy.items) ? orden.demoradosHoy.items : [];
+  return { ...orden, demoradosHoy: { fecha, items: [...previos.filter((x) => x.id !== id), { id, era: era || previos.find((x) => x.id === id)?.era || "" }] } };
+}
+// Qué insumos se cuentan cada día (de la hoja del taller): lunes espejo,
+// aluminio y LED; martes transformadores, touch y paneles; miércoles módulos,
+// parlantes, sellador y alcohol; jueves lo de embalar; viernes pitones y
+// tarugos. El sábado, lo que quedó sin contar en la semana. Lo que se cargue
+// nuevo y no se reconozca por el nombre va con su categoría.
+const DIAS_DE_CONTEO = [
+  [2, /transformador|fuente|touch|sensor|desempan/],
+  [1, /\bled\b/],
+  [3, /modulo|parlante|bluetooth|sellador|silicona|alcohol/],
+  [4, /film|cinta|carton|madera|telgopor|burbuja|stretch/],
+  [5, /piton|tarugo|tornillo/],
+  [1, /espejo|plancha|vidrio|aluminio|perfil/],
+];
+const DIA_CONTEO_CATEGORIA = { "Vidrio": 1, "Perfilería": 1, "Iluminación": 1, "Electrónica": 2, "Químicos": 3, "Embalaje": 4 };
+function diaDeConteo(m) {
+  const nombre = textoComparable(m?.nombre);
+  return (DIAS_DE_CONTEO.find(([, r]) => r.test(nombre)) || [DIA_CONTEO_CATEGORIA[m?.categoria] || 5])[0];
+}
+function insumosDelDia(materiales, fecha) {
+  const dia = new Date(`${fecha}T12:00:00`).getDay();
+  const lunes = lunesDeLaSemana(fecha);
+  const contado = (m, desde, hasta) => (m.conteos || []).some((c) => c.f >= desde && c.f <= hasta);
+  return (materiales || []).filter((m) => m && m.nombre && (dia === 6
+    ? contado(m, fecha, fecha) || !contado(m, lunes, fecha)
+    : diaDeConteo(m) === dia));
+}
+// Contar un insumo: la cantidad nueva, quién la contó y cuánto había. Uno por
+// día (si lo corrigen, vale el último) y se guardan los últimos 8.
+function materialContado(m, n, fecha, quien) {
+  const previos = Array.isArray(m.conteos) ? m.conteos : [];
+  const deHoy = previos.find((c) => c.f === fecha);
+  const antes = deHoy ? deHoy.antes : (previos.length || Number(m.cantidad)) ? Number(m.cantidad) || 0 : null;
+  return { ...m, cantidad: n, conteos: [{ f: fecha, n, antes, por: quien || "" }, ...previos.filter((c) => c.f !== fecha)].slice(0, 8) };
+}
+// Los pasos de un día, cada uno con sus filas. `copia`: la foto de la lista del
+// día, para que nada cambie de lugar (ver listaQuietaDelDia).
+function pasosDelDiaTaller({ pedidos, hoyIso, orden, copia, materiales, demorados }) {
+  const fecha = primerDiaTaller(hoyIso); // el domingo se ve lo del lunes
+  const porId = new Map((pedidos || []).map((p) => [p.id, p]));
+  const enFabrica = (p) => !!p && p.estado !== "Cancelado" && p.estado !== "Sin pasar a fábrica";
+  // Los que tienen algo para hacer, y los que se terminaron hoy.
+  const vigentes = (pedidos || []).filter((p) => enFabrica(p) && (!pedidoEstaListo(p) || [p.produccionListaFecha, p.produccionEmbaladoFecha].some((f) => diaLocalDe(f) === hoyIso)));
+  const hoy = (e, campo) => diaLocalDe(e.u?.[campo]) === hoyIso;
+  const paso = (id, grupos) => {
+    const filas = grupos.flatMap((g) => g.filas);
+    return { id, grupos: grupos.filter((g) => g.filas.length), filas, total: filas.reduce((t, f) => t + f.total, 0), hecho: filas.reduce((t, f) => t + f.hechos, 0) };
+  };
+
+  // Embalar: lo armado antes de hoy (el pegamento seca de noche) y lo de eso
+  // que ya embalaron hoy. Lo de Interior va en su propio paso.
+  const paraEmbalar = (p) => espejosDelPedido(p).filter((e) => diaLocalDe(e.u?.produccionArmadoFecha) < hoyIso
+    && (e.pasos === 2 || (e.pasos > 2 && hoy(e, "produccionEmbaladoFecha"))));
+  const deAyer = vigentes.filter((p) => !esEnvioInterior(p) && (entraEnPlanTaller(p) || pedidoEstaListo(p)) && paraEmbalar(p).length).sort(ordenQuietoTaller);
+  const saleHoy = (p) => !!fechaEnvioOListo(p) && fechaEnvioOListo(p) <= fecha;
+  const embalar = (lista) => lista.map((p) => filaDelPaso(p, "embalado", paraEmbalar(p)));
+  const salen = embalar(deAyer.filter(saleHoy));
+  const pasoEmbalar = paso("embalar", [
+    { id: "salen", titulo: fecha === hoyIso ? "Salen hoy" : "Salen el lunes", urgente: true, filas: salen },
+    { id: "resto", titulo: salen.length ? "Los demás" : "", filas: embalar(deAyer.filter((p) => !saleHoy(p))) },
+  ]);
+
+  // Interior: no va a ningún día. Primero el que hace más que espera.
+  const armadoEl = (p) => espejosDelPedido(p).map((e) => diaLocalDe(e.u?.produccionArmadoFecha)).filter(Boolean).sort()[0] || "";
+  const interior = vigentes.filter((p) => esEnvioInterior(p) && (esperaEmbalajeInterior(p) || pedidoEstaListo(p)) && paraEmbalar(p).length)
+    .sort((a, b) => armadoEl(a).localeCompare(armadoEl(b)) || (Number(a.orden) || 0) - (Number(b.orden) || 0));
+  const pasoInterior = paso("interior", [{ id: "interior", titulo: "", filas: aplicarOrdenGuardado(interior, orden?.listas?.int_embalar).map((p) => {
+    const desde = armadoEl(p);
+    const dias = desde ? Math.round((new Date(`${hoyIso}T12:00:00`) - new Date(`${desde}T12:00:00`)) / 86400000) : null;
+    return { ...filaDelPaso(p, "embalado", paraEmbalar(p)), dias };
+  }) }]);
+
+  // Cortar y armar: la lista del día, más lo que la app o alguien sumó de otras
+  // listas (los esmerilados para cortar y lo que volvió de grabar o biselar).
+  const plan = planTaller(pedidos, hoyIso, "simples");
+  const quieta = listaQuietaDelDia(copia, diaDeHoyDelPlan(plan), pedidos, [], idsEnOtroDia(plan, fecha)) || [];
+  const delDia = quieta.map((x) => ({ p: x.pedido, espejos: espejosDeLaFila(x.pedido, x, fecha) }))
+    .filter((x) => x.espejos.length && pedidoProcesoTaller(x.p) === "simples");
+  const sumadosDe = (desde) => sumadosDelDia(orden, "simples", fecha).filter((x) => x.desde === desde).map((x) => porId.get(x.id)).filter(enFabrica);
+  const esmerilados = sumadosDe("esm_cortar").filter((p) => pedidoProcesoTaller(p) === "esmerilados");
+  const pasoCortar = paso("cortar", [
+    { id: "simples", titulo: esmerilados.length ? "Simples" : "", filas: delDia.map((x) => filaDelPaso(x.p, "cortado", x.espejos)) },
+    { id: "esmerilados", titulo: "Esmerilados", filas: esmerilados.map((p) => filaDelPaso(p, "cortado", espejosDelPedido(p))) },
+  ]);
+  const vueltas = sumadosDe("esm_armar")
+    .filter((p) => pestanaTaller(p) === "esm_armar" || esperaEmbalajeInterior(p) || pedidoEstaListo(p))
+    .map((p) => ({ p, espejos: espejosDeLaFila(p, null, fecha) })).filter((x) => x.espejos.length);
+  const biselados = vueltas.filter((x) => pedidoProcesoTaller(x.p) === "biselados").length;
+  const pasoArmar = paso("armar", [
+    { id: "simples", titulo: vueltas.length ? "Simples" : "", filas: delDia.map((x) => filaDelPaso(x.p, "armado", x.espejos)) },
+    { id: "vueltas", titulo: !biselados ? "Volvieron de grabar" : biselados === vueltas.length ? "Biselados" : "Esmerilados y biselados", filas: vueltas.map((x) => filaDelPaso(x.p, "armado", x.espejos)) },
+  ]);
+
+  // Llevar a grabar: los jueves. Otro día, solo si quedó algo del jueves
+  // pasado o si se llevaron algo hoy.
+  const jueves = isoLocal(sumarDias(new Date(`${fecha}T12:00:00`), -((new Date(`${fecha}T12:00:00`).getDay() + 3) % 7)));
+  const fueHoy = (p) => pedidoListaFabrica(p) !== "mandar_grabar" && diaLocalDe(p.grabadoEnviadoFecha) === hoyIso;
+  const aGrabar = aplicarOrdenGuardado(vigentes.filter((p) => pedidoListaFabrica(p) === "mandar_grabar" || fueHoy(p)).sort(ordenPorDefectoPlana), orden?.listas?.mandar_grabar);
+  const hayGrabar = jueves === fecha || aGrabar.some((p) => fueHoy(p) || (diaLocalDe(p.produccionCortadoFecha) || String(p.fecha || "").slice(0, 10)) <= jueves);
+  const pasoGrabar = paso("grabar", [{ id: "grabar", titulo: "", filas: aGrabar.map((p) => filaDelPaso(p, "grabado", espejosDelPedido(p))) }]);
+
+  // Demorados: lo de un día que ya pasó y lo marcado a mano. Lo que hoy se sumó
+  // a la lista, o ya se armó, queda a la vista como resuelto.
+  const enLaLista = new Set([...delDia, ...vueltas].map((x) => x.p.id));
+  const anotados = new Map((orden?.demoradosHoy?.fecha === fecha ? orden.demoradosHoy.items || [] : []).map((x) => [x.id, x.era || ""]));
+  const era = new Map();
+  (demorados || demoradosDelTaller(pedidos, hoyIso)).forEach((x) => {
+    const p = x.pedido;
+    const suDia = x.lista === "esm_armar" ? diaSumadoDe(orden, p.id, fecha) : p.diaTaller || "";
+    if (!x.sinHacerDesde && !enLaLista.has(p.id) && suDia > fecha) return; // ya le pusieron otro día
+    era.set(p.id, x.sinHacerDesde || anotados.get(p.id) || "");
+  });
+  anotados.forEach((dia, id) => { if (!era.has(id) && enFabrica(porId.get(id))) era.set(id, dia); });
+  vigentes.forEach((p) => {
+    if (era.has(p.id) || pedidoProcesoTaller(p) !== "simples") return;
+    const armado = (i) => { const e = espejosDelPedido(p)[i]; return !!e && e.pasos >= 2 && hoy(e, "produccionArmadoFecha"); };
+    if (!espejosDelPedido(p).some((e) => armado(e.i))) return;
+    const r = repartoTaller(p);
+    const dia = r ? r.dias.find((d) => d.dia < fecha && d.espejos.some(armado))?.dia || "" : diaPuesto(p);
+    if (dia && dia < fecha) era.set(p.id, dia);
+    else if (p.demorado && enLaLista.has(p.id)) era.set(p.id, "");
+  });
+  const filasDemorados = [...era].map(([id, dia]) => {
+    const p = porId.get(id);
+    // Dividido en días: puede tener lo de hoy en la lista y lo de antes no.
+    const r = repartoTaller(p);
+    const deAntes = r ? r.dias.filter((d) => d.dia < fecha).flatMap((d) => d.espejos) : [];
+    const enLista = enLaLista.has(id) && !deAntes.some((i) => espejosDelPedido(p)[i]?.pasos < 2);
+    const suyos = !r ? null : enLista ? parteDelDiaReparto(p, fecha)?.espejos || [] : deAntes;
+    const espejos = espejosDelPedido(p).filter((e) => (!suyos || suyos.includes(e.i)) && (e.pasos < 2 || diaLocalDe(e.u?.produccionArmadoFecha) >= hoyIso));
+    const armados = espejos.filter((e) => e.pasos >= 2).length;
+    const casillas = PRODUCCION_PASOS.map((x, k) => {
+      const f = filaDelPaso(p, x.id, espejos);
+      return { ...f, puede: f.puede && espejos.some((e) => e.pasos === k) };
+    });
+    return { clave: id, pedido: p, era: dia, enLista, casillas, total: espejos.length, hechos: enLista ? espejos.length : armados, puedeSumar: !enLista && armados < espejos.length && puedeVolverAUnDia(p) };
+  }).filter((f) => f.total)
+    .sort((a, b) => (a.era || "9999").localeCompare(b.era || "9999") || ordenQuietoTaller(a.pedido, b.pedido));
+  const pasoDemorados = paso("demorados", [{ id: "demorados", titulo: "", filas: filasDemorados }]);
+
+  const pasoInsumos = paso("insumos", [{ id: "insumos", titulo: "", filas: insumosDelDia(materiales, fecha).map((m) => {
+    const conteo = (m.conteos || []).find((c) => c.f === hoyIso || c.f === fecha) || null;
+    return { clave: m.id, material: m, conteo, total: 1, hechos: conteo ? 1 : 0 };
+  }) }]);
+
+  // Para el aviso de la mañana: cada espejo de hoy una sola vez, y lo que quedó
+  // sin hacer de otros días.
+  const faltan = new Map();
+  [...pasoCortar.filas, ...pasoArmar.filas].forEach((f) => faltan.set(f.clave, Math.max(faltan.get(f.clave) || 0, f.total - f.hechos)));
+  return {
+    fecha, esHoy: fecha === hoyIso,
+    pasos: [pasoEmbalar, pasoDemorados, pasoCortar, ...(hayGrabar ? [pasoGrabar] : []), pasoInterior, pasoInsumos, pasoArmar],
+    ids: quieta.map((x) => x.pedido.id),
+    paraHoy: [...faltan.values()].reduce((t, n) => t + n, 0),
+    sinHacer: filasDemorados.filter((f) => f.era).reduce((t, f) => t + f.total - f.hechos, 0),
+  };
+}
+function CajonInterior(props) {
+  return <svg {...props} viewBox="0 0 26 26" aria-hidden="true"><rect x="2" y="4" width="22" height="18" rx="1.5" fill="none" stroke="currentColor" strokeWidth="2.1" /><path d="M2 10h22M2 16h22M9 4v18M17 4v18" stroke="currentColor" strokeWidth="1.5" /></svg>;
+}
+const PASOS_DEL_DIA = {
+  embalar: { nombre: "Embalar lo de ayer", corto: "Embalar", Icono: Package, vacio: "Nada para embalar." },
+  demorados: { nombre: "Demorados", Icono: AlarmClock, palabra: "Hay", vacio: "No hay demorados." },
+  cortar: { nombre: "Cortar", Icono: Scissors, vacio: "Nada para cortar." },
+  grabar: { nombre: "Llevar a grabar", corto: "Grabar", Icono: Truck, vacio: "Nada para llevar a grabar." },
+  interior: { nombre: "Embalar Interior", corto: "Interior", Icono: CajonInterior, vacio: "Nada de Interior para embalar." },
+  insumos: { nombre: "Contar insumos", corto: "Insumos", Icono: ClipboardList, vacio: "Nada para contar." },
+  armar: { nombre: "Armar", Icono: Lightbulb, vacio: "Nada para armar." },
+};
+// La casilla: un toque marca (con varios espejos, de a uno). Tocar una ya
+// marcada la desmarca, si fue lo último que se le hizo.
+function CajaDelPaso({ fila: f, canEdit, onMarcar, onDeshacer }) {
+  const llena = f.total > 0 && f.hechos >= f.total;
+  const volver = canEdit && llena && filaSePuedeVolver(f);
+  const nombre = f.pasoId === "grabado" ? "Llevado a grabar" : PRODUCCION_PASOS.find((x) => x.id === f.pasoId)?.label;
+  return (
+    <button type="button" className={`dg-fpaso-caja ${f.total > 1 ? "dg-fpaso-caja-varios" : ""} ${llena ? "dg-fpaso-caja-on" : f.hechos > 0 ? "dg-fpaso-caja-medio" : f.puede ? "" : "dg-fpaso-caja-no"}`}
+      disabled={!canEdit || !(f.puede || volver)} aria-pressed={llena} onClick={() => (llena ? onDeshacer(f) : onMarcar(f))}
+      aria-label={`${nombre} · #${f.pedido.orden} ${f.pedido.cliente || ""}${f.total > 1 ? `, ${f.hechos} de ${f.total}` : ""}`}>
+      {f.letra}{f.total > 1 && <small>{f.hechos}/{f.total}</small>}
+    </button>
+  );
+}
+function DetalleDelPaso({ fila: f, paso }) {
+  const p = f.pedido;
+  // En un simple, lo escrito en «grabado» es una observación.
+  const detalle = detalleFabrica(p);
+  const esGrabado = pedidoProcesoTaller(p) !== "simples";
+  const chips = paso === "armar" ? [
+    ...(pedidoProcesoTaller(p) === "biselados" ? [biseladoPrearmado(p) ? "Biselado prearmado" : "Biselado"] : []),
+    ...funcionesDetalladas(p).map((x) => x.t),
+  ] : paso === "cortar" && p.pulido === "Sí" ? ["Pulido"] : [];
+  if (detalle && esGrabado && ["cortar", "armar", "grabar"].includes(paso)) chips.push(medidaGrabado({ grabado: detalle }));
+  const avisos = paso === "demorados" ? [] : [
+    ...(pedidoEstaListo(p) ? [] : cambiosParaElTaller(p)).map((t) => ({ t: `Cambió: ${t}`, cambio: true })),
+    ...[aclaracionDe(p, "aclaracionTaller"), esGrabado ? "" : detalle].filter(Boolean).map((t) => ({ t })),
+  ];
+  const tono = String(p.tono || "").trim();
+  return (
+    <div className={`dg-fpaso-que ${avisos.length ? "dg-fpaso-que-larga" : ""}`}>
+      {f.anulado && <span className="dg-fpaso-cuando">{p.estado === "Cancelado" ? "Cancelado" : "Volvió a Ventas"}</span>}
+      {paso === "armar" && (sinLuzTaller(p) ? <span className="dg-fpaso-tono">Sin luz</span>
+        : tono ? <span className="dg-fpaso-tono"><i style={{ background: COLOR_TONO[tono] || "var(--dg-text-dim)" }} />{tono}</span>
+        : <span className="dg-fpaso-cuando">Falta el tono</span>)}
+      {paso === "demorados" && <span className="dg-fpaso-cuando">{f.era ? `Era del ${diaCortoTaller(f.era)}` : "Marcado demorado"}</span>}
+      {paso === "interior" && (p.esperandoMadera ? <span className="dg-fpaso-cuando">Falta madera</span>
+        : f.dias > 0 && <span className={`dg-fpaso-cuando ${f.dias > 9 ? "" : "dg-fpaso-cuando-bien"}`}>Hace {f.dias} {f.dias === 1 ? "día" : "días"}</span>)}
+      {chips.map((t) => <span className="dg-fpaso-chip" key={t}>{t}</span>)}
+      {avisos.map((a) => <div className={`dg-fpaso-nota ${a.cambio ? "dg-fpaso-nota-cambio" : ""}`} key={a.t}>{a.t}</div>)}
+      {["cortar", "armar", "grabar"].includes(paso) && <VerPlanos pedido={p} />}
+    </div>
+  );
+}
+// Un renglón. Tocarlo (fuera de la casilla) abre abajo la tarjeta de siempre.
+function FilaDelPaso({ fila: f, paso, esHoy, canEdit, abierta, onAbrir, onMarcar, onDeshacer, onSumar, tarjeta }) {
+  const p = f.pedido;
+  const d = diametroDe(p);
+  const cant = (f.casillas ? f.casillas[0] : f).indices.length;
+  const quien = (
+    <button type="button" className="dg-fpaso-quien" onClick={onAbrir} aria-expanded={abierta} disabled={f.anulado}>
+      <small>#{p.orden}{esUrgente(p) && <span className="dg-pedido-flag">{p.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}</small>{p.cliente || "Sin nombre"}
+    </button>
+  );
+  const que = <DetalleDelPaso fila={f} paso={paso} />;
+  return (
+    <>
+      <div className={`dg-fpaso dg-fpaso-${paso} ${!f.casillas && (f.anulado || f.hechos >= f.total) ? "dg-fpaso-hecha" : ""} ${abierta ? "dg-fpaso-abierta" : ""} ${f.anulado ? "dg-fpaso-anulada" : ""}`}
+        onClick={(ev) => { if (!ev.target.closest("button, a, input, select")) onAbrir(); }}>
+        {f.casillas
+          ? <div className="dg-fpaso-cajas">{f.casillas.map((c) => <CajaDelPaso key={c.pasoId} fila={c} canEdit={canEdit} onMarcar={onMarcar} onDeshacer={onDeshacer} />)}</div>
+          : f.anulado ? <span className="dg-fpaso-caja dg-fpaso-caja-no" aria-hidden="true">–</span>
+          : <CajaDelPaso fila={f} canEdit={canEdit} onMarcar={onMarcar} onDeshacer={onDeshacer} />}
+        <div className="dg-fpaso-med">
+          <span className="dg-fpaso-forma"><FormaDibujo pedido={p} /></span>
+          <div><b>{d ? `Ø ${d}` : medidaEspejo(p, { cm: false }) || "Sin medida"}{cant > 1 && <i>{cant}u.</i>}</b><span>{d ? "Circular" : p.forma || "—"}</span></div>
+        </div>
+        <div className="dg-fpaso-info">
+          {paso === "armar" ? <>{que}{quien}</> : <>{quien}{que}</>}
+          <div className="dg-fpaso-sale">
+            {paso === "demorados"
+              ? f.enLista ? <span className="dg-fpaso-ok"><Check size={16} /> En la lista {esHoy ? "de hoy" : "del lunes"}</span>
+                : f.puedeSumar && canEdit ? <button type="button" className="dg-fpaso-btn" onClick={() => onSumar(f)}><Plus size={16} /> Sumar {esHoy ? "a hoy" : "al lunes"}</button>
+                : f.hechos >= f.total && <span className="dg-fpaso-ok"><Check size={16} /> Armado hoy</span>
+              : !["interior", "grabar"].includes(paso) && <EtiquetaEmbalaje pedido={p} />}
+          </div>
+        </div>
+      </div>
+      {abierta && <div className="dg-fpaso-tarjeta">{tarjeta()}</div>}
+    </>
+  );
+}
+function FilaDeInsumo({ fila: f, canEdit, onContar }) {
+  const contado = f.conteo ? String(f.conteo.n) : "";
+  const [texto, setTexto] = useState(contado);
+  useEffect(() => { setTexto(contado); }, [contado]);
+  function guardar() {
+    const n = Number(texto.trim().replace(",", "."));
+    if (!texto.trim() || !Number.isFinite(n) || n < 0) setTexto(contado);
+    else if (String(n) !== contado) onContar(f.material.id, n);
+  }
+  const nunca = f.conteo ? f.conteo.antes == null : !Number(f.material.cantidad) && !(f.material.conteos || []).length;
+  return (
+    <div className="dg-fpaso dg-fpaso-insumo">
+      <div><strong>{f.material.nombre}</strong><small>{!nunca ? `Antes había ${f.conteo ? f.conteo.antes : Number(f.material.cantidad) || 0}` : f.conteo ? "Primera vez que se cuenta" : "Sin contar todavía"}</small></div>
+      <label className={`dg-fpaso-cuenta ${f.conteo ? "dg-fpaso-cuenta-on" : ""}`}>
+        <input value={texto} inputMode="decimal" disabled={!canEdit} aria-label={`Cuántos hay: ${f.material.nombre}`}
+          onChange={(e) => setTexto(e.target.value.replace(/[^\d.,]/g, ""))} onBlur={guardar} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+        <span>{f.material.unidad || "u"}</span>
+      </label>
+    </div>
+  );
+}
+function HoyPasoAPaso({ dia, hoyIso, canEdit, onMarcar, onDeshacer, onSumar, onLlevar, onContar, onVerCortes, onImprimir, renderTarjeta, hojaDelDia, hojaRemito }) {
+  // Abre en lo primero que falta. Una vez elegido el paso, solo cambia si lo
+  // tocan: terminar una lista no la saca de la vista.
+  const [elegido, setElegido] = useState({ fecha: "", id: "" });
+  const [abierta, setAbierta] = useState("");
+  const falta = (p) => p.hecho < p.total;
+  const porDefecto = (["embalar", "cortar", "armar"].map((id) => dia.pasos.find((p) => p.id === id)).find(falta) || dia.pasos.find(falta) || dia.pasos[dia.pasos.length - 1]).id;
+  useEffect(() => { if (DATOS_FRESCOS && elegido.fecha !== dia.fecha) setElegido({ fecha: dia.fecha, id: porDefecto }); });
+  const actual = dia.pasos.find((p) => elegido.fecha === dia.fecha && p.id === elegido.id) || dia.pasos.find((p) => p.id === porDefecto);
+  const info = PASOS_DEL_DIA[actual.id];
+  const espejos = (n) => `${n} espejo${n === 1 ? "" : "s"}`;
+  const porLlevar = actual.id === "grabar" ? actual.filas.filter((f) => f.puede) : [];
+  const uPorLlevar = porLlevar.reduce((t, f) => t + f.total, 0);
+  return (
+    <>
+      <section className="dg-camino">
+        <div className="dg-camino-cab">
+          <h3>{nombreDiaTaller(dia.fecha, hoyIso).replace(/^(Hoy|Mañana) · /, "")}</h3>
+          <button type="button" className="dg-btn-ghost" onClick={onImprimir}><Printer size={15} /> Imprimir listas</button>
+        </div>
+        <div className="dg-camino-pasos" role="tablist" aria-label="Los pasos del día" style={{ "--n": dia.pasos.length, "--nc": dia.pasos.length > 6 ? 4 : 3 }}>
+          {dia.pasos.map((p, i) => {
+            const { nombre, corto, Icono, palabra } = PASOS_DEL_DIA[p.id];
+            const listo = p.total > 0 && !falta(p);
+            return (
+              <button key={p.id} type="button" role="tab" aria-selected={p === actual} onClick={() => { setElegido({ fecha: dia.fecha, id: p.id }); setAbierta(""); }}
+                className={`dg-paso dg-paso-${p.id} ${!p.total ? "dg-paso-nada" : listo ? "dg-paso-listo" : p.id === "demorados" ? "dg-paso-rojo" : ""} ${p === actual ? "dg-paso-on" : ""} ${(i + 1) % (dia.pasos.length > 6 ? 4 : 3) === 0 ? "dg-paso-fin" : ""}`}>
+                <span className="dg-paso-aro" style={{ "--p": p.total ? Math.round((p.hecho / p.total) * 100) : 0 }}>{listo ? <Check /> : <Icono />}</span>
+                <strong><b>{nombre}</b><span>{corto || nombre}</span></strong>
+                <em>{!p.total ? "No hay" : listo ? "Listo" : `${palabra || (p.total - p.hecho === 1 ? "Falta" : "Faltan")} ${p.total - p.hecho}`}</em>
+              </button>
+            );
+          })}
+        </div>
+        <div className="dg-plis" role="tabpanel" aria-label={info.nombre}>
+          <div className="dg-plis-cab">
+            <h4>{info.nombre}{actual.total > 0 && <span>{["demorados", "grabar"].includes(actual.id) ? espejos(actual.total) : `${actual.hecho} de ${actual.total}`}</span>}</h4>
+            <div className="dg-plis-acc">
+              {actual.id === "cortar" && actual.total > 0 && onVerCortes && <button type="button" className="dg-fpaso-btn" onClick={onVerCortes}><Ruler size={16} /> Ver los cortes</button>}
+              {actual.id === "grabar" && actual.total > 0 && <button type="button" className="dg-fpaso-btn" onClick={() => window.print()}><Printer size={16} /> Imprimir el remito</button>}
+              {porLlevar.length > 1 && canEdit && <button type="button" className="dg-fpaso-btn dg-fpaso-btn-lleno" onClick={() => onLlevar(porLlevar.map((f) => f.clave), uPorLlevar)}><Check size={16} /> Se llevaron los {uPorLlevar}</button>}
+            </div>
+          </div>
+          {actual.grupos.map((g) => (
+            <Fragment key={g.id}>
+              {g.titulo && <div className={`dg-plis-grupo ${g.urgente ? "dg-plis-grupo-hoy" : ""}`}>{g.titulo}</div>}
+              {g.filas.map((f) => (actual.id === "insumos"
+                ? <FilaDeInsumo key={`${dia.fecha}|${f.clave}`} fila={f} canEdit={canEdit} onContar={onContar} />
+                : <FilaDelPaso key={f.clave} fila={f} paso={actual.id} esHoy={dia.esHoy} canEdit={canEdit}
+                    abierta={!f.anulado && abierta === f.clave} onAbrir={() => !f.anulado && setAbierta(abierta === f.clave ? "" : f.clave)}
+                    onMarcar={onMarcar} onDeshacer={onDeshacer} onSumar={onSumar} tarjeta={() => renderTarjeta(f.pedido, actual.id)} />))}
+            </Fragment>
+          ))}
+          {!actual.grupos.length && <p className="dg-plis-vacio">{info.vacio}</p>}
+        </div>
+      </section>
+      {actual.id === "grabar" ? hojaRemito : hojaDelDia}
+    </>
+  );
+}
+// ===== FIN HOY, PASO A PASO ==================================================
+// El papel que va al grabador sirve de remito: lo que se entrega, cuántas
+// piezas, qué día y las firmas de los dos.
+function RemitoGrabado({ pedidos, lineas }) {
+  return (
+    <div className="dg-print-area dg-print-fabrica">
+      <div className="dg-print-head">
+        <div className="dg-print-brand">DECOGLASS — Fábrica</div>
+        <div className="dg-print-sub">REMITO — Espejos entregados a grabado · {new Date().toLocaleDateString("es-AR")}</div>
+      </div>
+      <table className="dg-print-table">
+        <thead>
+          <tr><th>Cant.</th><th>Ancho</th><th>Alto</th><th>Forma</th><th>Pulido</th><th>Grabado</th><th>Cliente</th><th>Fecha</th></tr>
+        </thead>
+        <tbody>
+          {pedidos.map((p) => (
+            <tr key={p.id}>
+              <td>{Number(p.cant) || 1}</td>
+              <CeldasMedidaRemito forma={p.forma} ancho={p.ancho} alto={p.alto} />
+              <td className="dg-remito-medida">{formaRemito(p.forma)}</td>
+              <td>{p.pulido || "No"}</td>
+              <td>{sinCortarMedidas(medidaGrabado(p))}</td>
+              <td>{p.cliente}</td>
+              <td>{fechaEnvioGrabado(p)}</td>
+            </tr>
+          ))}
+          {lineas.map((x) => (
+            <tr key={x.id}>
+              <td>{Number(x.cant) || 1}</td>
+              <CeldasMedidaRemito forma={x.forma} ancho={x.ancho} alto={x.alto} />
+              <td className="dg-remito-medida">{formaRemito(x.forma)}</td>
+              <td>{x.pulido || "No"}</td>
+              <td>{sinCortarMedidas(x.grabado || "—")}</td>
+              <td>{x.cliente || ""}</td>
+              <td>{new Date().toLocaleDateString("es-AR")}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="dg-print-remito-total">
+        Total entregado: <strong>{totalUnidades(pedidos) + lineas.reduce((t, x) => t + (Number(x.cant) || 1), 0)}</strong> espejo(s) en {pedidos.length + lineas.length} renglón(es)
+      </div>
+      <div className="dg-print-firmas">
+        <div><span>Entregado por</span></div>
+        <div><span>Recibido conforme</span></div>
+      </div>
+    </div>
+  );
+}
+function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeBorrar = true, session, onRegistrar, editorListas = "", trabasTaller = {}, onCambiarTrabas, auditoria = [], ordenFabrica = {}, onChangeOrdenFabrica, materiales = [], onChangeMateriales, onVerCortes }) {
   const [quienPaso, setQuienPaso] = useState(null);
   const [imprimiendo, setImprimiendo] = useState(false);
   // Todo cambio que sale de Fábrica le anota el día al espejo que empezaron a
@@ -22714,20 +23228,20 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
   }
   // Lista por día: hoy abierto, el resto cerrado.
   const hoyTaller = isoLocal(new Date());
-  // Las vueltas del grabador y el interior entran solos a un día (11/12/2026).
+  // Las vueltas del grabador y los esmerilados para cortar entran solos a un día.
   // Solo cuando el orden de fábrica se leyó bien, para no pisarlo.
   const firmaRepartoAuto = useRef("");
   useEffect(() => {
     if (!onChangeOrdenFabrica || !canEdit || !ORDEN_FABRICA_LEIDO || !DATOS_FRESCOS) return;
     const nuevo = repartoAutomaticoSumados(pedidos, ordenFabrica, hoyTaller, trabasTaller);
     if (!nuevo) return;
-    const firma = JSON.stringify(nuevo.agregados);
+    const firma = JSON.stringify([nuevo.agregados, nuevo.quitados]);
     if (firma === firmaRepartoAuto.current) return;
     firmaRepartoAuto.current = firma;
     onChangeOrdenFabrica({ ...ordenFabrica, sumados: nuevo.sumados });
     if (onRegistrar) nuevo.agregados.forEach((a) => {
       const p = pedidos.find((x) => x.id === a.id);
-      if (p) onRegistrar("La app sumó un espejo a un día", `#${p.orden} — ${p.cliente || "Sin nombre"} — ${a.desde === "int_embalar" ? "interior para embalar" : "volvió para armar"} → ${nombreDiaTaller(a.fecha, hoyTaller)}`);
+      if (p) onRegistrar("La app sumó un espejo a un día", `#${p.orden} — ${p.cliente || "Sin nombre"} — ${a.desde === "esm_cortar" ? "esmerilado para cortar" : "volvió para armar"} → ${nombreDiaTaller(a.fecha, hoyTaller)}`);
     });
   }, [pedidos, ordenFabrica, hoyTaller, trabasTaller]); // eslint-disable-line react-hooks/exhaustive-deps
   // Los espejos sumados a mano al remito del grabador (ver AgregarAlRemitoGrabado).
@@ -22743,17 +23257,22 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
   }
   const [diaDestino, setDiaDestino] = useState(null);     // día sobre el que se está soltando al arrastrar
   const puedeArrastrar = session?.role === "admin";
-  // Trae un espejo de «Demorados» a un día de su lista. Si el día está
-  // trabado entra como extra (solo lo ofrece al editor único).
+  // Trae un espejo de «Demorados» a un día de su lista. A la lista de hoy lo
+  // trae cualquiera; a otro día trabado, solo el editor único (y va como extra).
   function traerDemorado(pedidoId, dia) {
     const p = pedidos.find((x) => x.id === pedidoId);
     if (!p || !dia) return;
-    const trabado = trabasTaller?.[claveTraba(pestanaTaller(p), dia)]?.estado === "trabada";
-    if (trabado && !soyEditorUnico) return;
+    const tab = pestanaTaller(p);
+    const primero = primerDiaTaller(hoyTaller);
+    const trabado = trabasTaller?.[claveTraba(tab, dia)]?.estado === "trabada";
+    if (!canEdit || (trabado && !soyEditorUnico && dia !== primero)) return;
     const quien = session?.nombre || (session?.role === "admin" ? "Administrador" : "Fábrica");
-    onChange(pedidos.map((x) => (x.id === pedidoId
-      ? { ...x, diaTaller: dia, diaTallerPor: quien, diaTallerExtra: trabado, diaPlan: "", repartoDias: [], repartoHechosAntes: 0 }
-      : x)));
+    onChange(pedidos.map((x) => (x.id === pedidoId ? traidoAlDia(x, dia, quien, trabado, primero) : x)));
+    if (onChangeOrdenFabrica) {
+      let orden = dia === primero ? conDemoradoDeHoy(ordenFabrica, p.id, sinHacerDe.get(p.id), dia) : ordenFabrica;
+      if (tab === "esm_armar") orden = sumadoAlDia(orden, p.id, tab, dia, hoyTaller);
+      if (orden !== ordenFabrica) onChangeOrdenFabrica(orden);
+    }
     setDiasAbiertos((prev) => new Set(prev).add(dia));
     if (onRegistrar) onRegistrar("Trajo un espejo demorado a un día",
       `#${p.orden} — ${p.cliente} — ${nombreDiaTaller(dia, isoLocal(new Date()))}${trabado ? " (extra, arriba del cupo)" : ""}`);
@@ -22881,8 +23400,22 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
           ? afuera
           : enFabrica;
   baseVisibles = baseVisibles.filter((p) => coincidePedido(p, busqueda));
-  // Los números del aviso de la mañana, calculados una vez.
-  const numerosDelDia = numerosDelDiaTaller(pedidos, hoyTaller);
+  // «Hoy, paso a paso»: lo que hay que hacer hoy, en el orden en que se hace.
+  const diaPasos = useMemo(() => {
+    const fecha = primerDiaTaller(hoyTaller);
+    const clave = `pasos|${fecha}`;
+    const copia = copiaHoy?.fecha === fecha ? copiaHoy?.listas?.simples?.items || [] : [];
+    const vistos = (ordenVistoHoy.current[clave] || []).filter((id) => !copia.some((x) => x.id === id)).map((id) => ({ id }));
+    const d = pasosDelDiaTaller({ pedidos, hoyIso: hoyTaller, orden: ordenFabrica, copia: copia.length || vistos.length ? { items: [...copia, ...vistos] } : null, materiales, demorados: demoradosTaller });
+    ordenVistoHoy.current[clave] = d.ids;
+    return d;
+  }, [pedidos, hoyTaller, ordenFabrica, copiaHoy, materiales, trabasTaller]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [vista, setVista] = useState(() => { try { return window.localStorage.getItem("dg-fabrica-vista") || "pasos"; } catch (e) { return "pasos"; } });
+  const enPasos = vista !== "listas";
+  function cambiarVista(v) {
+    setVista(v);
+    try { window.localStorage.setItem("dg-fabrica-vista", v); } catch (e) {}
+  }
   const listaCounts = TALLER_PESTANAS.reduce((acc, item) => {
     acc[item.id] = totalUnidades(baseVisibles.filter((p) => pestanaTaller(p) === item.id));
     return acc;
@@ -23019,6 +23552,9 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
         [paso.fechaCampo]: ahora,
         [paso.responsableCampo]: responsable,
       };
+      // Si tiene los espejos anotados de a uno, avanzan con el pedido.
+      if (Array.isArray(p.unidades)) actualizado.unidades = p.unidades.map((u) => (p.unidades.length === 1 || unidadPasosCompletados(u) === completados
+        ? { ...u, etapa: paso.id, [paso.fechaCampo]: ahora, [paso.responsableCampo]: responsable } : u));
       if (paso.id === "cortado" && pedidoProcesoTaller(p) === "esmerilados") {
         return { ...actualizado, estado: "Mandar a grabar" };
       }
@@ -23188,7 +23724,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
           restan--; movidas++;
         }
       }
-      return sincronizarPedidoConUnidades(p, unids, ahora);
+      return trasCortar(p, sincronizarPedidoConUnidades(p, unids, ahora), pasoId);
     });
     onChange(guardarPaso(pedidos, nuevosBulk, `${movidas} unidad(es): ${paso.label}`, responsable, ahora));
     if (onRegistrar && pedidoActual && movidas > 0) onRegistrar("Actualizó producción", `#${pedidoActual.orden} — ${pedidoActual.cliente} — ${movidas} unidad(es) · ${paso.label}`);
@@ -23199,6 +23735,44 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     if (!canEdit) return;
     if (Math.max(1, Number(p.cant) || 1) > 1) avanzarUnidadesBulk(p.id, pasoId, 1, indices && indices.length ? indices : undefined);
     else avanzarFlujoFabrica(p.id);
+  }
+  // Marcar desde «Hoy, paso a paso». Un segundo toque sin querer no cuenta.
+  const ultimoToque = useRef({ clave: "", cuando: 0 });
+  const toqueRepetido = (fila) => {
+    const antes = ultimoToque.current;
+    ultimoToque.current = { clave: `${fila.clave}|${fila.pasoId}`, cuando: Date.now() };
+    return antes.clave === ultimoToque.current.clave && Date.now() - antes.cuando < 700;
+  };
+  function marcarEnPaso(fila) {
+    const p = pedidos.find((x) => x.id === fila.clave);
+    if (!canEdit || !p || (toqueRepetido(fila) && fila.total === 1)) return;
+    if (fila.pasoId === "grabado") { avanzarFlujoFabrica(p.id); return; }
+    if (fila.pasoId === "embalado" && !confirmarEmbaladoInterior(p)) return;
+    const ahora = new Date().toISOString();
+    const responsable = session?.nombre || (session?.role === "admin" ? "Administrador" : "Fábrica");
+    const { pedido, pasos } = avanzarEspejo(p, fila.pasoId, fila.indices, responsable, ahora);
+    if (!pasos.length) return;
+    const etiqueta = `${(Number(p.cant) || 1) > 1 ? "1 unidad(es): " : ""}${pasos.map((x) => x.label).join(" y ")}`;
+    onChange(guardarPaso(pedidos, pedidos.map((x) => (x.id === p.id ? pedido : x)), etiqueta, responsable, ahora));
+    if (onRegistrar) onRegistrar("Actualizó producción", `#${p.orden} — ${p.cliente} — ${etiqueta}`);
+  }
+  function deshacerEnPaso(fila) { if (canEdit && !toqueRepetido(fila)) volverPasoFabrica(fila.clave); }
+  function llevarAGrabar(ids, espejos) {
+    if (!canEdit || !window.confirm(`¿Se llevaron los ${espejos} espejos a grabar?`)) return;
+    const ahora = new Date().toISOString();
+    const responsable = session?.nombre || (session?.role === "admin" ? "Administrador" : "Fábrica");
+    const van = pedidos.filter((p) => ids.includes(p.id) && pedidoListaFabrica(p) === "mandar_grabar");
+    onChange(guardarPaso(pedidos, pedidos.map((p) => (van.includes(p) ? { ...p, estado: "En grabado", grabadoEnviadoFecha: ahora, grabadoEnviadoPor: responsable, vistoFabrica: p.vistoFabrica || ahora, vistoFabricaPor: p.vistoFabricaPor || responsable } : p)), "Envió a grabar", responsable, ahora));
+    if (onRegistrar) van.forEach((p) => onRegistrar("Envió a grabar", `#${p.orden} — ${p.cliente} — enviado a grabado`));
+  }
+  function contarInsumo(id, n) {
+    if (!canEdit || !onChangeMateriales) return;
+    onChangeMateriales(materiales.map((m) => (m.id === id ? materialContado(m, n, hoyTaller, session?.nombre) : m)));
+  }
+  // La tarjeta de siempre, abierta abajo del renglón que tocaron.
+  function tarjetaDelPaso(p, paso) {
+    if (!esPedidoMultiUnidad(p)) return tarjetasDe(p);
+    return renderMultiCard(p, Math.max(1, Number(p.cant) || 1), paso === "cortar" || paso === "armar" ? diaPasos.fecha : undefined, true);
   }
   function reabrirUnidad(id, idx) { setMenuAbierto(null); setUnidadParaReabrir({ id, idx }); }
   function confirmarReabrirUnidad(motivo, etapaElegida) {
@@ -23420,7 +23994,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                   <select className="dg-dia-item-mover dg-demorados-traer" value="" onChange={(e) => { if (e.target.value) traerDemorado(p.id, e.target.value); }} aria-label="Traer a un día">
                     <option value="">Traer a un día…</option>
                     {diasParaTraerDemorado(p, hoyTaller, trabasTaller, soyEditorUnico).map((d) => (
-                      <option key={d.fecha} value={d.fecha}>{nombreDiaTaller(d.fecha, hoyTaller)}{d.trabado ? " · trabado, va como extra" : ""}</option>
+                      <option key={d.fecha} value={d.fecha}>{nombreDiaTaller(d.fecha, hoyTaller)}{d.trabado && d.fecha !== primerDiaTaller(hoyTaller) ? " · trabado, va como extra" : ""}</option>
                     ))}
                   </select>
                 )}
@@ -23461,7 +24035,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
       </div>
     );
   };
-  const renderMultiCard = (p, cant, fechaDia) => {
+  const renderMultiCard = (p, cant, fechaDia, siempreAbierta = false) => {
     // Pedido dividido en días: en cada día la tarjeta es como un pedido
     // aparte, con sus espejos y nada más (01/12/2026).
     const parteDia = parteDelDiaReparto(p, fechaDia);
@@ -23478,7 +24052,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     const procesoInfo = TALLER_MODELOS.find((item) => item.id === pedidoProcesoTaller(p));
     const funciones = funcionesPedido(p, true);
     const observaciones = detalleFabrica(p);
-    const abierto = multiAbierto.has(claveTarjeta);
+    const abierto = siempreAbierta || multiAbierto.has(claveTarjeta);
     const menuOpen = menuAbierto === claveTarjeta;
     const resumen = cortados < cant ? `cortados ${cortados}/${cant}`
       : armados < cant ? `armados ${armados}/${cant}`
@@ -23612,15 +24186,19 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     );
   };
 
+  const hojaDeHoy = (id) => {
+    const d = diaDeHoyDelPlan(planTaller(pedidos, hoyTaller, id));
+    return <HojaListaDelDia items={d?.items || []} fecha={d?.fecha || primerDiaTaller(hoyTaller)} />;
+  };
   return (
-    <div className="dg-page">
+    <div className={`dg-page ${enPasos || filtroEstado !== "fotos" ? "dg-pagina-fabrica" : ""}`}>
       <AvisosFlotantesFabrica
-        paraHoy={numerosDelDia.paraHoy}
-        sinHacer={numerosDelDia.sinHacer}
+        paraHoy={diaPasos.paraHoy}
+        sinHacer={diaPasos.sinHacer}
         urgentes={totalUnidades(activos.filter(esUrgente))}
         nuevos={totalUnidades(activos.filter(esperaAcuseFabrica))}
       />
-      {filtroEstado !== "historial" && (() => {
+      {(enPasos || filtroEstado !== "historial") && (() => {
         const sem = produccionSemanalTaller(pedidos, hoyTaller, 1)[0];
         if (!sem) return null;
         const hechos = sem.totalLista.hechos;
@@ -23647,6 +24225,17 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
           </div>
         );
       })()}
+      <div className="dg-hoy-modo" role="tablist" aria-label="Cómo ver el taller">
+        <button type="button" role="tab" aria-selected={enPasos} className={enPasos ? "dg-hoy-modo-on" : ""} onClick={() => cambiarVista("pasos")}><ListChecks size={18} /> Hoy, paso a paso</button>
+        <button type="button" role="tab" aria-selected={!enPasos} className={enPasos ? "" : "dg-hoy-modo-on"} onClick={() => cambiarVista("listas")}><LayoutList size={18} /> Todas las listas</button>
+      </div>
+      {imprimiendo && <ImprimirListasModal pedidos={pedidos} ordenFabrica={ordenFabrica} hoyIso={hoyTaller} copiaHoy={copiaHoy} idsDemorados={idsDemorados} demorados={demorados} unidadesDemorado={unidadesDemorado} onCerrar={() => setImprimiendo(false)} />}
+      {enPasos ? (
+        <HoyPasoAPaso dia={diaPasos} hoyIso={hoyTaller} canEdit={canEdit} onMarcar={marcarEnPaso} onDeshacer={deshacerEnPaso}
+          onSumar={(f) => traerDemorado(f.clave, diaPasos.fecha)} onLlevar={llevarAGrabar} onContar={contarInsumo} onVerCortes={onVerCortes}
+          onImprimir={() => setImprimiendo(true)} renderTarjeta={tarjetaDelPaso} hojaDelDia={hojaDeHoy("simples")}
+          hojaRemito={<RemitoGrabado pedidos={(diaPasos.pasos.find((x) => x.id === "grabar")?.filas || []).map((f) => f.pedido)} lineas={lineasRemitoHoy} />} />
+      ) : (<>
       {filtroEstado !== "historial" && filtroEstado !== "demorados" ? (
         <>
           <div className="dg-process-tabs dg-factory-queue-tabs" role="tablist" aria-label="Listas de fabricación">
@@ -23712,7 +24301,6 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
         <button type="button" className="dg-btn-primary" onClick={() => setImprimiendo(true)}><Printer size={14} /> Imprimir listas</button>
         <button className="dg-btn-ghost" onClick={() => window.print()}><Printer size={14} /> Imprimir esta vista</button>
       </div>
-      {imprimiendo && <ImprimirListasModal pedidos={pedidos} ordenFabrica={ordenFabrica} hoyIso={hoyTaller} copiaHoy={copiaHoy} idsDemorados={idsDemorados} demorados={demorados} unidadesDemorado={unidadesDemorado} onCerrar={() => setImprimiendo(false)} />}
 
       {filtroEstado === "demorados" && visibles.length > 0 && (() => {
         const grupos = gruposDemorados(visibles).length;
@@ -24043,9 +24631,9 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                   </button>
                                 )}
                                 {canEdit && !dia.trabada && (!x.estadoQuieto || x.estadoQuieto === "pendiente") && (
-                                  <select className="dg-dia-item-mover" value="" onChange={(e) => { const v = e.target.value; if (v) moverADia(x.pedido.id, v === "auto" ? "" : v); }} aria-label="Pasar a otro día">
+                                  <select className="dg-dia-item-mover" value="" onChange={(e) => { const v = e.target.value; if (v && v !== "auto" && dia.pasado) traerDemorado(x.pedido.id, v); else if (v) moverADia(x.pedido.id, v === "auto" ? "" : v); }} aria-label="Pasar a otro día">
                                     <option value="">Pasar a otro día…</option>
-                                    {opcionesDias.filter((d) => d !== dia.fecha && !estaTrabado(d)).map((d) => (<option key={d} value={d}>{nombreDiaTaller(d, hoyTaller)}</option>))}
+                                    {opcionesDias.filter((d) => d !== dia.fecha && (!estaTrabado(d) || (dia.pasado && d === primerDiaTaller(hoyTaller)))).map((d) => (<option key={d} value={d}>{nombreDiaTaller(d, hoyTaller)}</option>))}
                                     {x.pedido.diaTaller && <option value="auto">Que lo reparta la app</option>}
                                   </select>
                                 )}
@@ -24193,70 +24781,21 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
         })}
       </div>
 
-      {filtroEstado === "fotos" ? null : (esPestanaDeArmar(lista) && filtroEstado === "activos" && lista !== "mandar_grabar") ? (() => {
-        const hoyDelPlan = diaDeHoyDelPlan(planTaller(pedidos, hoyTaller, lista));
-        return <HojaListaDelDia items={hoyDelPlan?.items || []} fecha={hoyDelPlan?.fecha || primerDiaTaller(hoyTaller)} />;
-      })() : (
+      {filtroEstado === "fotos" ? null : (esPestanaDeArmar(lista) && filtroEstado === "activos") ? hojaDeHoy(lista)
+        : (lista === "mandar_grabar" && filtroEstado === "activos") ? <RemitoGrabado pedidos={visibles} lineas={lineasRemitoHoy} /> : (
       <div className="dg-print-area dg-print-fabrica">
         <div className="dg-print-head">
           <div className="dg-print-brand">DECOGLASS — Fábrica</div>
           <div className="dg-print-sub">
-            {lista === "mandar_grabar" && filtroEstado !== "historial" && filtroEstado !== "afuera"
-              ? `REMITO — Espejos entregados a grabado · ${new Date().toLocaleDateString("es-AR")}`
-              : (esPestanaDeArmar(lista) && filtroEstado === "activos")
-              ? `${infoPestana(lista)?.label || "Lista del día"} — ${nombreDiaTaller(primerDiaTaller(hoyTaller), hoyTaller)}`
-              : `${filtroEstado === "historial" ? "Historial de fabricación" : filtroEstado === "demorados" ? "Espejos demorados (todas las listas)" : infoPestana(lista)?.label || lista} — ${new Date().toLocaleDateString("es-AR")} · ${totalUnidades(visibles)} espejo(s)`}
+            {`${filtroEstado === "historial" ? "Historial de fabricación" : filtroEstado === "demorados" ? "Espejos demorados (todas las listas)" : infoPestana(lista)?.label || lista} — ${new Date().toLocaleDateString("es-AR")} · ${totalUnidades(visibles)} espejo(s)`}
           </div>
         </div>
-        {/* El papel que va al grabador sirve de remito: lo que se entrega,
-            cuántas piezas, qué día y las firmas de los dos. Las otras listas
-            imprimen la tabla completa de siempre. */}
-        {lista === "mandar_grabar" && filtroEstado !== "historial" && filtroEstado !== "afuera" ? (
-          <>
-            <table className="dg-print-table">
-              <thead>
-                <tr><th>Cant.</th><th>Ancho</th><th>Alto</th><th>Forma</th><th>Pulido</th><th>Grabado</th><th>Cliente</th><th>Fecha</th></tr>
-              </thead>
-              <tbody>
-                {visibles.map((p) => (
-                  <tr key={p.id}>
-                    <td>{Number(p.cant) || 1}</td>
-                    <CeldasMedidaRemito forma={p.forma} ancho={p.ancho} alto={p.alto} />
-                    <td className="dg-remito-medida">{formaRemito(p.forma)}</td>
-                    <td>{p.pulido || "No"}</td>
-                    <td>{sinCortarMedidas(medidaGrabado(p))}</td>
-                    <td>{p.cliente}</td>
-                    <td>{fechaEnvioGrabado(p)}</td>
-                  </tr>
-                ))}
-                {lineasRemitoHoy.map((x) => (
-                  <tr key={x.id}>
-                    <td>{Number(x.cant) || 1}</td>
-                    <CeldasMedidaRemito forma={x.forma} ancho={x.ancho} alto={x.alto} />
-                    <td className="dg-remito-medida">{formaRemito(x.forma)}</td>
-                    <td>{x.pulido || "No"}</td>
-                    <td>{sinCortarMedidas(x.grabado || "—")}</td>
-                    <td>{x.cliente || ""}</td>
-                    <td>{new Date().toLocaleDateString("es-AR")}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="dg-print-remito-total">
-              Total entregado: <strong>{totalUnidades(visibles) + lineasRemitoHoy.reduce((t, x) => t + (Number(x.cant) || 1), 0)}</strong> espejo(s) en {visibles.length + lineasRemitoHoy.length} renglón(es)
-            </div>
-            <div className="dg-print-firmas">
-              <div><span>Entregado por</span></div>
-              <div><span>Recibido conforme</span></div>
-            </div>
-          </>
-        ) : (
           <table className="dg-print-table">
             <thead>
               <tr><th>Orden</th><th>Cliente</th><th>Medida</th><th>Forma / Tipo</th><th>Tono</th><th>Funciones</th><th>Entrega</th><th>Estado</th><th>Entrega estimada</th></tr>
             </thead>
             <tbody>
-              {((esPestanaDeArmar(lista) && filtroEstado === "activos") ? (diaDeHoyDelPlan(planTaller(pedidos, hoyTaller, lista))?.items || []).map((x) => ({ ...x.pedido, cant: x.unidades })) : visibles).map((p) => (
+              {visibles.map((p) => (
                 <tr key={p.id}>
                   <td>#{p.orden}</td><td>{p.cliente}</td><td>{medidaEspejo(p, { cm: false })}{Number(p.cant) > 1 ? ` ×${p.cant}` : ""}</td>
                   <td>{p.forma} / {p.tipo}</td><td>{p.tono}</td>
@@ -24266,9 +24805,9 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
               ))}
             </tbody>
           </table>
-        )}
       </div>
       )}
+      </>)}
 
       {pedidoParaCancelar && (
         <ModalMotivo
@@ -28634,7 +29173,8 @@ function SectorPage({
       )}
 
       {subpage === "pedidos" && sector.id === "fabrica" && (
-        canSeePedidos ? <FabricaPedidosPage pedidos={pedidos} onChange={onChangePedidos} canEdit={canEditFabrica} puedeBorrar={puedeBorrar} session={session} onRegistrar={onRegistrar} editorListas={editorListas} trabasTaller={trabasTaller} onCambiarTrabas={onCambiarTrabas} auditoria={auditoria || []} ordenFabrica={ordenFabrica} onChangeOrdenFabrica={onChangeOrdenFabrica} />
+        canSeePedidos ? <FabricaPedidosPage pedidos={pedidos} onChange={onChangePedidos} canEdit={canEditFabrica} puedeBorrar={puedeBorrar} session={session} onRegistrar={onRegistrar} editorListas={editorListas} trabasTaller={trabasTaller} onCambiarTrabas={onCambiarTrabas} auditoria={auditoria || []} ordenFabrica={ordenFabrica} onChangeOrdenFabrica={onChangeOrdenFabrica}
+            materiales={stockMateriales} onChangeMateriales={onChangeStockMateriales} onVerCortes={() => setSubpage("corte")} />
           : <LockedPage label="Pedidos de fábrica" onLogin={onRequestLogin} />
       )}
 
@@ -28650,7 +29190,7 @@ function SectorPage({
       )}
 
       {subpage === "materiales" && sector.id === "fabrica" && (
-        canSeePedidos ? <StockMaterialesPanel stock={stockMateriales} onChange={onChangeStockMateriales} canEdit={canEditStock} puedeBorrar={puedeBorrar} />
+        canSeePedidos ? <StockMaterialesPanel stock={stockMateriales} onChange={onChangeStockMateriales} canEdit={canEditStock} puedeBorrar={puedeBorrar} session={session} />
           : <LockedPage label="Stock de materiales" onLogin={onRequestLogin} />
       )}
 
@@ -31067,7 +31607,7 @@ function Style() {
       /* Sin overflow:hidden: recortaba el menú de los tres puntitos (12/11/2026). */
       .dg-fab-multi { padding:0; }
       /* La tarjeta con el menú abierto va adelante de las de abajo. */
-      .dg-fab-card-menu { z-index:40; }
+      .dg-fab-card-menu { z-index:20; }
       .dg-fab-multi-head { display:flex; align-items:flex-start; gap:9px; width:100%; text-align:left; cursor:pointer;
         background:var(--dg-surface); border:none; padding:13px 15px; font-family:'Jost',sans-serif; color:var(--dg-text); border-radius:var(--dg-r-control); }
       .dg-fab-multi-chevron { flex:none; margin-top:3px; color:var(--dg-text-faint); transition:transform .15s ease; }
@@ -31360,6 +31900,158 @@ function Style() {
       .dg-afuera-subs button { display:inline-flex; align-items:center; gap:6px; padding:6px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); border-left:3px solid var(--pc); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
       .dg-afuera-subs button small { font-weight:700; color:var(--dg-text-faint); }
       .dg-afuera-subs .dg-afuera-sub-on { background:var(--dg-surface-2); color:var(--dg-text); border-color:var(--pc); }
+      /* Hoy, paso a paso (26/12/2026, aprobado por Facundo) */
+      .dg-hoy-modo { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; max-width:470px; margin:0 0 14px; padding:4px; border-radius:var(--dg-r-tarjeta); background:rgba(var(--dg-line-rgb),.08); }
+      .dg-hoy-modo button { min-height:44px; display:flex; align-items:center; justify-content:center; gap:8px; padding:6px 10px; border:0; border-radius:calc(var(--dg-r-tarjeta) - 3px); background:transparent; color:var(--dg-text-dim); font-size:15px; font-weight:600; cursor:pointer; }
+      .dg-hoy-modo .dg-hoy-modo-on { background:var(--dg-surface); color:var(--dg-accent); box-shadow:0 1px 5px var(--dg-shadow); }
+      .dg-camino { background:var(--dg-surface); border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:var(--dg-r-tarjeta); margin-bottom:14px; box-shadow:0 1px 3px rgba(65,52,39,.06); }
+      .dg-camino-cab { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:16px 20px 0; }
+      .dg-camino-cab h3 { margin:0; font-size:21px; font-weight:700; line-height:1.2; color:var(--dg-text); }
+      .dg-camino-cab .dg-btn-ghost { flex:none; }
+      .dg-camino-pasos { display:grid; grid-template-columns:repeat(var(--n,6),minmax(0,1fr)); padding:12px 12px 0; }
+      .dg-paso { --aro:74px; --c:var(--dg-warning); --falta:#F6C06E; position:relative; display:flex; flex-direction:column; align-items:center; gap:2px; min-width:0; padding:12px 4px 18px; border:0; border-radius:var(--dg-r-tarjeta); background:transparent; color:var(--dg-text); text-align:center; cursor:pointer; }
+      /* La tira de luz que une un paso con el siguiente. */
+      .dg-paso::before { content:""; position:absolute; top:calc(12px + var(--aro) / 2 - 2px); left:calc(50% + var(--aro) / 2 + 9px); right:calc(-50% + var(--aro) / 2 + 9px); height:4px; border-radius:2px; background:rgba(var(--dg-line-rgb),.14); }
+      .dg-paso:last-child::before { display:none; }
+      .dg-paso-listo::before { background:rgb(var(--dg-success-rgb)); box-shadow:0 0 9px rgba(var(--dg-success-rgb),.6); }
+      /* Cada paso es un espejo redondo: el borde se va llenando y al terminar se prende. */
+      .dg-paso-aro { position:relative; width:var(--aro); height:var(--aro); display:grid; place-items:center; border-radius:50%; background:conic-gradient(rgb(var(--dg-success-rgb)) calc(var(--p,0) * 1%), var(--falta) 0); margin-bottom:10px; }
+      .dg-paso-aro::before { content:""; position:absolute; top:7px; right:7px; bottom:7px; left:7px; border-radius:50%; background-color:var(--dg-surface); }
+      .dg-paso-aro svg { position:relative; width:27px; height:27px; stroke-width:1.9; color:var(--dg-text); }
+      .dg-paso strong { padding:3px 11px; border-radius:999px; font-size:15.5px; font-weight:700; line-height:1.18; text-wrap:balance; }
+      .dg-paso em { font-style:normal; font-size:14px; font-weight:700; color:var(--c); }
+      .dg-paso-listo { --c:var(--dg-success); }
+      .dg-paso-listo .dg-paso-aro { background:rgb(var(--dg-success-rgb)); box-shadow:0 0 0 4px rgba(var(--dg-success-rgb),.16), 0 0 24px rgba(var(--dg-success-rgb),.55); }
+      .dg-paso-listo .dg-paso-aro::before { background-image:radial-gradient(circle at 34% 26%, rgba(var(--dg-success-rgb),0) 8%, rgba(var(--dg-success-rgb),.24) 100%); }
+      .dg-paso-listo .dg-paso-aro svg { width:32px; height:32px; stroke-width:3; color:var(--dg-success); }
+      .dg-paso-rojo { --c:var(--dg-danger); --falta:#EF9AA4; }
+      .dg-paso-rojo .dg-paso-aro svg { color:var(--dg-danger); }
+      .dg-paso-interior:not(.dg-paso-listo):not(.dg-paso-nada) .dg-paso-aro svg { color:var(--dg-interior); }
+      .dg-paso-nada { --c:var(--dg-text-faint); }
+      .dg-paso-nada .dg-paso-aro { background:rgba(var(--dg-line-rgb),.12); }
+      .dg-paso-nada .dg-paso-aro svg { color:var(--dg-text-faint); }
+      .dg-paso-on strong { background:var(--dg-accent-solido); color:var(--dg-on-accent); }
+      .dg-paso-on .dg-paso-aro { box-shadow:0 0 0 3px var(--dg-surface), 0 0 0 6px var(--dg-accent); }
+      .dg-paso-on::after { content:""; position:absolute; bottom:-1px; left:50%; width:20px; height:20px; margin-left:-10px; background:var(--dg-accent); clip-path:polygon(50% 45%, 100% 100%, 0 100%); }
+      .dg-app:not([data-theme="light"]) .dg-paso { --falta:#7A5A24; }
+      .dg-app:not([data-theme="light"]) .dg-paso-rojo { --falta:#7D3640; }
+      .dg-paso strong span { display:none; }
+      /* La lista del paso. */
+      .dg-plis { border-top:3px solid var(--dg-accent); }
+      .dg-plis-cab { display:flex; align-items:center; justify-content:space-between; gap:10px 14px; flex-wrap:wrap; padding:13px 20px 11px; background:rgba(var(--dg-accent-rgb),.10); }
+      .dg-plis-cab h4 { margin:0; font-size:18px; font-weight:700; color:var(--dg-text); }
+      .dg-plis-cab h4 span { margin-left:9px; font-size:14.5px; font-weight:600; color:var(--dg-text-dim); }
+      .dg-plis-acc { display:flex; flex-wrap:wrap; gap:8px; }
+      .dg-plis-grupo { padding:8px 20px 6px; font-size:12.5px; font-weight:800; letter-spacing:.04em; text-transform:uppercase; color:var(--dg-text-dim); background:rgba(var(--dg-line-rgb),.045); border-top:1px solid rgba(var(--dg-line-rgb),.12); }
+      .dg-plis-grupo-hoy { color:var(--dg-danger); background:rgba(var(--dg-danger-rgb),.08); }
+      .dg-fpaso { display:grid; grid-template-columns:auto 250px minmax(0,220px) minmax(0,1fr) auto; align-items:center; gap:4px 16px; min-height:66px; padding:7px 20px; border-top:1px solid rgba(var(--dg-line-rgb),.12); color:var(--dg-text); cursor:pointer; }
+      .dg-fpaso-abierta { background:rgba(var(--dg-accent-rgb),.07); }
+      .dg-fpaso-tarjeta { padding:2px 14px 14px; background:rgba(var(--dg-accent-rgb),.07); }
+      .dg-fpaso-tarjeta .dg-fab-card { margin-bottom:0; }
+      .dg-plis-vacio { margin:0; padding:22px 20px 24px; border-top:1px solid rgba(var(--dg-line-rgb),.12); font-size:15px; color:var(--dg-text-dim); }
+      .dg-fpaso-caja { width:54px; height:52px; padding:0; display:inline-flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; border:2.5px solid rgba(var(--dg-line-rgb),.42); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); color:var(--dg-text); font-size:21px; font-weight:800; line-height:1; cursor:pointer; }
+      .dg-fpaso-caja small { font-size:12px; font-weight:700; line-height:1; }
+      .dg-fpaso-caja-varios { font-size:18px; }
+      .dg-fpaso-caja-on { background:var(--dg-success); border-color:var(--dg-success); color:var(--dg-bg); }
+      .dg-fpaso-caja-medio { border-color:var(--dg-success); color:var(--dg-success); }
+      .dg-fpaso-caja-no { opacity:.35; }
+      .dg-fpaso-caja:disabled { cursor:default; }
+      .dg-fpaso-armar { grid-template-columns:auto 250px minmax(0,1fr) minmax(0,190px) 150px; }
+      .dg-fpaso-info { display:contents; }
+      .dg-fpaso-sale { justify-self:end; }
+      .dg-fpaso-sale .dg-emb-pill { margin:0; padding:4px 9px; font-size:12px; border-radius:6px; }
+      .dg-fpaso-cajas { display:flex; gap:5px; }
+      .dg-fpaso-cajas .dg-fpaso-caja { width:42px; height:44px; font-size:17px; }
+      .dg-fpaso-med { display:flex; align-items:center; gap:11px; min-width:0; }
+      .dg-fpaso-med .dg-fpaso-forma { flex:0 0 36px; display:grid; place-items:center; }
+      .dg-fpaso-med b { display:block; font-family:'JetBrains Mono',monospace; font-size:21px; font-weight:800; line-height:1.1; white-space:nowrap; }
+      .dg-fpaso-med b i { margin-left:7px; padding:1px 7px; border-radius:5px; background:rgba(var(--dg-accent-rgb),.16); color:var(--dg-accent); font-style:normal; font-size:15px; }
+      .dg-fpaso-med span { font-size:13.5px; color:var(--dg-text-dim); }
+      .dg-fpaso-que { display:flex; flex-wrap:wrap; align-items:center; gap:5px 7px; min-width:0; font-size:14px; }
+      .dg-fpaso-chip { padding:3px 9px; border:1px solid rgba(var(--dg-line-rgb),.2); border-radius:6px; font-weight:600; }
+      .dg-fpaso-tono { display:inline-flex; align-items:center; gap:7px; margin-right:4px; font-size:16px; font-weight:700; }
+      .dg-fpaso-tono i { width:16px; height:16px; border-radius:50%; box-shadow:0 0 0 1px rgba(var(--dg-line-rgb),.35); }
+      .dg-fpaso-nota { flex:1 1 100%; padding:4px 10px; border-left:3px solid rgb(var(--dg-warning-rgb)); border-radius:5px; background:rgba(var(--dg-warning-rgb),.13); font-size:14px; font-weight:600; }
+      .dg-fpaso-nota-cambio { border-left-color:var(--dg-danger); background:rgba(var(--dg-danger-rgb),.10); }
+      .dg-fpaso-quien { min-width:0; padding:0; border:0; background:transparent; color:inherit; font-family:inherit; font-size:15px; font-weight:600; line-height:1.25; text-align:left; cursor:pointer; }
+      .dg-fpaso-quien small { display:block; font-family:'JetBrains Mono',monospace; font-size:12.5px; font-weight:700; color:var(--dg-accent-2); }
+      .dg-fpaso-hecha .dg-fpaso-med, .dg-fpaso-hecha .dg-fpaso-quien, .dg-fpaso-hecha .dg-fpaso-que, .dg-fpaso-hecha .dg-fpaso-sale { opacity:.5; }
+      .dg-fpaso-anulada, .dg-fpaso-anulada .dg-fpaso-quien { cursor:default; }
+      .dg-fpaso-anulada .dg-fpaso-med b, .dg-fpaso-anulada .dg-fpaso-quien { text-decoration:line-through; }
+      .dg-fpaso-anulada .dg-fpaso-que { opacity:1; }
+      .dg-fpaso-que .dg-emb-pill { margin-left:0; padding:4px 9px; font-size:12px; border-radius:6px; }
+      .dg-fpaso-cuando { font-size:14px; font-weight:600; color:var(--dg-danger); }
+      .dg-fpaso-cuando-bien { color:var(--dg-text-dim); }
+      .dg-fpaso-btn { min-height:40px; padding:6px 13px; display:inline-flex; align-items:center; gap:6px; border:1.5px solid var(--dg-accent); border-radius:var(--dg-r-control,8px); background:transparent; color:var(--dg-accent); font-size:14px; font-weight:700; cursor:pointer; white-space:nowrap; }
+      .dg-fpaso-btn-lleno { background:var(--dg-accent-solido); color:var(--dg-on-accent); }
+      .dg-fpaso-ok { display:inline-flex; align-items:center; gap:6px; min-height:40px; color:var(--dg-success); font-size:14px; font-weight:700; }
+      .dg-fpaso-insumo { grid-template-columns:minmax(0,1fr) auto; cursor:default; }
+      .dg-fpaso-demorados { grid-template-columns:auto minmax(170px,250px) minmax(0,220px) minmax(172px,1fr) auto; }
+      .dg-fpaso-insumo strong { font-size:17px; font-weight:700; }
+      .dg-fpaso-insumo small { display:block; font-size:13px; color:var(--dg-text-dim); }
+      .dg-fpaso-cuenta { display:flex; align-items:center; gap:9px; font-size:14px; color:var(--dg-text-dim); }
+      .dg-fpaso-cuenta input { width:92px; height:50px; border:2.5px solid rgba(var(--dg-line-rgb),.42); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); color:var(--dg-text); font-family:'JetBrains Mono',monospace; font-size:22px; font-weight:800; text-align:center; }
+      .dg-fpaso-cuenta input:focus { outline:none; border-color:var(--dg-accent); box-shadow:0 0 0 3px rgba(var(--dg-accent-rgb),.18); }
+      .dg-fpaso-cuenta-on input { border-color:var(--dg-success); color:var(--dg-success); background:rgba(var(--dg-success-rgb),.10); }
+      .dg-fpaso-cuenta span { min-width:62px; }
+      @media (max-width:1020px) {
+        .dg-fpaso { grid-template-columns:auto minmax(0,1fr) auto; gap:2px 11px; min-height:64px; padding:8px 20px; }
+        .dg-fpaso > .dg-fpaso-caja, .dg-fpaso > .dg-fpaso-cajas { grid-row:1 / span 2; align-self:center; }
+        .dg-fpaso-med { grid-column:2 / 4; gap:8px; }
+        .dg-fpaso-med > div { white-space:nowrap; }
+        .dg-fpaso-med .dg-fpaso-forma { flex-basis:26px; }
+        .dg-fpaso-med .dg-fpaso-forma svg { width:26px; height:26px; }
+        .dg-fpaso-med > div { display:flex; align-items:baseline; gap:0 8px; }
+        .dg-fpaso-med b { font-size:19px; }
+        .dg-fpaso-info { grid-column:2 / 4; display:flex; flex-wrap:wrap; align-items:center; gap:4px 9px; min-width:0; }
+        .dg-fpaso-armar .dg-fpaso-que { flex:1 1 100%; }
+        .dg-fpaso-sale .dg-emb-pill { padding:2px 7px; font-size:11px; }
+        .dg-fpaso-que { gap:4px 6px; font-size:13px; }
+        .dg-fpaso-que-larga { flex:1 1 100%; }
+        .dg-fpaso-chip { padding:1px 7px; }
+        .dg-fpaso-quien { font-size:14.5px; }
+        .dg-fpaso-quien small { display:inline; margin-right:6px; }
+        .dg-fpaso-tono { font-size:15px; }
+        .dg-fpaso-demorados { grid-template-columns:minmax(138px,1fr) auto; gap:4px 11px; }
+        .dg-fpaso-demorados .dg-fpaso-cuando { white-space:nowrap; }
+        .dg-fpaso-demorados .dg-fpaso-med { grid-column:1 / 3; }
+        .dg-fpaso-demorados .dg-fpaso-info { display:contents; }
+        .dg-fpaso-demorados .dg-fpaso-quien { grid-column:1; grid-row:2; }
+        .dg-fpaso-demorados .dg-fpaso-que { grid-column:2; grid-row:2; justify-self:end; }
+        .dg-fpaso-demorados > .dg-fpaso-cajas { grid-column:1; grid-row:3; margin-top:3px; }
+        .dg-fpaso-demorados .dg-fpaso-sale { grid-column:2; grid-row:3; justify-self:end; align-self:center; margin-top:3px; }
+        .dg-fpaso-que:empty { display:none; }
+        .dg-fpaso-insumo { grid-template-columns:minmax(0,1fr) auto; }
+        .dg-fpaso-insumo strong { font-size:16px; }
+        .dg-fpaso-cuenta span { min-width:0; }
+      }
+      @media (max-width:760px) {
+        .dg-hoy-modo { max-width:none; margin-bottom:10px; }
+        .dg-hoy-modo button { padding:6px 4px; gap:6px; font-size:14px; }
+        .dg-camino-cab { padding:12px 13px 0; }
+        .dg-camino-cab h3 { font-size:19px; }
+        .dg-camino-pasos { grid-template-columns:repeat(var(--nc,3),minmax(0,1fr)); gap:4px 0; padding:8px 6px 8px; }
+        .dg-paso { --aro:56px; padding:9px 2px 8px; }
+        .dg-paso::before { top:calc(9px + var(--aro) / 2 - 2px); }
+        .dg-paso-aro { margin-bottom:9px; }
+        .dg-paso strong b { display:none; }
+        .dg-paso strong span { display:inline; }
+        .dg-paso-aro::before { top:6px; right:6px; bottom:6px; left:6px; }
+        .dg-paso-aro svg { width:22px; height:22px; }
+        .dg-paso-listo .dg-paso-aro svg { width:26px; height:26px; }
+        .dg-paso-fin::before { display:none; }
+        .dg-paso em { font-size:13px; }
+        .dg-paso strong { padding:2px 7px; font-size:13.5px; }
+        .dg-paso-on::after { display:none; }
+        .dg-plis-cab { padding:10px 13px 9px; }
+        .dg-plis-cab h4 { font-size:17px; }
+        .dg-plis-grupo { padding:7px 13px 5px; }
+        .dg-fpaso { padding:8px 13px; }
+        .dg-fpaso-cortar .dg-fpaso-sale, .dg-fpaso-armar .dg-fpaso-sale { display:none; }
+      }
+      @media (max-width:350px) {
+        .dg-fpaso-demorados .dg-fpaso-cuando { white-space:normal; text-align:right; }
+      }
       .dg-hist-tabs { display:inline-flex; gap:4px; }
       .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
       .dg-hist-tabs .dg-hist-tab-on { background:var(--dg-surface-2); color:var(--dg-text); border-color:var(--dg-accent); }
@@ -32321,6 +33013,7 @@ function Style() {
         .dg-print-table th, .dg-print-table td { border-bottom:1px solid #ddd; padding:6px 8px; text-align:left; }
         .dg-print-table th { color:#555; font-weight:600; text-transform:uppercase; font-size:11px; }
         ${ESTILO_HOJA_LISTA}
+        .dg-pagina-fabrica > *:not(.dg-print-area) { display:none !important; }
         .dg-print-total { margin-top:14px; font-family:'JetBrains Mono', monospace; font-size:15px; font-weight:700; color:#7C4A27; text-align:right; }
         /* ---- La hoja del presupuesto ---- */
         /* Va adentro del @media print: estos colores son tinta sobre papel
