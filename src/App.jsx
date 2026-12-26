@@ -78,17 +78,13 @@ function LogoMark({ className, strokeWidth = 5 }) {
     </svg>
   );
 }
-const METODO_ICONS = { "Retira": Building2, "Envío": Truck, "Envío flex": Truck, "Interior": Truck, "Colocación": Wrench, "Otro": Package };
 const QUICK_ICONS = { MessageCircle, Check, ShoppingCart };
 const SUBPAGE_ICONS = {
   meli: ShoppingCart,
   presupuestador: Calculator,
   pedidos: ClipboardList,
-  crm: Users,
   recursos: FileText,
-  tareas: CheckCircle2,
   numeros: BarChart3,
-  turno: CalendarClock,
   corte: Scissors,
   guia: ClipboardList,
   finanzas: Wallet,
@@ -857,15 +853,28 @@ const PRODUCCION_PASOS = [
   { id: "armado", label: "Armado", accion: "Marcar armado", fechaCampo: "produccionArmadoFecha", responsableCampo: "produccionArmadoPor" },
   { id: "embalado", label: "Embalado", accion: "Marcar embalado", fechaCampo: "produccionEmbaladoFecha", responsableCampo: "produccionEmbaladoPor" },
 ];
+// Los colores de entrega los eligió Facundo (26/12/2026) y son los mismos en
+// todas las pantallas: Retira verde, Envío fucsia, Interior violeta, Flex
+// amarillo, Colocación naranja. Los tonos están en Style (--dg-interior,
+// --dg-flex, --dg-fucsia, --dg-verde-retira y --dg-naranja).
 const ENTREGA_ESTILO = {
   "Interior": { clase: "interior", color: "var(--dg-interior)", icono: "🚚" },
-  // Con respaldo: la página pública del cliente puede no tener --dg-flex.
-  "Envío flex": { clase: "flex", color: "var(--dg-flex, var(--dg-warning))", icono: "⚡" },
-  "Envío": { clase: "envio", color: "var(--dg-accent)", icono: "🚚" },
-  "Colocación": { clase: "coloca", color: "var(--dg-estado-grabado)", icono: "🔧" },
-  "Retira": { clase: "retira", color: "var(--dg-text-dim)", icono: "🏢" },
+  "Envío flex": { clase: "flex", color: "var(--dg-flex)", icono: "⚡", corto: "Flex" },
+  "Envío": { clase: "envio", color: "var(--dg-fucsia)", icono: "🚚" },
+  "Colocación": { clase: "coloca", color: "var(--dg-naranja)", icono: "🔧" },
+  "Retira": { clase: "retira", color: "var(--dg-verde-retira)", icono: "🏢" },
   default: { clase: "otro", color: "var(--dg-text-dim)", icono: "📦" },
 };
+// En el link del cliente la forma de entrega sigue con los colores de siempre:
+// los de arriba son para que el equipo se ordene.
+const COLOR_ENTREGA_CLIENTE = {
+  "Interior": "var(--dg-interior)", "Envío flex": "var(--dg-flex, var(--dg-warning))", "Envío": "var(--dg-accent)", "Colocación": "var(--dg-estado-grabado)",
+};
+// La palabra con su color. Sirve para cualquier lista.
+function EtiquetaEntrega({ metodo, chica }) {
+  const e = ENTREGA_ESTILO[metodo] || ENTREGA_ESTILO.default;
+  return <span className={`dg-ent dg-ent-${e.clase} ${chica ? "dg-ent-chica" : ""}`}>{e.corto || metodo || "A confirmar"}</span>;
+}
 
 const ENVIO_METODOS = ["Envío", "Envío flex", "Interior", "Colocación"];
 const METODOS_ENVIO_GENERAL = ["Envío", "Envío flex", "Colocación"];
@@ -1085,17 +1094,19 @@ function pasosProduccionCompletados(pedido) {
   return 0;
 }
 
+// Limpieza del 26/12/2026 (Facundo, sector por sector): se sacaron del menú
+// Avisos del sector, Mi turno, CRM, Misiones, Rendición del flete, el chat del
+// equipo y la guía de Fábrica. Los datos guardados no se tocaron. El turno se
+// sigue abriendo y cerrando solo por atrás, porque la casa del inicio muestra
+// quién está trabajando.
 const SECTOR_SUBPAGES = {
   ventas: [
     { id: "presupuestador", label: "Presupuestador" },
     { id: "pedidos", label: "Pedidos" },
     { id: "clientes", label: "Clientes" },
     { id: "meli", label: "Mercado Libre" },
-    { id: "turno", label: "Mi turno" },
-    { id: "crm", label: "CRM (Kommo)" },
     { id: "recursos", label: "Catálogos y precios" },
     { id: "guia", label: "Guía y tareas" },
-    { id: "tareas", label: "Avisos del sector", soloAdmin: true },
   ],
   administracion: [
     { id: "finanzas", label: "Finanzas" },
@@ -1103,37 +1114,28 @@ const SECTOR_SUBPAGES = {
     { id: "vendedores", label: "Ventas por vendedor" },
     { id: "fletes", label: "Fletes" },
     { id: "sueldos", label: "Sueldos" },
-    { id: "misiones", label: "Misiones" },
-    { id: "tareas", label: "Avisos del sector", soloAdmin: true },
   ],
   fabrica: [
     { id: "pedidos", label: "Pedidos de fábrica" },
-    { id: "turno", label: "Mi turno" },
     { id: "corte", label: "Optimizador de corte" },
     { id: "numeros", label: "Números", soloAdmin: true },
     { id: "materiales", label: "Stock de materiales" },
     { id: "stock", label: "Stock de espejos" },
-    { id: "guia", label: "Guía y tareas" },
-    { id: "tareas", label: "Avisos del sector", soloAdmin: true },
   ],
   postventa: [
-    { id: "turno", label: "Mi turno" },
     { id: "reclamos", label: "Reclamos" },
     { id: "envios", label: "Envíos" },
     { id: "interior", label: "Envíos al interior" },
     { id: "retiros", label: "Retiros en el local" },
     { id: "meli", label: "Mercado Libre" },
-    { id: "rendicion", label: "Rendición del flete" },
     { id: "historial", label: "Historial de envíos" },
     { id: "numeros", label: "Números" },
     { id: "facturas", label: "Facturas pendientes" },
     { id: "guia", label: "Guía y tareas" },
-    { id: "tareas", label: "Avisos del sector", soloAdmin: true },
   ],
   logistica: [
     { id: "envios", label: "Envíos confirmados" },
     { id: "historial", label: "Historial de envíos" },
-    { id: "tareas", label: "Avisos del sector", soloAdmin: true },
   ],
 };
 
@@ -2246,20 +2248,6 @@ function App() {
   const [vistaConsultas, setVistaConsultas] = useState(false);
   const [chatHilos, setChatHilos] = useState([]);
   const [chatCargando, setChatCargando] = useState(true);
-  const [chatEquipoOpen, setChatEquipoOpen] = useState(false);
-  const [tareasTurnoOpen, setTareasTurnoOpen] = useState(false);
-  // Cuál de los turnos ajenos está mirando el administrador.
-  const [turnoMirado, setTurnoMirado] = useState(null);
-  // El turno que corresponde mostrar: el propio si lo hay, y si no —solo para
-  // el administrador— el de quien esté trabajando, en modo lectura.
-  function turnoALaVista() {
-    const abiertos = (turnos || []).filter((t) => !t.fin);
-    const propio = turnoAbiertoDe(turnos || [], session?.nombre || "");
-    if (propio) return { turno: propio, soloMirando: false, abiertos: [] };
-    if (!isAdmin) return { turno: null, soloMirando: false, abiertos: [] };
-    const elegido = abiertos.find((t) => t.id === turnoMirado) || abiertos[0] || null;
-    return { turno: elegido, soloMirando: !!elegido, abiertos };
-  }
   // Los turnos que quedaron abiertos se cierran solos a las 19:00. Se revisa
   // al entrar y cada 10 minutos. turnosConCierreAutomatico devuelve null si no
   // hay nada que cerrar, para no escribirle a la base en cada vuelta.
@@ -2376,7 +2364,6 @@ function App() {
     });
   }, [session]);
 
-  const [chatEquipoSinLeer, setChatEquipoSinLeer] = useState(0);
   const [misMensajesOpen, setMisMensajesOpen] = useState(false);
   const [activeSectorId, setActiveSectorId] = useState(null);
   const syncVersionsRef = useRef({});
@@ -2728,28 +2715,6 @@ function App() {
     return () => { active = false; stop(); window.clearInterval(iv); };
   }, [loading, session]);
   const chatSinLeer = chatHilos.filter((h) => clasificarHilo(h) === "sin_leer").length;
-
-  // --- Chat interno del equipo: contador de no leídos ---
-  useEffect(() => {
-    if (loading || !session) return undefined;
-    let active = true;
-    const yo = idDispositivo();
-    const recalcular = async (porSondeo = false) => {
-      try {
-        if (porSondeo && !(await tablaCambio("chat-interno", { huella: () => chatStore.huellaInterno() }))) return;
-        const msgs = await chatStore.internoListar();
-        if (!active) return;
-        let visto = "";
-        try { visto = localStorage.getItem("dg_chat_interno_visto") || ""; } catch (e) {}
-        const n = msgs.filter((m) => m.autor_id !== yo && String(m.created_at) > visto).length;
-        setChatEquipoSinLeer(n);
-      } catch (e) {}
-    };
-    recalcular();
-    const stop = chatStore.internoSubscribe(() => recalcular());
-    const iv = window.setInterval(() => { if (pestanaVisible()) recalcular(true); }, 180000);
-    return () => { active = false; stop(); window.clearInterval(iv); };
-  }, [loading, session, chatEquipoOpen]);
 
   // --- Presencia: avisar que hay alguien del equipo con la app abierta ---
   useEffect(() => {
@@ -3571,7 +3536,6 @@ function App() {
             recursos={recursos} onChangeRecursos={persistRecursos}
             guias={guias} onChangeGuias={persistGuias}
             turnos={turnos || []} onChangeTurnos={persistTurnosAnotado}
-            misiones={misiones || []} onChangeMisiones={persistMisiones}
             tareasSector={tareasSector || {}} onChangeTareasSector={persistTareasSector}
             facturas={facturas} onChangeFacturas={persistFacturas}
             enviosLogistica={enviosLogistica} onChangeEnviosLogistica={persistSalidasAnotado}
@@ -3594,53 +3558,6 @@ function App() {
         )}
         {movMoneyOpen && isAdmin && (
           <MovimientoRapidoModal onClose={() => setMovMoneyOpen(false)} onGuardar={guardarMovimientoRapido} driveUrl={integraciones?.driveFacturasUrl || ""} gastos={purchases || []} />
-        )}
-
-        {/* El botón de tareas: con el turno propio abierto es para tildar; al
-            administrador le aparece igual cuando hay alguien trabajando, para
-            ver lo mismo que ve esa persona (sin poder tocarle nada). */}
-        {(() => {
-          const v = turnoALaVista();
-          if (!session || !v.turno) return null;
-          const pasos = pasosDePersona((tareasSector && tareasSector[sectorDelTurno(v.turno)]) || [], v.turno.persona);
-          const hechas = pasos.filter((p) => (v.turno.tareas || {})[p.id]).length;
-          return (
-            <button className={`dg-fab-tareas ${v.soloMirando ? "dg-fab-tareas-mirando" : ""}`}
-              onClick={() => setTareasTurnoOpen(true)}
-              title={v.soloMirando ? `Ver el turno de ${v.turno.persona || "alguien"}` : "Tareas del turno"}
-              aria-label={v.soloMirando ? "Ver el turno de otra persona" : "Tareas del turno"}>
-              <ClipboardList size={20} />
-              <span className="dg-fab-tareas-badge">{hechas}/{pasos.length}</span>
-            </button>
-          );
-        })()}
-        {tareasTurnoOpen && session && (() => {
-          const v = turnoALaVista();
-          if (!v.turno) return null;
-          return (
-            <TareasDelTurnoPanel
-              pasos={pasosDePersona((tareasSector && tareasSector[sectorDelTurno(v.turno)]) || [], v.turno.persona)}
-              turno={v.turno}
-              soloMirando={v.soloMirando}
-              otrosTurnos={v.abiertos}
-              onElegirTurno={(id) => setTurnoMirado(id)}
-              onClose={() => setTareasTurnoOpen(false)}
-              onToggle={(pasoId) => {
-                const tareas = { ...(v.turno.tareas || {}) };
-                if (tareas[pasoId]) delete tareas[pasoId]; else tareas[pasoId] = true;
-                persistTurnosAnotado((turnos || []).map((t) => (t.id === v.turno.id ? { ...t, tareas } : t)));
-              }}
-            />
-          );
-        })()}
-        {session && (
-          <button className="dg-fab-chat" onClick={() => setChatEquipoOpen(true)} title="Chat del equipo" aria-label="Chat del equipo">
-            <MessageSquare size={22} />
-            {chatEquipoSinLeer > 0 && <span className="dg-fab-chat-badge">{chatEquipoSinLeer > 9 ? "9+" : chatEquipoSinLeer}</span>}
-          </button>
-        )}
-        {chatEquipoOpen && session && (
-          <ChatEquipoPanel session={session} onClose={() => { setChatEquipoOpen(false); setChatEquipoSinLeer(0); }} sectors={sectors} onUpdateSector={updateSector} isAdmin={isAdmin} />
         )}
 
       {/* Estas ventanas van adentro de .dg-app para recibir los colores del
@@ -8166,7 +8083,7 @@ function ClientesPanel({ pedidos, reclamos = [], onRepetir }) {
                 <span className="dg-cliente-dato"><b>{c.compras}</b><small>{c.compras === 1 ? "compra" : "compras"}</small></span>
                 <span className="dg-cliente-dato"><b>{money(gastado(c))}</b><small>en total</small></span>
                 <span className="dg-cliente-dato"><b>{c.ultima ? fechaEntregaCorta(c.ultima) : "—"}</b><small>última</small></span>
-                {recl.length > 0 && <span className="dg-envios-chip-tipo dg-chip-devolucion">{recl.length} {recl.length === 1 ? "reclamo" : "reclamos"}</span>}
+                {recl.length > 0 && <span className="dg-envios-chip-tipo dg-chip-reclamo">{recl.length} {recl.length === 1 ? "reclamo" : "reclamos"}</span>}
                 <ChevronRight size={16} className={esteAbierto ? "dg-presu-chevron-on" : ""} />
               </button>
               {esteAbierto && (
@@ -8175,7 +8092,7 @@ function ClientesPanel({ pedidos, reclamos = [], onRepetir }) {
                     <li><span>Teléfono</span><b className="dg-salida-dato">{c.celular || "—"}</b></li>
                     <li><span>DNI / CUIT</span><b className="dg-salida-dato">{c.dniCuit || "—"}</b></li>
                     <li><span>Dirección</span><b className="dg-salida-dato">{[c.detalleEntrega, c.piso, c.barrio || c.localidad].filter(Boolean).join(" · ") || "—"}</b></li>
-                    <li><span>Cómo lo recibe</span><b className="dg-salida-dato">{c.metodo || "—"}</b></li>
+                    <li><span>Cómo lo recibe</span><b className="dg-salida-dato">{c.metodo ? <EtiquetaEntrega metodo={c.metodo} chica /> : "—"}</b></li>
                   </ul>
                   {wa && <a className="dg-btn-ghost dg-mini-btn" style={{ marginTop: 8 }} href={wa} target="_blank" rel="noopener noreferrer"><MessageCircle size={13} /> WhatsApp</a>}
                   <div className="dg-salida-tit" style={{ marginTop: 14 }}>Lo que compró</div>
@@ -8323,7 +8240,7 @@ function embalajeTaller(p) {
   if (p?.metodo === "Envío flex") return "reforzado";
   return "comun";
 }
-function claseSalidaTaller(p) { return p?.metodo === "Envío" ? "envio" : p?.metodo === "Retira" ? "retira" : "otro"; }
+function claseSalidaTaller(p) { return { "Envío": "envio", "Retira": "retira", "Colocación": "coloca" }[p?.metodo] || "otro"; }
 function FranjaEmbalaje({ pedido: p }) {
   const e = embalajeTaller(p);
   if (e === "cajon") {
@@ -8352,7 +8269,7 @@ function EtiquetaEmbalaje({ pedido: p }) {
   if (e === "cajon") return <span className="dg-emb-pill dg-emb-pill-cajon">CAJÓN · INTERIOR</span>;
   if (e === "reforzado") return <span className="dg-emb-pill dg-emb-pill-reforzado">REFORZADO · FLEX</span>;
   const c = claseSalidaTaller(p);
-  return <span className={`dg-emb-pill dg-emb-pill-${c}`}>{c === "otro" ? (p?.metodo || "—") : c === "envio" ? "ENVÍO" : "RETIRA"}</span>;
+  return <span className={`dg-emb-pill dg-emb-pill-${c}`}>{c === "otro" ? (p?.metodo || "—") : p.metodo.toUpperCase()}</span>;
 }
 function funcionesDetalladas(p) {
   const l = [];
@@ -12627,6 +12544,29 @@ function prepararEntregaEditada(pedidos, grupo, editado, montosPorEspejo, regist
   return { actualizados, ingresos };
 }
 
+// La fecha que va en el recuadro de la tarjeta: la de entrega. Si ya está
+// agendado el envío, esa; si no, la que se cargó en el pedido.
+function fechaDeLaTarjeta(espejos) {
+  const vivos = espejos.filter((e) => e.estado !== "Cancelado");
+  if (!vivos.length) return { titulo: "Cancelado", dia: "—", pasada: false };
+  if (vivos.every((e) => e.estado === "Entregado")) {
+    return { titulo: "Entregado", dia: fechaDiaCorto(vivos.map((e) => diaLocalDe(e.entregadoFecha)).filter(Boolean).sort().pop()), pasada: false };
+  }
+  const faltan = vivos.filter((e) => e.estado !== "Entregado");
+  const iso = faltan.map(fechaEnvioOListo).filter(Boolean).sort()[0] || "";
+  const { metodo, fechaEnvio } = faltan[0];
+  const titulo = faltan.every((e) => e.estado === "Despachado") ? "Despachado"
+    : METODOS_ENVIO_GENERAL.includes(metodo) ? "Entrega"
+      : fechaEnvio ? ({ "Retira": "Retira", "Interior": "Sale" }[metodo] || "Entrega") : "Listo para";
+  return { titulo, dia: fechaDiaCorto(iso), pasada: !!iso && titulo !== "Despachado" && iso < isoLocal(new Date()) };
+}
+// «lun 28/12»
+function fechaDiaCorto(iso) {
+  const [y, m, d] = String(iso || "").slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return "";
+  return `${(DIAS_PARA_MOSTRAR[new Date(y, m - 1, d).getDay()] || "").toLowerCase().slice(0, 3)} ${d}/${m}`;
+}
+
 function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar = true, sessionSectorId, incomes, onCreateIncome, onRegistrar, kommoSubdominio, stockEspejos, onChangeStockEspejos, desdePresupuesto, onPresupuestoUsado, linkResena = "" }) {
   // Los espejos de un presupuesto que faltan cargar: cada «Guardar y cargar
   // otro espejo» toma el siguiente.
@@ -13009,7 +12949,8 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
           const saldo = espejos.reduce((total, espejo) => total + Math.max(0, pedidoSaldo(espejo)), 0);
           const metodos = [...new Set(espejos.map((espejo) => espejo.metodo || "A confirmar"))];
           const metodoLabel = metodos.length === 1 ? metodos[0] : "Entrega mixta";
-          const MetodoIcon = metodos.length === 1 ? (METODO_ICONS[metodoLabel] || Package) : Package;
+          const fecha = fechaDeLaTarjeta(espejos);
+          const medidas = [...new Set(espejos.map((e) => medidaEspejo(e, { cm: false })).filter(Boolean))];
           const pasos = espejos.map(resumenPasoPedido);
           const paso = pasos.reduce((anterior, actual) => {
             if (!anterior) return actual;
@@ -13018,26 +12959,31 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
           const todosFacturados = espejos.every(pedidoFacturadoOEfectivo);
           return (
             <details
-              className={`dg-pedido-card dg-order-card dg-order-disclosure dg-order-group-card ${grupoTieneListos ? "dg-order-group-con-listos" : ""} ${grupoCompletamenteListo ? "dg-order-group-listo" : ""}`}
+              className={`dg-pedido-card dg-order-card dg-order-disclosure dg-order-group-card dg-order-ent-${(ENTREGA_ESTILO[metodoLabel] || ENTREGA_ESTILO.default).clase} ${grupoTieneListos ? "dg-order-group-con-listos" : ""} ${grupoCompletamenteListo ? "dg-order-group-listo" : ""}`}
               key={grupo.key}
             >
               <summary className="dg-order-compact" aria-label={`Abrir pedido de ${p.cliente || "cliente sin nombre"}`}>
+                {/* Lo primero que se tiene que leer (Facundo, 26/12/2026): el
+                    nombre, los espejos, cómo se entrega y para cuándo. */}
                 <span className="dg-order-compact-item dg-order-compact-client">
-                  <strong><i>#{p.orden}</i> {p.cliente || "Sin nombre"}{esUrgente(p) && <span className="dg-pedido-flag">{p.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}{espejos.some(esEnvioInterior) && <span className="dg-pedido-flag dg-flag-interior">INTERIOR</span>}</strong>
+                  <strong>{p.cliente || "Sin nombre"}{esUrgente(p) && <span className="dg-pedido-flag">{p.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}</strong>
+                  <span className="dg-order-compact-step">
+                    <i>#{p.orden}</i> {grupoCompletamenteListo
+                      ? <b className="dg-order-ready-label">✓ Pedido listo</b>
+                      : <>{paso?.label}{grupoTieneListos && <b className="dg-order-ready-label"> · ✓ {cantidadListos} de {cantidadEspejos} listos</b>}</>}
+                  </span>
                 </span>
                 <span className="dg-order-compact-item dg-order-compact-measure">
                   <strong>{cantidadEspejos === 1 ? medidaEspejo(p) : `${cantidadEspejos} espejos`}</strong>
+                  {cantidadEspejos > 1 && medidas.length > 0 && <span title={medidas.join(" · ")}>{medidas.join(" · ")}</span>}
                 </span>
-                <span className="dg-order-compact-item dg-order-compact-method">
-                  <strong><MetodoIcon size={12} /> {metodoLabel}</strong>
+                <span className="dg-order-compact-item dg-order-compact-method"><EtiquetaEntrega metodo={metodoLabel} /></span>
+                <span className={`dg-order-compact-date ${fecha.pasada ? "dg-order-date-pasada" : ""} ${fecha.dia ? "" : "dg-order-date-sin"}`}>
+                  <small>{fecha.titulo}</small><strong>{fecha.dia || "sin fecha"}</strong>
                 </span>
-                <span className="dg-order-compact-item dg-order-compact-step">
-                  <strong>{paso?.numero}/{paso?.total} · {paso?.label}</strong>
-                  {grupoTieneListos && (
-                    <small className="dg-order-ready-label">
-                      {grupoCompletamenteListo ? "✓ Pedido listo" : `✓ ${cantidadListos}/${cantidadEspejos} listos`}
-                    </small>
-                  )}
+                <span className="dg-order-compact-plata">
+                <span className={`dg-order-compact-balance ${saldo > 0 ? "dg-order-balance-pending" : "dg-order-balance-paid"}`}>
+                  {saldo > 0 ? <>Saldo<strong>{money(saldo)}</strong></> : <strong>Saldado</strong>}
                 </span>
                 {canEditFull && (
                   <button
@@ -13049,11 +12995,8 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
                     {todosFacturados ? <CheckCircle2 size={13} /> : <FileText size={13} />} {todosFacturados ? "Facturado" : "Facturar todo"}
                   </button>
                 )}
-                <span className={`dg-order-compact-item dg-order-compact-balance ${saldo > 0 ? "dg-order-balance-pending" : "dg-order-balance-paid"}`}>
-                  <small>Saldo</small>
-                  <strong>{saldo > 0 ? money(saldo) : "Saldado"}</strong>
                 </span>
-                <ChevronRight size={17} className="dg-order-disclosure-chevron" />
+                <ChevronRight size={18} className="dg-order-disclosure-chevron" />
               </summary>
 
               <div className="dg-order-expanded">
@@ -14751,7 +14694,7 @@ function EnviosInteriorPanel({ pedidos, onChange, canEdit, onCreateIncome, onReg
                     return (
                       <Fragment key={f.clave}>
                       <tr
-                        className={`dg-envios-fila ${abierta ? "dg-envios-fila-abierta" : ""} ${elegida ? "dg-envios-fila-elegida" : ""} ${f.completo ? "" : "dg-interior-fila-falta"}`}
+                        className={`dg-envios-fila ${abierta ? "dg-envios-fila-abierta" : ""} dg-fila-ent-interior ${elegida ? "dg-envios-fila-elegida" : ""} ${f.completo ? "" : "dg-interior-fila-falta"}`}
                         onClick={() => setFilaAbierta(abierta ? null : f.clave)}
                         aria-expanded={abierta}>
                         <td className="dg-sel-col">
@@ -16287,7 +16230,7 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                                   </div>
 
                                   <div className="dg-salida-pie">
-                                    <span className="dg-salida-datos">{f.ventas > 1 ? "Pedidos" : "Pedido"} {ordenesDe(f.items)}{f.items.length > 1 ? ` · ${f.items.length} espejos` : ""} · {p.metodo}</span>
+                                    <span className="dg-salida-datos">{f.ventas > 1 ? "Pedidos" : "Pedido"} {ordenesDe(f.items)}{f.items.length > 1 ? ` · ${f.items.length} espejos` : ""} · <EtiquetaEntrega metodo={p.metodo} chica /></span>
                                     <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setEditandoFila(abiertoEditar ? null : f.clave)} aria-expanded={abiertoEditar}>
                                       <Pencil size={13} /> {abiertoEditar ? "Listo" : "Datos de entrega, horario y mapa"}
                                     </button>
@@ -16428,6 +16371,7 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
               // Con algún espejo todavía en fábrica va abajo, en «En producción».
               enProduccion: !items.every(pedidoEstaListo),
               flex: items.some((x) => x.metodo === "Envío flex"),
+              metodo: p.metodo,
               cliente: p.cliente || "Sin nombre",
               // Barrio y calle en una sola columna: son el mismo dato para el
               // que maneja, y en dos columnas la tabla no entraba en pantalla.
@@ -16464,7 +16408,7 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
             enProduccion: !sub.some((x) => !x.enProduccion),
             fecha: sub.map((x) => x.fecha).filter(Boolean).sort()[0] || "",
             visita: false, grupo: 1, ventas: ventasDe(items),
-            flex: sub.some((x) => x.flex), cliente: sub[0].cliente,
+            flex: sub.some((x) => x.flex), metodo: (sub.find((x) => x.flex) || sub[0]).metodo, cliente: sub[0].cliente,
             donde: dondes.length > 1 ? dondes.join(" / ") : (dondes[0] || ""),
             listoPara: sub.map((x) => x.listoPara).filter(Boolean).sort()[0] || "",
             productos: sub.map((x) => x.productos).join(", "),
@@ -16567,7 +16511,7 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                           </tr>
                         )}
                         <tr
-                          className={`dg-envios-fila ${abierta ? "dg-envios-fila-abierta" : ""} ${f.enProduccion ? "dg-envios-fila-nolista" : ""} ${atrasada ? "dg-envios-fila-atrasada" : deSemana ? "dg-envios-fila-semana" : ""} ${f.visita ? "dg-envios-fila-visita" : ""} ${f.flex ? "dg-envios-fila-flex" : ""} ${f.manual && f.tipo.clase ? `dg-envios-fila-${f.tipo.clase}` : ""} ${seleccion.has(f.clave) ? "dg-envios-fila-elegida" : ""} ${arrastre?.clave === f.clave ? "dg-fila-arrastrada" : ""} ${arrastre?.sobre === f.clave && arrastre.clave !== f.clave ? (arrastre.despues ? "dg-fila-soltar-despues" : "dg-fila-soltar-antes") : ""}`}
+                          className={`dg-envios-fila ${abierta ? "dg-envios-fila-abierta" : ""} ${f.enProduccion ? "dg-envios-fila-nolista" : ""} ${atrasada ? "dg-envios-fila-atrasada" : deSemana ? "dg-envios-fila-semana" : ""} ${f.visita ? "dg-envios-fila-visita" : ""} ${f.metodo ? `dg-fila-ent-${(ENTREGA_ESTILO[f.metodo] || ENTREGA_ESTILO.default).clase}` : f.manual && !f.tipo.clase ? "dg-fila-ent-envio" : ""} ${f.manual && f.tipo.clase ? `dg-envios-fila-${f.tipo.clase}` : ""} ${seleccion.has(f.clave) ? "dg-envios-fila-elegida" : ""} ${arrastre?.clave === f.clave ? "dg-fila-arrastrada" : ""} ${arrastre?.sobre === f.clave && arrastre.clave !== f.clave ? (arrastre.despues ? "dg-fila-soltar-despues" : "dg-fila-soltar-antes") : ""}`}
                           data-fila={f.clave}
                           data-bloque={bloqueDeSalida(f)}
                           onClick={() => setFilaAbierta(abierta ? null : f.clave)}
@@ -16595,15 +16539,13 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                               onClick={(ev) => ev.stopPropagation()}
                               onChange={() => alternarElegido(f.clave)} />
                           </td>
-                          <td className="dg-envios-fecha">{f.fecha ? fechaEntregaCorta(f.fecha) : <span className="dg-envios-falta">a coordinar</span>}</td>
+                          <td className="dg-envios-fecha">{f.fecha ? fechaEntregaCorta(f.fecha) : <span className="dg-envios-falta">a coordinar</span>}{(f.metodo || (f.manual && !f.tipo.clase)) && <EtiquetaEntrega metodo={f.metodo || "Envío"} chica />}</td>
                           <td className="dg-envios-nombre">
                             {f.manual
-                              ? <span className="dg-envios-visita-nombre"><button type="button" className="dg-envios-nombre-btn" title={abierta ? "Cerrar" : "Ver la salida"}>{f.cliente}</button><span className={`dg-envios-chip-tipo ${f.tipo.clase ? `dg-chip-${f.tipo.clase}` : ""}`}>{f.tipo.corto}</span></span>
+                              ? <span className="dg-envios-visita-nombre"><button type="button" className="dg-envios-nombre-btn" title={abierta ? "Cerrar" : "Ver la salida"}>{f.cliente}</button>{f.tipo.clase && <span className={`dg-envios-chip-tipo dg-chip-${f.tipo.clase}`}>{f.tipo.corto}</span>}</span>
                               : f.visita
                               ? <span className="dg-envios-visita-nombre">{f.cliente}<span className="dg-envios-chip-visita"><Wrench size={11} /> {f.sal ? f.sal.chip : "A domicilio"}</span></span>
-                              : f.flex
-                                ? <span className="dg-envios-visita-nombre"><button type="button" className="dg-envios-nombre-btn" title={abierta ? "Cerrar" : "Ver todo el envío"}>{f.cliente}</button><span className="dg-envios-chip-flex"><Zap size={11} /> Flex</span></span>
-                                : <button type="button" className="dg-envios-nombre-btn" title={abierta ? "Cerrar" : "Ver todo el envío"}>{f.cliente}</button>}
+                              : <button type="button" className="dg-envios-nombre-btn" title={abierta ? "Cerrar" : "Ver todo el envío"}>{f.cliente}</button>}
                             {!f.manual && !f.visita && aclaracionEntregaDe(f.items) && <span className="dg-envios-chip-tipo dg-chip-nota" title={aclaracionEntregaDe(f.items)}>Nota</span>}
                             {!f.manual && !f.visita && (() => {
                               const cs = estadoCobroSaldo(f.items);
@@ -17066,12 +17008,12 @@ function historialDeEnvios(pedidos, salidas) {
 }
 // El color de cada envío: los mismos que usa la lista de Envíos.
 function colorDeEnvio(f) {
-  let k = "accent";
+  let k = "fucsia";
   let nombre = "Envío";
   if (f.tipo === "interior") { k = "interior"; nombre = "Interior"; }
-  else if (f.tipo === "salida") { k = (f.salida && f.salida.clase) || "accent"; nombre = (f.salida && f.salida.corto) || "Salida"; }
+  else if (f.tipo === "salida") { k = (f.salida && f.salida.clase) || "fucsia"; nombre = (f.salida && f.salida.corto) || "Salida"; }
   else if (f.metodo === "Envío flex") { k = "flex"; nombre = "Flex"; }
-  else if (f.metodo === "Colocación") { k = "visita"; nombre = "Colocación"; }
+  else if (f.metodo === "Colocación") { k = "naranja"; nombre = "Colocación"; }
   return { color: `var(--dg-${k})`, rgb: `var(--dg-${k}-rgb)`, nombre };
 }
 // Lo que se busca: nombre, teléfono, dirección, número de pedido, qué llevó, guía.
@@ -17102,8 +17044,6 @@ function HistorialEnviosPanel({ pedidos, salidas = [] }) {
   const dias = [];
   const totalEspejos = filas.reduce((t, f) => t + f.espejos, 0);
   const totalCobrado = filas.reduce((t, f) => t + f.cobrado, 0);
-  const totalRendido = filas.filter((f) => f.tipo === "flete" && f.rendicion && !f.porTransferencia).reduce((t, f) => t + f.cobrado, 0);
-  const totalSinRendir = filas.filter((f) => f.tipo === "flete" && !f.rendicion && !f.porTransferencia).reduce((t, f) => t + f.cobrado, 0);
   const cuantosAMano = filas.filter((f) => f.aMano).length;
   const filasVista = soloAMano && cuantosAMano > 0 ? filas.filter((f) => f.aMano) : filas;
   filasVista.forEach((f) => { const ult = dias[dias.length - 1]; if (ult && ult.dia === f.dia) ult.filas.push(f); else dias.push({ dia: f.dia, filas: [f] }); });
@@ -17130,7 +17070,7 @@ function HistorialEnviosPanel({ pedidos, salidas = [] }) {
         )}
       </div>
       <div className="dg-quickviews">
-        {[["todos", "Todo", "var(--dg-text-dim)"], ["flete", "Flete propio", "var(--dg-accent)"], ["interior", "Interior", "var(--dg-interior)"], ["salida", "Salidas a mano", "var(--dg-devolucion)"]].map(([id, label, color]) => (
+        {[["todos", "Todo", "var(--dg-text-dim)"], ["flete", "Flete propio", "var(--dg-fucsia)"], ["interior", "Interior", "var(--dg-interior)"], ["salida", "Salidas a mano", "var(--dg-devolucion)"]].map(([id, label, color]) => (
           <button key={id} type="button" className={`dg-quickview-btn dg-hist-filtro-tipo ${tipo === id ? "dg-quickview-on" : ""}`} style={{ "--tc": color }} onClick={() => setTipo(id)}>
             <span className="dg-hist-punto" aria-hidden="true" />{label} <b>{cuenta(id)}</b>
           </button>
@@ -17145,10 +17085,7 @@ function HistorialEnviosPanel({ pedidos, salidas = [] }) {
           <span>Espejos</span><strong>{totalEspejos}</strong><small>entregados o despachados</small>
         </div>
         <div className="dg-hist-stat" style={{ "--c": "var(--dg-success)" }}>
-          <span>Cobrado en la puerta</span><strong>{money(totalCobrado)}</strong><small>{totalRendido > 0 ? `${money(totalRendido)} ya rendido` : "nada rendido todavía"}</small>
-        </div>
-        <div className={`dg-hist-stat ${totalSinRendir > 0 ? "dg-hist-stat-alerta" : ""}`} style={{ "--c": totalSinRendir > 0 ? "var(--dg-warning)" : "var(--dg-text-faint)" }}>
-          <span>Falta rendir</span><strong>{money(totalSinRendir)}</strong><small>{totalSinRendir > 0 ? "el flete todavía no lo entregó" : "todo rendido"}</small>
+          <span>Cobrado en la puerta</span><strong>{money(totalCobrado)}</strong><small>lo que se cobró al entregar</small>
         </div>
       </div>
 
@@ -17185,7 +17122,7 @@ function HistorialEnviosPanel({ pedidos, salidas = [] }) {
                 const open = abierta === f.clave;
                 const fotos = f.items.map((x) => x.fotosEntrega).find((l) => Array.isArray(l) && l.length) || [];
                 const col = colorDeEnvio(f);
-                const estadoPlata = f.tipo === "interior" ? "" : f.cobrado <= 0 ? "nada" : f.porTransferencia ? "transferencia" : f.tipo === "flete" ? (f.rendicion ? "rendido" : "sinrendir") : "cobrado";
+                const estadoPlata = f.tipo === "interior" ? "" : f.cobrado <= 0 ? "nada" : f.porTransferencia ? "transferencia" : "cobrado";
                 return (
                   <article className={`dg-hist-card ${open ? "dg-hist-abierta" : ""}`} key={f.clave} style={{ "--hc": col.color, "--hc-rgb": col.rgb }}>
                     <button type="button" className="dg-hist-card-btn" onClick={() => setAbierta(open ? null : f.clave)} aria-expanded={open}>
@@ -17204,8 +17141,8 @@ function HistorialEnviosPanel({ pedidos, salidas = [] }) {
                             : f.cobrado > 0
                               ? <>
                                   <strong>{money(f.cobrado)}</strong>
-                                  <span className={`dg-hist-pill ${estadoPlata === "rendido" ? "dg-hist-pill-ok" : estadoPlata === "sinrendir" ? "dg-hist-pill-alerta" : "dg-hist-pill-info"}`}>
-                                    {estadoPlata === "rendido" ? <><Check size={12} /> Rendido</> : estadoPlata === "sinrendir" ? <><AlertTriangle size={12} /> Sin rendir</> : estadoPlata === "transferencia" ? "Por transferencia" : "Cobrado"}
+                                  <span className={`dg-hist-pill ${estadoPlata === "cobrado" ? "dg-hist-pill-ok" : "dg-hist-pill-info"}`}>
+                                    {estadoPlata === "transferencia" ? "Por transferencia" : <><Check size={12} /> Cobrado</>}
                                   </span>
                                 </>
                               : <span className="dg-hist-pill dg-hist-pill-nada">Sin cobro</span>}
@@ -17224,7 +17161,6 @@ function HistorialEnviosPanel({ pedidos, salidas = [] }) {
                           {f.celular && <li><span>Teléfono</span><a href={`tel:${String(f.celular).replace(/\D/g, "")}`}>{f.celular}</a></li>}
                           {f.horario && <li><span>Horario</span>{f.horario}</li>}
                           {f.tipo === "interior" && <li><span>Guía</span>{f.guia && f.otroTransporte ? `${f.guia} · ${f.fletero}` : f.guia ? <a href={linkViaCargo(f.guia)} target="_blank" rel="noopener noreferrer">{f.guia} · ver en Vía Cargo</a> : "sin cargar"}</li>}
-                          {f.rendicion && <li><span>Rendición</span>{f.rendicion.fletero || "El flete"} entregó {money(f.rendicion.entregado)} el {fechaEntregaCorta(String(f.rendicion.fecha || "").slice(0, 10))}</li>}
                           {f.tipo === "salida" && f.salida && <li><span>Tipo</span>{f.salida.label}</li>}
                           {f.aMano && <li><span>Cómo</span>Marcado entregado{f.desde ? ` desde «${f.desde}»` : " a mano"}, sin pasar por la lista de Envíos (sin aviso al cliente ni envío confirmado).</li>}
                           {aclaracionEntregaDe(f.items) && <li><span>Aclaración</span>{aclaracionEntregaDe(f.items)}</li>}
@@ -17498,7 +17434,7 @@ ${preguntaDeEntrega(prep)}`)) return;
                   return (
                     <Fragment key={f.clave}>
                       <tr
-                        className={`dg-envios-fila ${abierta ? "dg-envios-fila-abierta" : ""} ${vencido ? "dg-envios-fila-atrasada" : vieneHoy ? "dg-envios-fila-semana" : ""}`}
+                        className={`dg-envios-fila dg-fila-ent-retira ${abierta ? "dg-envios-fila-abierta" : ""} ${vencido ? "dg-envios-fila-atrasada" : vieneHoy ? "dg-envios-fila-semana" : ""}`}
                         onClick={() => setFilaAbierta(abierta ? null : f.clave)}
                         aria-expanded={abierta}>
                         <td className="dg-envios-fecha" data-label="Listo">{f.listoDesde ? fechaEntregaCorta(f.listoDesde) : <span className="dg-envios-falta">listo</span>}</td>
@@ -18895,7 +18831,7 @@ function ModalDestinoRecorrido({ direccionTexto, valorInicial, onConfirmar, onCa
           <div className="dg-modal-title"><MapPin size={15} /> Ubicación exacta del cliente</div>
           <button type="button" className="dg-icon-btn" onClick={onCancelar}><X size={18} /></button>
         </div>
-        <p className="dg-mapa-nota" style={{ padding: "0 16px 8px" }}>Tocá el mapa o arrastrá el 📍 hasta la puerta del cliente. Esto lo usa el flete para el mapa en vivo (así no tiene que buscar la dirección). {direccionTexto ? <em>({direccionTexto})</em> : null}</p>
+        <p className="dg-mapa-nota" style={{ padding: "0 16px 8px" }}>Tocá el mapa o arrastrá el 📍 hasta la puerta del cliente. Es lo que se abre cuando el flete toca «Cómo llegar». {direccionTexto ? <em>({direccionTexto})</em> : null}</p>
         {buscando
           ? <p className="dg-mapa-nota" style={{ padding: 24, textAlign: "center" }}>Buscando la dirección…</p>
           : <div ref={canvasRef} style={{ height: 320, width: "100%", background: "var(--dg-surface-2)" }} />}
@@ -19106,6 +19042,7 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
     const { extra, items } = x;
     const plata = plataDe(x);
     const tipo = extra ? tipoDeSalida(extra) : null;
+    const metodo = extra ? (tipo.clase ? "" : "Envío") : (items.find((p) => p.metodo === "Envío flex") || items[0]).metodo;
     const nombre = extra ? (extra.cliente || "Sin nombre") : datoEntrega(items, "cliente", "Sin nombre");
     const telefono = extra ? extra.telefono : datoEntrega(items, "celular", "");
     const telefono2 = extra ? "" : datoEntrega(items, "celular2", "");
@@ -19121,12 +19058,12 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
     const costoEnvio = extra ? 0 : costoEnvioDeVarios(items);
     const envioPagado = costoEnvio > 0 && plata.envio === 0;
     return (
-      <article className={`dg-parada${tipo && tipo.clase ? ` dg-parada-${tipo.clase}` : ""}`} key={x.key}>
+      <article className={`dg-parada${tipo && tipo.clase ? ` dg-parada-${tipo.clase}` : ""}${metodo ? ` dg-fila-ent-${(ENTREGA_ESTILO[metodo] || ENTREGA_ESTILO.default).clase}` : ""}`} style={extra ? undefined : { "--tono": (ENTREGA_ESTILO[metodo] || ENTREGA_ESTILO.default).color }} key={x.key}>
         <span className="dg-parada-num" aria-label={`Parada ${n}`}>{n}</span>
         <div className="dg-parada-cuerpo">
           <div className="dg-parada-cab">
             <h3>{nombre}</h3>
-            {tipo && tipo !== TIPOS_SALIDA.envio && <span className="dg-parada-tipo">{tipo.label}</span>}
+            {metodo ? <EtiquetaEntrega metodo={metodo} /> : <span className="dg-parada-tipo">{tipo.label}</span>}
             {horario && <span className="dg-parada-hora"><Clock size={14} /> {horario}</span>}
           </div>
           <p className="dg-parada-dir">{direccion || "Sin dirección cargada"}</p>
@@ -23842,7 +23779,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                           <span><b>Cliente</b> {p.cliente || "Sin nombre"}</span>
                                           <span><b>Tipo</b> {p.tipo || "—"}</span>
                                           <span><b>Pulido</b> {p.pulido || "—"}</span>
-                                          <span><b>Sale por</b> {p.metodo || "—"}</span>
+                                          <span><b>Sale por</b> <EtiquetaEntrega metodo={p.metodo} chica /></span>
                                           <span><b>Terminar</b> <RelojObjetivoFabrica pedido={p} /></span>
                                           {obs && <span className="dg-tdia-detalle-obs"><b>Observaciones</b> {obs}</span>}
                                           {aclaracionDe(p, "aclaracionTaller") && <span className="dg-tdia-detalle-obs dg-tdia-detalle-aclaracion"><b>Aclaración</b> {p.aclaracionTaller}</span>}
@@ -28392,6 +28329,32 @@ function SinAccesoSector({ nombre, motivo, onBack, onLogin }) {
   );
 }
 
+// Quién está a cargo, en la foto del sector. El administrador lo cambia ahí
+// mismo (antes se hacía desde «Avisos del sector»).
+function EncargadoDelSector({ sector, isAdmin, onUpdate }) {
+  const [texto, setTexto] = useState(null);
+  const guardar = () => {
+    if (texto === null) return;
+    const nuevo = texto.trim();
+    if (nuevo !== (sector.encargado || "")) onUpdate({ encargado: nuevo });
+    setTexto(null);
+  };
+  if (texto !== null) {
+    return (
+      <span><User size={13} />
+        <input className="dg-encargado-input" value={texto} autoFocus aria-label="Quién está a cargo" placeholder="Quién está a cargo"
+          onChange={(e) => setTexto(e.target.value)} onBlur={guardar}
+          onKeyDown={(e) => { if (e.key === "Enter") guardar(); if (e.key === "Escape") setTexto(null); }} />
+      </span>
+    );
+  }
+  return (
+    <span><User size={13} /> {sector.encargado || "Responsable por asignar"}
+      {isAdmin && <button type="button" className="dg-encargado-lapiz" title="Cambiar quién está a cargo" aria-label="Cambiar quién está a cargo" onClick={() => setTexto(sector.encargado || "")}><Pencil size={11} /></button>}
+    </span>
+  );
+}
+
 function SectorPage({
   sector, session, isAdmin, onUpdate, onRequestLogin, onBack,
   pedidos, onChangePedidos, vendedores, onChangeVendedores, incomes, onChangeIncomes,
@@ -28401,53 +28364,27 @@ function SectorPage({
   stockMateriales, onChangeStockMateriales,
   empleadosSueldo, onChangeEmpleadosSueldo, liquidaciones, onChangeLiquidaciones, onCreatePurchase,
   admins, onChangeAdmins, auditoria, onRegistrar, kommoSubdominio, driveFacturasUrl, editorListas = "", linkResena = "",
-  guias = {}, onChangeGuias, turnos = [], onChangeTurnos, misiones = [], onChangeMisiones,
+  guias = {}, onChangeGuias, turnos = [], onChangeTurnos,
   tareasSector = {}, onChangeTareasSector,
   trabasTaller = {}, onCambiarTrabas, ordenSalidas = {}, onChangeOrdenSalidas, ordenFabrica = {}, onChangeOrdenFabrica,
   proveedores, onChangeProveedores, gastosFijosPlantillas, onChangeGastosFijosPlantillas,
   deudas, onChangeDeudas, notasAnotador, onChangeNotasAnotador,
   ml, abrirML = 0, onMLAbierto, accesosSectores = {},
 }) {
-  const tabs = (SECTOR_SUBPAGES[sector.id] || [{ id: "tareas", label: "Tareas" }]).filter((t) => !t.soloAdmin || isAdmin);
+  const tabs = (SECTOR_SUBPAGES[sector.id] || [{ id: "", label: sector.name }]).filter((t) => !t.soloAdmin || isAdmin);
   const [subpage, setSubpage] = useState(tabs[0].id);
   useEffect(() => { if (abrirML && tabs.some((t) => t.id === "meli")) { setSubpage("meli"); if (onMLAbierto) onMLAbierto(); } }, [abrirML]); // eslint-disable-line react-hooks/exhaustive-deps
   // Un presupuesto que se está pasando a pedido (ver «PRESUPUESTOS QUE SE
   // SIGUEN»): el presupuestador lo deja acá y Pedidos lo abre.
   const [presupuestoAPedido, setPresupuestoAPedido] = useState(null);
-  // Las misiones de hoy que esta persona todavía no vio. El cartel sale una
-  // sola vez; después quedan en «Mi turno» hasta marcarlas hechas.
-  const personaMision = session?.nombre || "";
-  const hoyMision = isoLocal(hoyLocal());
-  const misionesHoy = misionesDelDia(misiones, hoyMision, sector.id, personaMision);
-  const [misionCerrada, setMisionCerrada] = useState(false);
-  const porVer = misionCerrada ? [] : misionesSinVer(misiones, hoyMision, sector.id, personaMision);
-  function aceptarMisiones() {
-    const clave = String(personaMision || "").trim().toLowerCase();
-    setMisionCerrada(true);
-    if (!clave || !porVer.length) return;
-    const ids = new Set(porVer.map((m) => m.id));
-    onChangeMisiones((misiones || []).map((m) => (ids.has(m.id)
-      ? { ...m, aceptada: { ...(m.aceptada || {}), [clave]: new Date().toISOString() } } : m)));
-  }
-  function marcarMisionHecha(m) {
-    const clave = String(personaMision || "").trim().toLowerCase();
-    if (!clave) return;
-    const hecha = { ...(m.hecha || {}) };
-    const hechaPor = { ...(m.hechaPor || {}) };
-    if (hecha[clave]) { delete hecha[clave]; delete hechaPor[clave]; }
-    else { hecha[clave] = new Date().toISOString(); hechaPor[clave] = personaMision; }
-    onChangeMisiones((misiones || []).map((x) => (x.id === m.id ? { ...x, hecha, hechaPor } : x)));
-  }
-
-  // Nadie ficha a mano: apenas entran a la pantalla se les abre el turno. El
-  // cierre sí lo hacen ellos a la tarde, y si se olvidan se cierra solo a las
-  // 19:00. El administrador no ficha: entra a mirar.
+  // Nadie ficha a mano: apenas entran a la pantalla se les abre el turno y se
+  // cierra solo a las 19:00. Es lo que usa la casa del inicio para mostrar
+  // quién está. El administrador no ficha: entra a mirar.
   //   · Solo en SU sector: un encargado de PostVenta que se asoma a Ventas no
   //     abre un turno de Ventas.
   //   · Solo de 6 a 19: mirar la app a la noche no es entrar a trabajar.
   //   · Una vez por día: si ya cerró el turno de hoy no se le vuelve a abrir
-  //     al instante (se reabría solo apenas lo cerraba). Si volvió, lo abre él
-  //     desde «Mi turno».
+  //     al instante (se reabría solo apenas lo cerraba).
   const entradaAuto = (SECTORES_CON_TURNO[sector.id] || {}).entrada === "automatica";
   const personaAuto = session?.role === "sector" ? (session?.nombre || "") : "";
   const esSuSector = !session?.sectorId || session.sectorId === sector.id || !tieneTurno(session.sectorId);
@@ -28464,8 +28401,6 @@ function SectorPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entradaAuto, personaAuto, esSuSector, yaTieneTurno, yaTuvoHoy, enHorario, sector.id, DATOS_FRESCOS]);
   const Icon = ICONS[sector.icon];
-  const { key } = getStatus(sector.tasks);
-  const glow = STATUS[key].glow;
   const esEncargado = session?.role === "sector" && session.tipo !== "operario";
   const puedeBorrar = isAdmin || esEncargado; // los operarios no borran registros
   // Cualquier encargado (de cualquier sector) tiene acceso operativo completo a
@@ -28519,8 +28454,7 @@ function SectorPage({
             <div><h1>{sector.name}</h1><p>{SECTOR_DESCRIPTIONS[sector.id]}</p></div>
           </div>
           <div className="dg-sector-hero-meta">
-            <span><User size={13} /> {sector.encargado || "Responsable por asignar"}</span>
-            <span style={{ "--glow": glow }}><i /> {STATUS[key].label}</span>
+            <EncargadoDelSector sector={sector} isAdmin={isAdmin} onUpdate={onUpdate} />
           </div>
         </div>
       </section>
@@ -28540,10 +28474,6 @@ function SectorPage({
           que el de fábrica: se cierra una vez y no vuelve hasta mañana. */}
       {sector.id === "postventa" && canSeePedidos && <AvisosFlotantesPostventa reclamos={reclamos} />}
 
-      {subpage === "tareas" && (
-        <SectorTasksPanel sector={sector} session={session} isAdmin={isAdmin} onUpdate={onUpdate} onRequestLogin={onRequestLogin} />
-      )}
-
       {subpage === "presupuestador" && (
         canQuote ? <QuotePage config={quoteConfig} onConfigChange={onChangeQuoteConfig} quotes={quotes} onQuotesChange={onChangeQuotes} isAdmin={isAdmin}
           onPasarAPedido={canSeePedidos ? (datos) => { setPresupuestoAPedido(datos); setSubpage("pedidos"); } : undefined} />
@@ -28560,11 +28490,6 @@ function SectorPage({
               setSubpage("pedidos");
             } : undefined} />
         ) : <LockedPage label="Clientes" onLogin={onRequestLogin} />
-      )}
-
-      {subpage === "crm" && (
-        canQuote ? <AccesoKommoPanel kommoSubdominio={kommoSubdominio} isAdmin={isAdmin} />
-          : <LockedPage label="El CRM" onLogin={onRequestLogin} />
       )}
 
       {subpage === "recursos" && <RecursosVentaPanel recursos={recursos} onChange={onChangeRecursos} isAdmin={isAdmin} />}
@@ -28599,28 +28524,6 @@ function SectorPage({
       )}
 
       {subpage === "numeros" && sector.id === "fabrica" && isAdmin && <NumerosFabricaPanel pedidos={pedidos} />}
-
-      {subpage === "misiones" && sector.id === "administracion" && isAdmin && (
-        <MisionesPanel misiones={misiones} onChange={onChangeMisiones} sectors={sectors} session={session} usuarios={admins} />
-      )}
-
-      {porVer.length > 0 && personaMision && (
-        <MisionDelSistema misiones={porVer} persona={personaMision} onAceptar={aceptarMisiones} />
-      )}
-
-      {subpage === "turno" && tieneTurno(sector.id) && misionesHoy.length > 0 && (
-        <MisionesDelTurno misiones={misionesHoy} persona={personaMision} onHecha={marcarMisionHecha} />
-      )}
-
-      {subpage === "turno" && tieneTurno(sector.id) && (
-        canSeePedidos ? (
-          <TurnosPanel
-            turnos={turnos} onChange={onChangeTurnos} pasos={tareasSector?.[sector.id] || []}
-            auditoria={auditoria} session={session} isAdmin={isAdmin} sectorId={sector.id}
-            pedidos={pedidos}
-          />
-        ) : <LockedPage label="Mi turno" onLogin={onRequestLogin} />
-      )}
 
       {subpage === "numeros" && sector.id === "postventa" && (
         canSeePedidos ? <NumerosPostventaPanel pedidos={pedidos} reclamos={reclamos} />
@@ -28690,11 +28593,6 @@ function SectorPage({
           : <LockedPage label="Historial de envíos" onLogin={onRequestLogin} />
       )}
 
-      {subpage === "rendicion" && sector.id === "postventa" && (
-        canSeePedidos ? <RendicionFletePanel pedidos={pedidos} onChange={onChangePedidos} canEdit={canEditPostventa} onRegistrar={onRegistrar} />
-          : <LockedPage label="Rendición del flete" onLogin={onRequestLogin} />
-      )}
-
       {subpage === "retiros" && sector.id === "postventa" && (
         canSeePedidos ? <RetirosPanel pedidos={pedidos} onChange={onChangePedidos} canEdit={canEditPostventa} onCreateIncome={onCreateIncome} onRegistrar={onRegistrar} />
           : <LockedPage label="Retiros en el local" onLogin={onRequestLogin} />
@@ -28746,14 +28644,15 @@ function Style() {
         --dg-success:#3DD6B0; --dg-success-rgb:61,214,176;
         --dg-warning:#FFB547; --dg-warning-rgb:255,181,71; --dg-warning-2:#FFB547;
         /* Envío flex: amarillo, para que se vea de una en la tabla de envíos.
-           Las visitas a domicilio pasaron a lavanda: con el ámbar de antes se
-           confundían con los flex. */
-        --dg-flex:#F2CC4E; --dg-flex-rgb:242,204,78;
-        --dg-visita:#B79CE8; --dg-visita-rgb:183,156,232;
+           Las visitas a domicilio van en celeste y las devoluciones en gris
+           acero: el lavanda se confundía con Interior y el naranja es de
+           Colocación (26/12/2026). */
+        --dg-flex:#FFDA3D; --dg-flex-rgb:255,218,61;
+        --dg-visita:#63C9EE; --dg-visita-rgb:99,201,238;
         /* Las salidas cargadas a mano, cada tipo con su color. */
         --dg-cambio:#5FC9C0; --dg-cambio-rgb:95,201,192;
         --dg-retiro:#7DA7F5; --dg-retiro-rgb:125,167,245;
-        --dg-devolucion:#F0955A; --dg-devolucion-rgb:240,149,90;
+        --dg-devolucion:#AFBCCC; --dg-devolucion-rgb:175,188,204;
         --dg-material:#B9A58C; --dg-material-rgb:185,165,140;
         --dg-danger:#FF6B7A; --dg-danger-rgb:255,107,122;
         --dg-estado-grabado:#7FB3D4; --dg-estado-bisel:#A99AD6; --dg-estado-biseladora:#E0A96B;
@@ -28783,15 +28682,15 @@ function Style() {
         --dg-warning:#8E4816; --dg-warning-rgb:168,86,26; --dg-warning-2:#7E3F12;
         /* En claro el amarillo de los fondos es vivo (-rgb) y el del texto,
            oscuro (--dg-flex), para que se lea sobre crema. */
-        --dg-flex:#7A5C00; --dg-flex-rgb:230,184,0;
-        --dg-visita:#5E43A0; --dg-visita-rgb:118,84,196;
+        --dg-flex:#6E5300; --dg-flex-rgb:245,196,0;
+        --dg-visita:#0B6187; --dg-visita-rgb:20,130,180;
         --dg-cambio:#14665F; --dg-cambio-rgb:32,150,140;
         --dg-retiro:#244F9E; --dg-retiro-rgb:60,110,210;
-        --dg-devolucion:#8F4512; --dg-devolucion-rgb:215,110,40;
+        --dg-devolucion:#46556A; --dg-devolucion-rgb:90,110,135;
         --dg-material:#5C4D3A; --dg-material-rgb:140,120,92;
         --dg-danger:#B23A48; --dg-danger-rgb:178,58,72;
         --dg-estado-grabado:#2F6E93; --dg-estado-bisel:#5B4C86; --dg-estado-biseladora:#8A5A2A;
-        --dg-interior:#5B4BB5; --dg-interior-rgb:91,75,181; --dg-on-interior:#FFFFFF;
+        --dg-interior:#6D3CC4; --dg-interior-rgb:109,60,196; --dg-on-interior:#FFFFFF;
         --dg-sec-ventas:#8A6420; --dg-sec-administracion:#4E4694;
         --dg-sec-fabrica:#6B5E4F; --dg-sec-postventa:#9A4B2E; --dg-sec-logistica:#35637E;
         --dg-shadow:rgba(34,30,61,.16);
@@ -29258,7 +29157,7 @@ function Style() {
       .dg-month-chevron { transition: transform 0.15s ease; color:var(--dg-text-dim); }
       .dg-month-chevron-open { transform: rotate(90deg); }
       .dg-month-count { margin-left:auto; font-family:'JetBrains Mono', monospace; font-size:11px; color:var(--dg-text-dim); background:var(--dg-surface); padding:2px 8px; border-radius:100px; }
-      .dg-month-items { display:flex; flex-direction:column; gap:8px; padding:10px; }
+      .dg-month-items { display:flex; flex-direction:column; gap:12px; padding:10px; }
 
 
       .dg-panel-control { max-width:960px; }
@@ -29460,18 +29359,19 @@ function Style() {
          siga viendo como visita aunque esté pasada de fecha. */
       .dg-envios-fila-visita { background:rgba(var(--dg-visita-rgb),.12); }
       .dg-envios-fila-visita > td:first-child { box-shadow:inset 3px 0 0 rgb(var(--dg-visita-rgb)); }
-      /* Envío flex: amarillo, para distinguirlo de una ojeada. Va después de
-         atrasada/semana por lo mismo que la visita; la fecha sigue en rojo si
-         está atrasado. */
-      .dg-envios-fila-flex { background:rgba(var(--dg-flex-rgb),.18); }
-      .dg-envios-fila-flex > td:first-child { box-shadow:inset 3px 0 0 rgb(var(--dg-flex-rgb)); }
+      /* Cada forma de entrega con su franja. Va después de atrasada/semana por
+         lo mismo que la visita; la fecha sigue en rojo si está atrasado. */
+      :is(.dg-fila-ent-envio, .dg-fila-ent-flex, .dg-fila-ent-coloca, .dg-fila-ent-interior, .dg-fila-ent-retira) > td:first-child { box-shadow:inset 4px 0 0 rgb(var(--e-rgb)); }
+      .dg-fila-ent-envio { --e-rgb:var(--dg-fucsia-rgb); } .dg-fila-ent-flex { --e-rgb:var(--dg-flex-rgb); } .dg-fila-ent-coloca { --e-rgb:var(--dg-naranja-rgb); }
+      .dg-fila-ent-interior { --e-rgb:var(--dg-interior-rgb); } .dg-fila-ent-retira { --e-rgb:var(--dg-verde-retira-rgb); }
+      .dg-fila-ent-flex { background:rgba(var(--dg-flex-rgb),.14); }
+      .dg-fila-ent-coloca { background:rgba(var(--dg-naranja-rgb),.12); }
  /* Una visita atrasada lleva dos fondos encima: el rojo del texto se
          quedaba en 4,45 sobre tema claro. Se lo acerca al color del texto, que
          sube el contraste en los dos temas sin dejar de leerse como atraso. */
       .dg-envios-fila-visita.dg-envios-fila-atrasada .dg-envios-fecha { color:color-mix(in srgb, var(--dg-danger) 70%, var(--dg-text)); }
       .dg-envios-visita-nombre { display:inline-flex; align-items:center; gap:7px; font-weight:600; }
       .dg-envios-chip-visita { display:inline-flex; align-items:center; gap:3px; padding:1px 7px; border-radius:100px; background:rgba(var(--dg-visita-rgb),.20); color:color-mix(in srgb, var(--dg-visita) 55%, var(--dg-text)); font-size:11px; font-weight:600; white-space:nowrap; }
-      .dg-envios-chip-flex { display:inline-flex; align-items:center; gap:3px; flex:0 0 auto; padding:1px 7px; border-radius:100px; background:rgba(var(--dg-flex-rgb),.24); color:color-mix(in srgb, var(--dg-flex) 55%, var(--dg-text)); font-size:11px; font-weight:700; white-space:nowrap; }
       .dg-envios-visita-nombre .dg-envios-nombre-btn { min-width:0; }
       /* Las salidas cargadas a mano: fondo, franja y cartelito de su color.
          Van después de atrasada/semana, igual que flex y las visitas. */
@@ -29488,6 +29388,7 @@ function Style() {
       .dg-chip-visita { background:rgba(var(--dg-visita-rgb),.24); color:color-mix(in srgb, var(--dg-visita) 55%, var(--dg-text)); }
       .dg-chip-retiro { background:rgba(var(--dg-retiro-rgb),.24); color:color-mix(in srgb, var(--dg-retiro) 55%, var(--dg-text)); }
       .dg-chip-devolucion { background:rgba(var(--dg-devolucion-rgb),.24); color:color-mix(in srgb, var(--dg-devolucion) 55%, var(--dg-text)); }
+      .dg-chip-reclamo { background:rgba(var(--dg-danger-rgb),.18); color:color-mix(in srgb, var(--dg-danger) 55%, var(--dg-text)); }
       .dg-chip-material { background:rgba(var(--dg-material-rgb),.26); color:color-mix(in srgb, var(--dg-material) 55%, var(--dg-text)); }
       /* El renglón de cada día: qué sale ese día, contado por tipo. */
       .dg-envios-tabla tbody tr.dg-envios-dia { cursor:default; }
@@ -29743,6 +29644,9 @@ function Style() {
       .dg-envios-tabla tbody tr.dg-envios-nolistos:hover { background:transparent; }
       .dg-envios-nolistos > td { padding:0; height:0; border-top:1px dashed rgba(var(--dg-line-rgb),.7); }
       .dg-envios-fila-nolista:not(.dg-envios-fila-abierta) > td { opacity:.55; filter:grayscale(1); }
+      /* La franja y la palabra de cómo se entrega no se apagan. */
+      .dg-app .dg-salidas-tabla .dg-envios-fila-nolista:not(.dg-envios-fila-abierta) > td:nth-child(-n+2) { opacity:1; filter:none; }
+      .dg-salidas-tabla .dg-envios-fecha .dg-ent { display:flex; width:fit-content; margin-top:3px; }
       /* En claro el gris sobre papel se perdía (2,4 a 1): más presente, sigue apagada. */
       .dg-app[data-theme="light"] .dg-envios-fila-nolista:not(.dg-envios-fila-abierta) > td { opacity:.8; }
       .dg-envios-dia small { margin-left:10px; font-size:12px; color:var(--dg-text-dim); }
@@ -30964,9 +30868,23 @@ function Style() {
       .dg-fab-btn-interior { background:var(--dg-interior) !important; color:var(--dg-on-interior) !important; border-color:var(--dg-interior) !important; }
       .dg-flag-interior { background:var(--dg-interior) !important; color:var(--dg-on-interior) !important; }
       .dg-fab-flex { border:3px dashed var(--dg-flex); }
-      .dg-fab-envio { border-left:4px solid var(--dg-fucsia); }
-      .dg-app { --dg-fucsia:#F26BC1; --dg-verde-retira:#3DD6B0; --dg-on-flex:#2A1A00; }
-      .dg-app[data-theme="light"] { --dg-fucsia:#B0307F; --dg-verde-retira:#1A6B53; --dg-on-flex:#FFFFFF; }
+      .dg-fab-envio { border-left:5px solid rgb(var(--dg-fucsia-rgb)); }
+      .dg-app { --dg-fucsia:#F26BC1; --dg-fucsia-rgb:242,107,193; --dg-verde-retira:#62D97B; --dg-verde-retira-rgb:98,217,123;
+        --dg-naranja:#FF9A4D; --dg-naranja-rgb:255,154,77; --dg-on-flex:#2A1A00; }
+      .dg-app[data-theme="light"] { --dg-fucsia:#B0307F; --dg-fucsia-rgb:205,50,145; --dg-verde-retira:#1B7A34; --dg-verde-retira-rgb:34,150,70;
+        --dg-naranja:#A84600; --dg-naranja-rgb:236,115,20; --dg-on-flex:#FFFFFF; }
+      /* La cabecera y las ventanas del tema claro son índigo: van los tonos claros. */
+      .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) { --dg-fucsia:#F79AD6; --dg-fucsia-rgb:247,154,214;
+        --dg-verde-retira:#7BE092; --dg-verde-retira-rgb:123,224,146; --dg-naranja:#FFB27A; --dg-naranja-rgb:255,178,122; }
+      /* La forma de entrega, cada palabra con su color (26/12/2026). */
+      .dg-ent { --e:var(--dg-text-dim); --e-rgb:var(--dg-line-rgb); display:inline-flex; align-items:center; justify-content:center; padding:4px 12px; border:1px solid rgba(var(--e-rgb),.5); border-radius:999px; background:rgba(var(--e-rgb),.15); color:var(--e); font-family:'Jost',sans-serif; font-size:14px; font-weight:700; line-height:1.2; white-space:nowrap; }
+      .dg-ent-chica { padding:1px 8px; font-size:11px; }
+      .dg-ent-retira { --e:var(--dg-verde-retira); --e-rgb:var(--dg-verde-retira-rgb); }
+      .dg-ent-envio { --e:var(--dg-fucsia); --e-rgb:var(--dg-fucsia-rgb); }
+      .dg-ent-interior { --e:var(--dg-interior); --e-rgb:var(--dg-interior-rgb); }
+      .dg-ent-flex { --e:var(--dg-flex); --e-rgb:var(--dg-flex-rgb); }
+      .dg-ent-coloca { --e:var(--dg-naranja); --e-rgb:var(--dg-naranja-rgb); }
+      .dg-app[data-theme="light"] .dg-ent-flex { background:rgba(var(--e-rgb),.34); border-color:rgb(var(--e-rgb)); }
       .dg-emb { display:flex; align-items:center; gap:10px; padding:9px 13px; border-radius:calc(var(--dg-r-tarjeta) - 1px) calc(var(--dg-r-tarjeta) - 1px) 0 0; }
       .dg-emb svg { flex:none; }
       .dg-emb strong { display:block; font-size:14.5px; font-weight:800; letter-spacing:.03em; }
@@ -30979,7 +30897,9 @@ function Style() {
       .dg-emb-pill { display:inline-block; margin-left:6px; font-size:10.5px; font-weight:800; letter-spacing:.03em; padding:2px 6px; border-radius:4px; white-space:nowrap; vertical-align:middle; }
       .dg-emb-pill-cajon { background:var(--dg-interior); color:var(--dg-on-interior); }
       .dg-emb-pill-reforzado { background:var(--dg-flex); color:var(--dg-on-flex); }
+      .dg-emb-comun.dg-emb-coloca { color:var(--dg-naranja); background:color-mix(in srgb, var(--dg-naranja) 10%, var(--dg-surface)); }
       .dg-emb-pill-envio { color:var(--dg-fucsia); border:1px solid var(--dg-fucsia); }
+      .dg-emb-pill-coloca { color:var(--dg-naranja); border:1px solid var(--dg-naranja); }
       .dg-emb-pill-retira { color:var(--dg-verde-retira); border:1px solid var(--dg-verde-retira); }
       .dg-emb-pill-otro { color:var(--dg-text-dim); border:1px solid rgba(var(--dg-line-rgb),.14); font-weight:600; }
       .dg-forma-dibujo { flex:none; color:var(--dg-text); margin-right:2px; }
@@ -30996,8 +30916,8 @@ function Style() {
       .dg-lleva-nada { margin:6px 0 0; font-size:13.5px; color:var(--dg-text-dim); }
       .dg-tdia-fchips { display:flex; flex-wrap:wrap; gap:4px; }
       .dg-tdia-fchips span { font-size:12px; border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:4px; padding:1px 6px; white-space:nowrap; }
-      .dg-fab-coloca { border-left-color:var(--dg-estado-grabado); }
-      .dg-fab-retira { border-left:4px solid var(--dg-verde-retira); }
+      .dg-fab-coloca { border-left:5px solid rgb(var(--dg-naranja-rgb)); }
+      .dg-fab-retira { border-left:5px solid rgb(var(--dg-verde-retira-rgb)); }
       .dg-fab-terminado { box-shadow: 0 0 0 2px var(--dg-success); }
       .dg-sinacceso { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; min-height:60vh; padding:40px 20px; text-align:center; }
       .dg-sinacceso > span { display:flex; padding:15px; margin-bottom:6px; border-radius:50%; background:rgba(var(--dg-accent-rgb),.13); color:var(--dg-accent); }
@@ -31147,7 +31067,8 @@ function Style() {
       .dg-logi-resumen > div { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
       .dg-paradas { display:flex; flex-direction:column; gap:12px; }
       .dg-paradas-dia { margin:10px 0 -2px; font-family:'Jost',sans-serif; font-size:16px; font-weight:600; color:var(--dg-text); }
-      .dg-parada { --tono:var(--dg-accent); display:grid; grid-template-columns:34px minmax(0,1fr); gap:14px; padding:16px 18px 12px 16px; border:1px solid rgba(var(--dg-line-rgb),.16); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); }
+      .dg-parada { --tono:var(--dg-fucsia); display:grid; grid-template-columns:34px minmax(0,1fr); gap:14px; padding:16px 18px 12px 16px; border:1px solid rgba(var(--dg-line-rgb),.16); border-left:5px solid var(--tono); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); }
+      .dg-parada:is(.dg-fila-ent-envio, .dg-fila-ent-flex, .dg-fila-ent-coloca) { border-left-color:rgb(var(--e-rgb)); }
       .dg-parada-cambio { --tono:var(--dg-cambio); } .dg-parada-visita { --tono:var(--dg-visita); } .dg-parada-retiro { --tono:var(--dg-retiro); }
       .dg-parada-devolucion { --tono:var(--dg-devolucion); } .dg-parada-material { --tono:var(--dg-material); }
       .dg-parada-num { display:flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:50%; background:color-mix(in srgb, var(--tono) 16%, transparent); color:var(--tono); font-family:'Jost',sans-serif; font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; }
@@ -32570,7 +32491,9 @@ function Style() {
       .dg-sector-hero-title p { margin:4px 0 0; color:#E0D8CD; font-size:11px; text-shadow:0 1px 10px rgba(0,0,0,.5); }
       .dg-sector-hero-meta { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
       .dg-sector-hero-meta span { min-height:24px; display:flex; align-items:center; gap:5px; padding:4px 8px; border:1px solid rgba(238,226,210,.14); border-radius:var(--dg-r-control); background:rgba(7,6,5,.42); color:#E2DBD2; font-size:11px; backdrop-filter:blur(8px); }
-      .dg-sector-hero-meta i { width:6px; height:6px; border-radius:50%; background:var(--glow); }
+      .dg-encargado-lapiz { display:inline-flex; margin-left:3px; padding:4px; border:0; background:transparent; color:inherit; opacity:.75; cursor:pointer; }
+      .dg-encargado-lapiz:hover { opacity:1; }
+      .dg-encargado-input { width:150px; padding:2px 6px; border:1px solid rgba(238,226,210,.35); border-radius:var(--dg-r-detalle); background:rgba(7,6,5,.5); color:#F4EEE6; font:inherit; }
       .dg-sector-workbar { display:flex; align-items:center; margin-bottom:12px; padding:5px; border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); }
       .dg-sector-workbar .dg-sector-tabs { width:100%; display:flex; justify-content:flex-start; flex-wrap:nowrap; gap:3px; margin:0; padding:0; overflow-x:auto; border:0; scrollbar-width:none; }
       .dg-sector-workbar .dg-sector-tabs::-webkit-scrollbar { display:none; }
@@ -32626,7 +32549,6 @@ function Style() {
 
       .dg-order-card { gap:0; overflow:hidden; padding:0; border-radius:var(--dg-r-tarjeta); background:var(--dg-order-info); border-color:rgba(var(--dg-line-rgb),.18); box-shadow:0 8px 24px -22px var(--dg-shadow); }
       .dg-order-card:hover { transform:none; background:var(--dg-order-info); border-color:rgba(var(--dg-accent-rgb),.48); }
-      .dg-order-card.dg-order-group-con-listos { box-shadow:inset 4px 0 0 var(--dg-success),0 8px 24px -22px var(--dg-shadow); }
       .dg-order-card.dg-order-group-listo { border:2px solid var(--dg-success); box-shadow:0 0 0 1px rgba(var(--dg-success-rgb),.12),0 10px 26px -20px rgba(var(--dg-success-rgb),.85); }
       .dg-order-card.dg-order-group-listo:hover { border-color:var(--dg-success); }
       .dg-order-group-listo > .dg-order-compact { background:linear-gradient(90deg,rgba(var(--dg-success-rgb),.105),var(--dg-order-info) 38%); }
@@ -32689,24 +32611,37 @@ function Style() {
       .dg-order-disclosure { display:block; cursor:default; }
       .dg-order-disclosure > summary::-webkit-details-marker,
       .dg-order-mirror > summary::-webkit-details-marker,
-      .dg-order-compact { display:grid; grid-template-columns:minmax(150px,1.35fr) minmax(78px,.55fr) minmax(96px,.66fr) minmax(140px,1fr) auto minmax(104px,.62fr) 18px; align-items:center; gap:10px; min-height:52px; padding:8px 12px; list-style:none; background:var(--dg-order-info); cursor:pointer; }
+      .dg-order-compact { display:grid; grid-template-columns:minmax(190px,1.5fr) minmax(130px,1fr) 128px 104px 150px 18px; align-items:center; gap:8px 16px; min-height:74px; padding:12px 14px 12px 18px; list-style:none; background:var(--dg-order-info); cursor:pointer; }
       .dg-order-compact:hover { background:color-mix(in srgb,var(--dg-order-info) 92%,var(--dg-accent) 8%); }
-      .dg-order-compact-item { min-width:0; display:flex; flex-direction:column; justify-content:center; gap:2px; }
-      .dg-order-compact-item small { color:var(--dg-text-faint); font-size:11px; font-weight:750; letter-spacing:0.6px; line-height:1; text-transform:uppercase; }
-      .dg-order-compact-item strong { min-width:0; overflow:hidden; color:var(--dg-text); font-size:11px; font-weight:650; line-height:1.25; text-overflow:ellipsis; white-space:nowrap; }
-      .dg-order-compact-client strong { font-family:'Jost',sans-serif; font-size:13px; }
-      .dg-order-compact-client i { margin-right:3px; color:var(--dg-accent); font-family:'JetBrains Mono',monospace; font-size:11px; font-style:normal; }
-      .dg-order-compact-method strong { display:flex; align-items:center; gap:4px; }
-      .dg-order-compact-step strong { color:var(--dg-accent-2); }
-      .dg-order-compact-balance { align-items:flex-end; text-align:right; grid-column:6; }
-      .dg-order-compact-facturar { display:flex; align-items:center; gap:5px; padding:6px 10px; border-radius:var(--dg-r-control); font-size:11px; font-weight:700;
-        background:rgba(var(--dg-accent-rgb),0.12); border:1px solid rgba(var(--dg-accent-rgb),0.35); color:var(--dg-accent); white-space:nowrap; flex-shrink:0; grid-column:5; justify-self:end; }
-      .dg-order-compact-facturar:hover { background:rgba(var(--dg-accent-rgb),0.22); }
-      .dg-order-compact-facturado { background:rgba(var(--dg-success-rgb),0.1); border-color:rgba(var(--dg-success-rgb),0.3); color:var(--dg-success); cursor:default; }
-      .dg-order-compact-balance strong { font-family:'JetBrains Mono',monospace; font-size:11px; }
+      .dg-order-compact-item { min-width:0; display:flex; flex-direction:column; justify-content:center; gap:3px; }
+      .dg-order-compact-item > span:not(.dg-ent) { overflow:hidden; color:var(--dg-text-dim); font-size:13px; line-height:1.3; text-overflow:ellipsis; white-space:nowrap; }
+      .dg-order-compact-item strong { min-width:0; overflow:hidden; color:var(--dg-text); font-family:'Jost',sans-serif; font-size:16px; font-weight:600; line-height:1.25; text-overflow:ellipsis; white-space:nowrap; }
+      .dg-order-compact-client strong { font-size:19px; }
+      .dg-order-compact-client i { margin-right:4px; color:var(--dg-accent); font-family:'JetBrains Mono',monospace; font-size:13px; font-style:normal; }
+      .dg-order-compact-method { align-items:flex-start; }
+      /* La fecha de entrega, en su recuadro. */
+      .dg-order-compact-date { display:flex; flex-direction:column; align-items:center; gap:1px; padding:6px 8px; border:1.5px solid rgba(var(--dg-line-rgb),.38); border-radius:var(--dg-r-control); }
+      .dg-order-compact-date small { color:var(--dg-text-dim); font-size:11px; line-height:1.2; }
+      .dg-order-compact-date strong { color:var(--dg-text); font-family:'Jost',sans-serif; font-size:16px; font-weight:700; line-height:1.2; white-space:nowrap; font-variant-numeric:tabular-nums; }
+      .dg-order-date-pasada { border-color:var(--dg-danger); }
+      .dg-order-date-pasada strong { color:var(--dg-danger); }
+      .dg-order-date-sin { border-style:dashed; }
+      .dg-order-date-sin strong { color:var(--dg-text-dim); font-size:13px; font-weight:500; }
+      .dg-order-compact-plata { display:flex; flex-direction:column; align-items:flex-end; gap:5px; min-width:0; }
+      .dg-order-compact-balance { font-size:13px; color:var(--dg-text-dim); white-space:nowrap; }
+      .dg-order-compact-balance strong { margin-left:4px; font-family:'JetBrains Mono',monospace; font-size:13px; font-weight:600; }
+      .dg-order-compact-facturar { display:flex; align-items:center; gap:5px; padding:4px 9px; border-radius:var(--dg-r-control); font-size:12px; font-weight:600;
+        background:transparent; border:1px solid rgba(var(--dg-accent-rgb),0.35); color:var(--dg-accent); white-space:nowrap; flex-shrink:0; }
+      .dg-order-compact-facturar:hover { background:rgba(var(--dg-accent-rgb),0.16); }
+      .dg-order-compact-facturado { padding:4px 0; background:transparent; border-color:transparent; color:var(--dg-success); cursor:default; }
+      .dg-order-compact-facturado:hover { background:transparent; }
       .dg-order-balance-pending strong { color:var(--dg-danger); }
       .dg-order-balance-paid strong { color:var(--dg-success); }
-      .dg-order-disclosure-chevron { color:var(--dg-text-faint); transition:transform .18s ease,color .18s ease; grid-column:7; }
+      /* La franja del costado: el color de cómo se entrega. */
+      .dg-app.dg-app .dg-pedido-card.dg-order-card.dg-order-group-card { border-left:7px solid var(--e, rgba(var(--dg-line-rgb),.3)); }
+      .dg-order-ent-retira { --e:rgb(var(--dg-verde-retira-rgb)); } .dg-order-ent-envio { --e:rgb(var(--dg-fucsia-rgb)); } .dg-order-ent-interior { --e:rgb(var(--dg-interior-rgb)); }
+      .dg-order-ent-flex { --e:rgb(var(--dg-flex-rgb)); } .dg-order-ent-coloca { --e:rgb(var(--dg-naranja-rgb)); }
+      .dg-order-disclosure-chevron { color:var(--dg-text-faint); transition:transform .18s ease,color .18s ease; }
       .dg-order-disclosure[open] .dg-order-disclosure-chevron { transform:rotate(90deg); color:var(--dg-accent); }
       .dg-order-expanded { overflow:hidden; border-top:1px solid rgba(var(--dg-line-rgb),.13); background:var(--dg-order-flow); }
       .dg-order-group-flow { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:9px 11px; background:var(--dg-order-flow); border-bottom:1px solid rgba(var(--dg-line-rgb),.13); }
@@ -32816,7 +32751,6 @@ function Style() {
       .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) textarea:disabled { background:#E7E3F0; color:#3F3A5C; -webkit-text-fill-color:#3F3A5C; opacity:1; }
       .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) :is(.dg-field, .dg-form) select option { background:#FFFFFF; color:#221E3D; }
       .dg-app[data-theme="light"] .dg-order-card { border-color:rgba(var(--dg-line-rgb),.24); box-shadow:0 5px 14px -12px rgba(35,34,31,.52); }
-      .dg-app[data-theme="light"] .dg-order-card.dg-order-group-con-listos { box-shadow:inset 4px 0 0 var(--dg-success),0 5px 14px -12px rgba(35,34,31,.52); }
       .dg-app[data-theme="light"] .dg-order-card.dg-order-group-listo { border-color:var(--dg-success); box-shadow:0 0 0 1px rgba(var(--dg-success-rgb),.15),0 8px 20px -16px rgba(var(--dg-success-rgb),.65); }
       .dg-app[data-theme="light"] .dg-order-flow { border-top-color:rgba(var(--dg-accent-rgb),.55); }
 
@@ -32874,22 +32808,29 @@ function Style() {
         .dg-factory-queue-tabs { display:flex; gap:6px; overflow-x:auto; padding-bottom:3px; scrollbar-width:none; }
         .dg-factory-queue-tabs::-webkit-scrollbar { display:none; }
         .dg-factory-queue-tabs button { flex:0 0 145px; min-height:48px; padding:8px 9px; }
-        .dg-month-items { gap:6px; padding:7px; }
+        .dg-month-items { gap:10px; padding:7px; }
         .dg-month-header { padding:9px 11px; }
         .dg-pedido-card:not(.dg-fabrica-card) { gap:5px; padding:9px 10px; }
         .dg-order-card { gap:0 !important; padding:0 !important; }
-        .dg-order-compact { grid-template-columns:minmax(0,1.25fr) minmax(82px,.8fr) minmax(100px,1fr) 16px; grid-template-rows:auto auto auto; gap:4px 8px; min-height:62px; padding:6px 9px; }
-        .dg-order-compact-facturar { grid-column:1 / -1; grid-row:3; justify-self:start; }
-        .dg-order-compact-client { grid-column:1 / 3; grid-row:1; }
-        .dg-order-compact-balance { grid-column:3; grid-row:1; }
-        .dg-order-compact-measure { grid-column:1; grid-row:2; }
-        .dg-order-compact-method { grid-column:2; grid-row:2; }
-        .dg-order-compact-step { grid-column:3; grid-row:2; }
-        .dg-order-disclosure-chevron { grid-column:4; grid-row:1 / 3; align-self:center; }
-        .dg-order-compact-item strong { font-size:11px; }
-        .dg-order-compact-client strong { font-size:13px; }
-        .dg-order-compact-step strong { white-space:normal; line-height:1.15; }
-        .dg-order-compact-balance strong { font-size:11px; }
+        /* En el celular van tres renglones, para que la tarjeta mida lo mismo
+           de alto que antes (Facundo, 26/12/2026): nombre y entrega; paso y
+           saldo; espejos, fecha y facturar. */
+        .dg-order-compact { grid-template-columns:minmax(0,1fr) auto auto 14px; grid-template-rows:auto auto auto; gap:6px 6px; min-height:0; padding:10px 9px 10px 10px; }
+        .dg-order-compact-client, .dg-order-compact-plata { display:contents; }
+        .dg-order-compact-client strong { grid-column:1 / 3; grid-row:1; align-self:center; font-size:18px; line-height:1.2; white-space:normal; }
+        .dg-order-compact-client > .dg-order-compact-step:not(.dg-ent) { grid-column:1 / 3; grid-row:2; align-self:center; line-height:1.25; white-space:normal; }
+        .dg-order-compact-method { grid-column:3; grid-row:1; align-items:flex-end; }
+        .dg-order-compact-method .dg-ent { padding:3px 10px; font-size:13px; }
+        .dg-order-compact-balance { grid-column:3; grid-row:2; justify-self:end; font-size:12px; }
+        .dg-order-compact-balance strong { font-size:12px; }
+        .dg-order-compact-measure { grid-column:1; grid-row:3; gap:0; }
+        .dg-order-compact-measure strong { font-size:15px; line-height:1.15; white-space:normal; }
+        .dg-order-compact-date { grid-column:2; grid-row:3; padding:1px 6px; gap:0; }
+        .dg-order-compact-date strong { font-size:15px; }
+        .dg-order-compact-date.dg-order-date-sin strong { font-size:13px; }
+        .dg-order-compact-facturar { grid-column:3 / 5; grid-row:3; justify-self:end; padding:0 8px; }
+        .dg-order-compact-facturar svg { display:none; }
+        .dg-order-disclosure-chevron { grid-column:4; grid-row:1 / 3; align-self:center; justify-self:end; }
         .dg-order-flow { padding:7px 9px 8px; }
         .dg-order-mirror-list { gap:6px; padding:7px; }
         .dg-order-mirror > summary { grid-template-columns:minmax(0,1fr) auto 16px; grid-template-rows:auto auto auto; gap:2px 7px; min-height:68px; padding:6px 9px; }
@@ -32906,6 +32847,12 @@ function Style() {
         .dg-fabrica-btn { min-width:0; padding:7px 5px; font-size:11px; line-height:1.15; }
         .dg-order-step { min-height:0; }
         .dg-logistics-plata-btn { width:100%; min-height:38px; margin-left:0; justify-content:center; }
+      }
+      /* Teléfonos angostos (360): sin la flechita entra la medida en un renglón. */
+      @media (max-width:370px) {
+        .dg-order-compact { grid-template-columns:minmax(0,1fr) auto auto; }
+        .dg-order-compact-facturar { grid-column:3; }
+        .dg-order-disclosure-chevron { display:none; }
       }
       @media (max-width:520px) {
         .dg-order-flow-nav { gap:5px; padding:4px 5px 4px 7px; }
@@ -33113,7 +33060,7 @@ function Style() {
         .dg-envios-tabla:is(.dg-salidas-tabla, .dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) td[data-label]::before { content:attr(data-label); display:block; margin-bottom:1px; font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; color:var(--dg-text-dim); }
         /* Las franjas del costado las llevaba la primera celda; ahora la fila. */
         .dg-envios-tabla:is(.dg-salidas-tabla, .dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) .dg-envios-fila-visita { box-shadow:inset 3px 0 0 rgb(var(--dg-visita-rgb)); }
-        .dg-envios-tabla:is(.dg-salidas-tabla, .dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) .dg-envios-fila-flex { box-shadow:inset 3px 0 0 rgb(var(--dg-flex-rgb)); }
+        .dg-envios-tabla:is(.dg-salidas-tabla, .dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) :is(.dg-fila-ent-envio, .dg-fila-ent-flex, .dg-fila-ent-coloca, .dg-fila-ent-interior, .dg-fila-ent-retira) { box-shadow:inset 4px 0 0 rgb(var(--e-rgb)); }
         .dg-envios-tabla:is(.dg-salidas-tabla, .dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) .dg-envios-fila-cambio { box-shadow:inset 3px 0 0 rgb(var(--dg-cambio-rgb)); }
         .dg-envios-tabla:is(.dg-salidas-tabla, .dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) .dg-envios-fila-retiro { box-shadow:inset 3px 0 0 rgb(var(--dg-retiro-rgb)); }
         .dg-envios-tabla:is(.dg-salidas-tabla, .dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) .dg-envios-fila-devolucion { box-shadow:inset 3px 0 0 rgb(var(--dg-devolucion-rgb)); }
@@ -33291,7 +33238,7 @@ function Style() {
         --dg-accent:#6CB8E6; --dg-accent-rgb:108,184,230; --dg-accent-2:#9AD0F0; --dg-on-accent:#0C2233; --dg-accent-solido:#6CB8E6;
         --dg-success:#5CC9A7; --dg-success-rgb:92,201,167; --dg-danger:#EF7F86; --dg-danger-rgb:239,127,134;
         --dg-warning:#E59A5C; --dg-warning-rgb:229,154,92;
-        --dg-warning-2:#E59A5C; --dg-flex:#F2C94C; --dg-interior:#A99BF0; --dg-interior-rgb:169,155,240;
+        --dg-warning-2:#E59A5C; --dg-flex:#FFDA3D; --dg-interior:#C3A6FF; --dg-interior-rgb:195,166,255;
         --dg-order-info:#2C2750; --dg-order-flow:#1B1832; --dg-shadow:rgba(0,0,0,.45);
         --panel:rgba(244,238,230,.06); --panel-border:rgba(244,238,230,.24); --text:#F4EEE6; --text-dim:#D3CDE8;
         color:var(--dg-text); color-scheme:dark;
@@ -35159,7 +35106,6 @@ function SeguimientoPublico({ pedidoId }) {
 
   const pasoActual = pasoPublicoDe(pedido);
   const produccionCompletada = pasosProduccionCompletados(pedido);
-  const entrega = ENTREGA_ESTILO[pedido.metodo] || ENTREGA_ESTILO.default;
   const funciones = funcionesPedido(pedido, true);
   const linkConsulta = `${waLink(WHATSAPP_CONSULTAS)}?text=${encodeURIComponent(`Hola! Tengo una consulta sobre mi pedido #${pedido.orden}`)}`;
   const puedeDescargarFactura = pedido.tipoFactura === "Cons. Final / B" || pedido.tipoFactura === "Factura A";
@@ -35174,7 +35120,7 @@ function SeguimientoPublico({ pedidoId }) {
         <div className="dg-seguimiento-card">
           <div className="dg-seguimiento-head">
             <span>Pedido #{pedido.orden}</span>
-            <span className="dg-fab-entrega" style={{ "--ec": entrega.color }}>{pedido.metodo}</span>
+            <span className="dg-fab-entrega" style={{ "--ec": COLOR_ENTREGA_CLIENTE[pedido.metodo] || "var(--dg-text-dim)" }}>{pedido.metodo}</span>
           </div>
 
           <div className="dg-seguimiento-pasos">
@@ -35354,14 +35300,13 @@ function SeguimientoGrupoPublico({ grupoId }) {
               const pasoActual = pasoPublicoDe(pedido);
               const produccionCompletada = pasosProduccionCompletados(pedido);
               const funciones = funcionesPedido(pedido, true);
-              const entrega = ENTREGA_ESTILO[pedido.metodo] || ENTREGA_ESTILO.default;
               const pasosPub = pasosPublicosDe(pedido);
               const esInterior = pedido.metodo === "Interior";
               return (
                 <div className="dg-seguimiento-espejo" key={pedido.id}>
                   <div className="dg-seguimiento-espejo-titulo">
                     Espejo {i + 1} de {activos.length}
-                    <span className="dg-fab-entrega" style={{ "--ec": entrega.color }}>{pedido.metodo}</span>
+                    <span className="dg-fab-entrega" style={{ "--ec": COLOR_ENTREGA_CLIENTE[pedido.metodo] || "var(--dg-text-dim)" }}>{pedido.metodo}</span>
                   </div>
                   <div className="dg-verif-specs" style={{ marginTop: 8 }}>
                     <div className="dg-fab-medida">
