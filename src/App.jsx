@@ -9793,59 +9793,16 @@ function periodoAnterior(rango) {
 }
 
 /* ===========================================================================
-   OPTIMIZADOR DE CORTE
-   Acomoda los espejos del día (o de la semana) sobre hojas de espejo crudo,
-   buscando que sobre lo menos posible, y devuelve dónde va cada uno para
-   poder dibujarlo.
-   El método es "MaxRects": se va guardando la lista de rectángulos libres que
-   quedan en la hoja y cada pieza se mete en el hueco donde calza más justo.
-   Se prueban las dos orientaciones, porque el espejo plano no tiene veta.
+   OPTIMIZADOR DE CORTE (rehecho el 26/12/2026)
+   Facundo: «el optimizador se olvidó que solo se pueden hacer cortes lineales
+   a lo largo y ancho y de ese rectángulo grande se puede sacar la otra medida,
+   yo no puedo hacer recortes de la medida exacta».
+   Por eso cada corte va de punta a punta del pedazo que se tiene en la mano:
+   primero se separan las tiras, después cada tira se corta en la otra medida
+   y, si algo quedó más ancho, se rebaja. Prueba muchas formas (tiras a lo
+   largo, a lo ancho, volviendo a cortar o no lo que sobra de cada tira) y se
+   queda con «la que tenga menos sobrante».
    =========================================================================== */
-// ¿El rectángulo b está entero adentro del a?
-function rectAdentro(a, b) {
-  return b.x >= a.x && b.y >= a.y && b.x + b.ancho <= a.x + a.ancho && b.y + b.alto <= a.y + a.alto;
-}
-// Al poner una pieza, los huecos que tocaba se parten en los pedazos que quedan.
-function partirLibres(hoja, p) {
-  const nuevas = [];
-  for (const r of hoja.libres) {
-    const seTocan = !(p.x >= r.x + r.ancho || p.x + p.ancho <= r.x || p.y >= r.y + r.alto || p.y + p.alto <= r.y);
-    if (!seTocan) { nuevas.push(r); continue; }
-    if (p.x > r.x) nuevas.push({ x: r.x, y: r.y, ancho: p.x - r.x, alto: r.alto });
-    if (p.x + p.ancho < r.x + r.ancho) nuevas.push({ x: p.x + p.ancho, y: r.y, ancho: r.x + r.ancho - (p.x + p.ancho), alto: r.alto });
-    if (p.y > r.y) nuevas.push({ x: r.x, y: r.y, ancho: r.ancho, alto: p.y - r.y });
-    if (p.y + p.alto < r.y + r.alto) nuevas.push({ x: r.x, y: p.y + p.alto, ancho: r.ancho, alto: r.y + r.alto - (p.y + p.alto) });
-  }
-  // Se tiran los huecos que ya están adentro de otro, para no repetir trabajo.
-  hoja.libres = nuevas.filter((a, i) => !nuevas.some((b, j) => j !== i && rectAdentro(b, a) && (!rectAdentro(a, b) || j < i)));
-}
-// Mete la pieza en el hueco que mejor calza, según el criterio que se le pase.
-function ubicarPieza(hoja, pieza, w, h, criterio = "corto", rotar = true) {
-  let mejor = null;
-  const mirar = (r, pw, ph, rotada) => {
-    if (pw > r.ancho || ph > r.alto) return;
-    const corto = Math.min(r.ancho - pw, r.alto - ph);
-    const largo = Math.max(r.ancho - pw, r.alto - ph);
-    const sobra = (r.ancho * r.alto) - (pw * ph);
-    const puntaje = criterio === "largo" ? [largo, corto] : criterio === "area" ? [sobra, corto] : [corto, largo];
-    if (!mejor || puntaje[0] < mejor.puntaje[0] || (puntaje[0] === mejor.puntaje[0] && puntaje[1] < mejor.puntaje[1])) {
-      mejor = { r, pw, ph, rotada, puntaje };
-    }
-  };
-  for (const r of hoja.libres) { mirar(r, w, h, false); if (rotar && w !== h) mirar(r, h, w, true); }
-  if (!mejor) return false;
-  const puesta = {
-    x: mejor.r.x, y: mejor.r.y, ancho: mejor.pw, alto: mejor.ph, rotada: mejor.rotada,
-    etiqueta: pieza.etiqueta, anchoReal: mejor.rotada ? pieza.alto : pieza.ancho, altoReal: mejor.rotada ? pieza.ancho : pieza.alto,
-    // Se arrastran para la lista de abajo, la de anotar el nombre atrás.
-    cliente: pieza.cliente || "", dia: pieza.dia || "", destino: pieza.destino || "",
-    fantasma: !!pieza.fantasma, adelantado: !!pieza.adelantado,
-  };
-  hoja.piezas.push(puesta);
-  partirLibres(hoja, puesta);
-  return true;
-}
-
 // Las medidas que de verdad se repiten en los pedidos. No es una lista fija:
 // sale del historial, así que si el mes que viene se empieza a vender otra
 // medida, el optimizador la aprende solo.
@@ -9867,181 +9824,250 @@ function medidasQueSeRepiten(pedidos, tope = 8, minimo = 2) {
     .sort((a, b) => b.veces - a.veces || (b.ancho * b.alto) - (a.ancho * a.alto))
     .slice(0, tope);
 }
-
-// De lo que sobra en la hoja, ¿qué espejos estándar se podrían sacar todavía?
-// No es lo mismo que sobre un pedazo de 120x90 (de ahí sale un espejo entero)
-// que que sobren cuatro tiras de 8 cm, que van a la basura. Esto es lo que
-// separa el "recorte" del "desperdicio".
-function recortesUtiles(libres, medidas, sep = 0) {
-  const falso = { libres: (libres || []).map((r) => ({ ...r })), piezas: [] };
-  if (!medidas || !medidas.length) return { piezas: [], area: 0 };
-  let area = 0;
-  let entroAlguna = true;
-  // Tope de vueltas por si acaso: nunca deberían hacer falta tantas.
-  for (let vuelta = 0; vuelta < 200 && entroAlguna; vuelta++) {
-    entroAlguna = false;
-    for (const m of medidas) {
-      const pieza = { etiqueta: m.ancho + "×" + m.alto, ancho: m.ancho, alto: m.alto };
-      if (ubicarPieza(falso, pieza, m.ancho + sep, m.alto + sep, "corto", true)) {
-        area += m.ancho * m.alto;
-        entroAlguna = true;
-      }
-    }
-  }
-  return { piezas: falso.piezas, area };
-}
-
-// Una pasada con una forma concreta de acomodar.
-function acomodarUnaVez(orden, W, H, sep, criterio, rotar, medidas, fantasmaAbreHoja) {
-  const hojas = [];
-  const sinUbicar = [];
-  for (const p of orden) {
-    const w = p.ancho + sep, h = p.alto + sep;
-    const entra = (w <= W && h <= H) || (rotar && h <= W && w <= H);
-    if (!entra) { if (!p.fantasma) sinUbicar.push(p); continue; }
-    let puesta = false;
-    for (const hoja of hojas) { if (ubicarPieza(hoja, p, w, h, criterio, rotar)) { puesta = true; break; } }
-    // Un fantasma no abre hoja: es un pedido de lugar, no un pedido de verdad.
-    // Si no entra en lo que ya hay abierto, se lo saltea y listo. Salvo cuando
-    // se está calculando a propósito qué pasaría gastando una hoja más.
-    if (!puesta && p.fantasma && !fantasmaAbreHoja) continue;
-    if (!puesta) {
-      const hoja = { libres: [{ x: 0, y: 0, ancho: W, alto: H }], piezas: [] };
-      hojas.push(hoja);
-      if (ubicarPieza(hoja, p, w, h, criterio, rotar)) puesta = true;
-      else { hojas.pop(); sinUbicar.push(p); }
-    }
-  }
-  const areaHoja = W * H;
-  let usadoTotal = 0, recorteTotal = 0;
-  hojas.forEach((hoja) => {
-    // Un espejo adelantado SÍ es un corte de verdad: se queda en la lista para
-    // que lo corten y lo anoten, solo marcado para no confundirlo con los de hoy.
-    // El fantasma, en cambio, no es un pedido: es recorte cortado a una medida
-    // que sirve, así que sale de la lista de cortes y se suma al recorte.
-    const reservados = hoja.piezas.filter((p) => p.fantasma && !p.adelantado);
-    hoja.piezas = hoja.piezas.filter((p) => !p.fantasma || p.adelantado);
-    const usado = hoja.piezas.reduce((t, p) => t + p.anchoReal * p.altoReal, 0);
-    const r = recortesUtiles(hoja.libres, medidas, sep);
-    const areaReservada = reservados.reduce((t, p) => t + p.anchoReal * p.altoReal, 0);
-    hoja.aprovechado = areaHoja > 0 ? Math.round((usado / areaHoja) * 1000) / 10 : 0;
-    hoja.recortes = [...reservados, ...r.piezas];
-    hoja.recorteUtil = areaHoja > 0 ? Math.round(((r.area + areaReservada) / areaHoja) * 1000) / 10 : 0;
-    hoja.tirado = Math.round((100 - hoja.aprovechado - hoja.recorteUtil) * 10) / 10;
-    usadoTotal += usado;
-    recorteTotal += r.area + areaReservada;
-  });
-  const total = areaHoja * hojas.length;
-  const pct = (v) => (total > 0 ? Math.round((v / total) * 1000) / 10 : 0);
-  return {
-    hojas, sinUbicar,
-    aprovechado: hojas.length ? pct(usadoTotal) : null,
-    // Lo que sobra pero sirve: de ahí salen espejos de las medidas que más se
-    // venden, así que no es desperdicio, es stock.
-    recorteUtil: hojas.length ? pct(recorteTotal) : null,
-    tirado: hojas.length ? Math.round((100 - pct(usadoTotal) - pct(recorteTotal)) * 10) / 10 : null,
+// Una serie de números al azar que siempre es la misma: con los mismos espejos
+// sale el mismo dibujo en el teléfono, en la compu y en el papel.
+function azarFijo() {
+  let a = 20261226;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), a | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-
-// piezas: [{ etiqueta, ancho, alto }], una por espejo físico.
-// separacion: el aire que se deja entre corte y corte.
-function optimizarCortes(piezas, hojaAncho, hojaAlto, separacion = 0, medidasUtiles = [], adelantables = []) {
-  const W = Number(hojaAncho) || 0, H = Number(hojaAlto) || 0;
-  const sep = Math.max(0, Number(separacion) || 0);
-  if (W <= 0 || H <= 0) return { hojas: [], sinUbicar: [], aprovechado: null };
-
-  const limpias = (piezas || [])
-    .filter((p) => Number(p.ancho) > 0 && Number(p.alto) > 0)
-    .map((p) => ({ ...p, ancho: Number(p.ancho), alto: Number(p.alto) }));
-  if (!limpias.length) return { hojas: [], sinUbicar: [], aprovechado: null };
-
-  // CON QUÉ SE LLENA EL HUECO QUE SOBRA EN LA HOJA
-  //
-  // Lo mejor es llenarlo con espejos de verdad de los próximos días: no hay
-  // nada que adivinar, es trabajo que igual hay que hacer, y adelantan. Se
-  // cortan hoy y el armado sigue en su día.
-  //
-  // Solo cuando no queda nada para adelantar (por ejemplo un viernes con la
-  // semana vacía) se prueba reservando recortes de las medidas que más se
-  // venden. Eso sí es una apuesta, así que va último.
-  //
-  // En los dos casos el relleno se acomoda JUNTO con los espejos de hoy, no
-  // después: si entrara al final, el vidrio ya quedó partido en tiras. Y nunca
-  // abre una hoja nueva: si por meterlo hiciera falta otra hoja, esa variante
-  // pierde, porque la cantidad de hojas pesa más en el puntaje.
-  const paraAdelantar = (adelantables || [])
-    .filter((p) => Number(p.ancho) > 0 && Number(p.alto) > 0)
-    .map((p) => ({ ...p, ancho: Number(p.ancho), alto: Number(p.alto), fantasma: true, adelantado: true }));
-
-  const masVendida = medidasUtiles[0] || null;
-  const masGrande = medidasUtiles.length
-    ? medidasUtiles.slice().sort((a, b) => (b.ancho * b.alto) - (a.ancho * a.alto))[0]
-    : null;
-  const unFantasma = (m) => ({ ancho: m.ancho, alto: m.alto, etiqueta: m.ancho + "×" + m.alto, fantasma: true });
-  const pedidosDeLugar = paraAdelantar.length
-    ? [
-      { relleno: [], alFinal: false },
-      // Mezclado con los espejos de hoy: acomoda mejor, pero puede pasar que
-      // una pieza adelantada se quede con el lugar bueno.
-      { relleno: paraAdelantar, alFinal: false },
-      // Al final de todo: los de hoy se acomodan exactamente igual que sin
-      // relleno, y lo adelantado entra solo en lo que haya quedado libre.
-      { relleno: paraAdelantar, alFinal: true },
-    ]
-    : !masVendida ? [{ relleno: [], alFinal: false }] : [
-      { relleno: [], alFinal: false },
-      { relleno: [unFantasma(masVendida)], alFinal: false },
-      { relleno: [unFantasma(masVendida), unFantasma(masVendida)], alFinal: false },
-      { relleno: [unFantasma(masVendida), unFantasma(masVendida), unFantasma(masVendida)], alFinal: false },
-      { relleno: [unFantasma(masGrande)], alFinal: false },
-      { relleno: [unFantasma(masGrande), unFantasma(masVendida)], alFinal: false },
-    ];
-
-  // Las más grandes primero, de dos maneras. Entre dos iguales va primero el
-  // espejo del pedido: el fantasma es el que cede.
-  const porArea = (a, b) => (b.ancho * b.alto) - (a.ancho * a.alto) || Math.max(b.ancho, b.alto) - Math.max(a.ancho, a.alto) || (a.fantasma ? 1 : 0) - (b.fantasma ? 1 : 0);
-  const porLado = (a, b) => Math.max(b.ancho, b.alto) - Math.max(a.ancho, a.alto) || (b.ancho * b.alto) - (a.ancho * a.alto) || (a.fantasma ? 1 : 0) - (b.fantasma ? 1 : 0);
-
-  let mejor = null;
-  for (const { relleno, alFinal } of pedidosDeLugar) {
-    const ordenes = alFinal
-      // Lo adelantado conserva el orden en que vino (los días más cercanos
-      // primero) y adentro de eso van las piezas más grandes.
-      ? [[...limpias.slice().sort(porArea), ...relleno], [...limpias.slice().sort(porLado), ...relleno]]
-      : [[...limpias, ...relleno].sort(porArea), [...limpias, ...relleno].sort(porLado)];
-    for (const orden of ordenes) {
-      for (const criterio of ["corto", "largo", "area"]) {
-       for (const rotar of [true, false]) {
-        const r = acomodarUnaVez(orden, W, H, sep, criterio, rotar, medidasUtiles);
-        // Gana el que ubica más espejos; después el que usa menos hojas; y
-        // después el que TIRA menos. Ojo: "tirar" no es lo mismo que "sobrar".
-        // Si lo que sobra alcanza para un 60x90, eso no se tira: se guarda y
-        // sale el espejo de la semana que viene. Por eso se ordena por
-        // r.tirado y no por el aprovechado a secas.
-        // El orden en que se decide, de más importante a menos:
-        //   1. que entren TODOS los espejos de hoy;
-        //   2. la menor cantidad de hojas;
-        //   3. la mayor cantidad de espejos adelantados;
-        //   4. y recién ahí, el menor desperdicio.
-        // El 3 va antes que el 4 a propósito: un espejo adelantado es trabajo
-        // real que ya queda hecho, y un "recorte que sirve" es una apuesta a
-        // que esa medida se venda. Entre cortar 8 espejos de verdad y guardar
-        // un pedazo lindo por las dudas, gana cortar los 8.
-        const deHoy = r.hojas.reduce((t, h) => t + h.piezas.filter((p) => !p.adelantado).length, 0);
-        const adelantados = r.hojas.reduce((t, h) => t + h.piezas.filter((p) => p.adelantado).length, 0);
-        const puntaje = [-deHoy, r.hojas.length, -adelantados, r.tirado === null ? 0 : r.tirado];
-        const gana = () => {
-          for (let i = 0; i < puntaje.length; i++) {
-            if (puntaje[i] !== mejor.puntaje[i]) return puntaje[i] < mejor.puntaje[i];
-          }
-          return false;
-        };
-        if (!mejor || gana()) mejor = { r, puntaje };
-       }
+// De un pedazo suelto, qué espejos de las medidas que más se venden salen,
+// también con cortes rectos. No es lo mismo que sobre un pedazo de 120x90 que
+// cuatro tiras de 8 cm: esto separa el «recorte que sirve» de la basura.
+// Devuelve el que va en la esquina, para qué lado se corta y lo que sigue.
+function rendidorDeSobrantes(medidas, sep = 0) {
+  const lista = medidas || [];
+  const formas = lista.flatMap((m, i) => {
+    const w = Math.ceil(m.ancho + sep), h = Math.ceil(m.alto + sep);
+    // A igual superficie, la medida que más se vende.
+    const f = { m, w, h, valor: m.ancho * m.alto * (1 + 0.004 * (lista.length - i)) };
+    return w === h ? [f] : [f, { ...f, w: h, h: w }];
+  });
+  const vistos = new Map();
+  const rendir = (w, h) => {
+    const clave = w * 1000 + h;
+    if (vistos.has(clave)) return vistos.get(clave);
+    let mejor = null;
+    for (const f of formas) {
+      if (f.w > w || f.h > h) continue;
+      for (const corte of ["h", "v"]) {
+        const punta = corte === "h" ? rendir(w - f.w, f.h) : rendir(f.w, h - f.h);
+        const resto = corte === "h" ? rendir(w, h - f.h) : rendir(w - f.w, h);
+        const valor = f.valor + (punta ? punta.valor : 0) + (resto ? resto.valor : 0);
+        if (!mejor || valor > mejor.valor) mejor = { valor, f, corte, punta, resto };
       }
     }
+    vistos.set(clave, mejor);
+    return mejor;
+  };
+  return (w, h) => rendir(Math.floor(w + 0.001), Math.floor(h + 0.001));
+}
+// Una pasada: cada espejo va al pedazo suelto donde mejor calza y lo que queda
+// se separa con un corte de punta a punta de ese pedazo. «h» separa una tira a
+// lo ancho del dibujo y «v» una de arriba abajo. Los adelantados (extra) solo
+// ocupan lugar que sobra: nunca abren una hoja.
+function pasadaDeCortes(orden, W, H, criterio, tope, abiertas = 0) {
+  const sueltos = [], puestas = [];
+  let hojas = 0, cortes = 0, hondas = 0, afuera = 0;
+  const abrir = () => sueltos.push({ w: W, h: H, hoja: hojas++, nivel: 0, corte: "" });
+  while (hojas < abiertas) abrir();
+  for (const { p, giro, partir } of orden) {
+    let donde = -1, nota = Infinity, w = 0, h = 0;
+    for (let i = 0; i < sueltos.length; i++) {
+      const r = sueltos[i];
+      for (let g = 0; g < (p.w === p.h ? 1 : 2); g++) {
+        const a = g ? p.h : p.w, b = g ? p.w : p.h, dw = r.w - a, dh = r.h - b;
+        if (dw < 0 || dh < 0) continue;
+        const corto = Math.min(dw, dh), largo = Math.max(dw, dh);
+        let n = criterio === 0 ? corto * 1e4 + largo : criterio === 1 ? r.w * r.h - a * b
+          : criterio === 2 ? largo * 1e4 + corto : (corto ? 1e9 : 0) + corto * 1e4 + (r.w * r.h) / 1e3;
+        if (g !== giro) n = n * 1.05 + 1;
+        if (n < nota) { nota = n; donde = i; w = a; h = b; }
+      }
+    }
+    if (donde < 0) {
+      if (p.extra) continue;
+      if (hojas >= tope) { afuera++; continue; }
+      abrir();
+      donde = sueltos.length - 1;
+      const cabe = giro ? p.h <= W && p.w <= H : !(p.w <= W && p.h <= H);
+      w = cabe ? p.h : p.w; h = cabe ? p.w : p.h;
+    }
+    const r = sueltos[donde];
+    sueltos[donde] = sueltos[sueltos.length - 1];
+    sueltos.pop();
+    const dw = r.w - w, dh = r.h - h;
+    const corte = !dw ? "h" : !dh ? "v" : partir === 0 ? (dw < dh ? "h" : "v") : partir === 1 ? "h" : partir === 2 ? "v" : (w * dh > dw * h ? "h" : "v");
+    const otro = corte === "h" ? "v" : "h";
+    let resto = null, punta = null, nivel = r.nivel;
+    // Primero el corte de punta a punta que separa la tira…
+    if (corte === "h" ? dh : dw) {
+      if (r.corte !== corte) nivel++;
+      resto = { w: corte === "h" ? r.w : dw, h: corte === "h" ? dh : r.h, hoja: r.hoja, nivel, corte };
+      sueltos.push(resto); cortes++;
+    }
+    // …y después la tira se corta en la otra medida.
+    if (corte === "h" ? dw : dh) {
+      if ((resto ? corte : r.corte) !== otro) nivel++;
+      punta = { w: corte === "h" ? dw : w, h: corte === "h" ? h : dh, hoja: r.hoja, nivel, corte: otro };
+      sueltos.push(punta); cortes++;
+    }
+    if (nivel > 3) hondas += nivel - 3;
+    puestas.push({ p, w, h, r, corte, otro, punta, resto });
   }
-  return mejor.r;
+  return { sueltos, puestas, hojas, cortes, hondas, afuera };
+}
+// La solución que ganó, dibujada: cada hoja se separa en tiras y cada tira en
+// sus espejos, lo que sobra siempre al final. Las medidas vuelven a centímetros.
+function dibujarHojas(sol, W, H, sep, rendir) {
+  const usados = new Map(sol.puestas.map((u) => [u.r, u]));
+  const abrirPedazo = (r) => {
+    const u = usados.get(r);
+    if (!u) return { w: r.w, h: r.h };
+    const espejo = { w: u.w, h: u.h, u };
+    const tira = u.punta ? { w: u.corte === "h" ? r.w : u.w, h: u.corte === "h" ? u.h : r.h, corte: u.otro, partes: [espejo, abrirPedazo(u.punta)] } : espejo;
+    return u.resto ? { w: r.w, h: r.h, corte: u.corte, partes: [tira, abrirPedazo(u.resto)] } : tira;
+  };
+  // Los cortes seguidos en el mismo sentido son un solo paso: «separar las tiras».
+  const juntar = (n) => {
+    if (!n.partes) return n;
+    const partes = n.partes.map(juntar).flatMap((x) => (x.corte && x.corte === n.corte ? x.partes : [x]));
+    const lado = n.corte === "h" ? "h" : "w";
+    return { ...n, partes: partes.sort((a, b) => (a.u || a.partes ? 0 : 1) - (b.u || b.partes ? 0 : 1) || b[lado] - a[lado]) };
+  };
+  const cm = (v) => Math.round(v) / 10;
+  const raices = new Map();
+  sol.puestas.forEach((u) => { if (u.r.nivel === 0 && !u.r.corte) raices.set(u.r.hoja, u.r); });
+  return [...raices.keys()].sort((a, b) => a - b).map((k) => {
+    const raiz = juntar(abrirPedazo(raices.get(k)));
+    const hoja = { piezas: [], recortes: [], cortes: [], tiras: [] };
+    const recortar = (x, y, s, tira) => {
+      if (!s) return;
+      const a = s.f.w * 10, b = s.f.h * 10, girado = s.f.w !== Math.ceil(s.f.m.ancho + sep);
+      const real = girado ? [s.f.m.alto, s.f.m.ancho] : [s.f.m.ancho, s.f.m.alto];
+      hoja.recortes.push({ x: cm(x), y: cm(y), anchoReal: real[0], altoReal: real[1], etiqueta: s.f.m.ancho + "×" + s.f.m.alto, tira });
+      recortar(s.corte === "h" ? x + a : x, s.corte === "h" ? y : y + b, s.punta, tira);
+      recortar(s.corte === "h" ? x : x + a, s.corte === "h" ? y + b : y, s.resto, tira);
+    };
+    const poner = (n, x, y, nivel, tira) => {
+      if (n.u) {
+        const { ancho, alto, ...datos } = n.u.p.q, girado = n.w !== n.u.p.w;
+        hoja.piezas.push({ ...datos, x: cm(x), y: cm(y), anchoReal: girado ? alto : ancho, altoReal: girado ? ancho : alto, tira });
+        return;
+      }
+      if (!n.partes) { recortar(x, y, rendir(cm(n.w), cm(n.h)), tira); return; }
+      let px = x, py = y;
+      n.partes.forEach((parte, i) => {
+        if (i) {
+          const c = n.corte === "h" ? [x, py, x + n.w, py] : [px, y, px, y + n.h];
+          hoja.cortes.push({ nivel, x1: cm(c[0]), y1: cm(c[1]), x2: cm(c[2]), y2: cm(c[3]) });
+        }
+        poner(parte, px, py, nivel + 1, nivel === 1 ? i + 1 : tira);
+        if (nivel === 1 && (parte.u || parte.partes)) {
+          hoja.tiras.push({ n: i + 1, medida: cm((n.corte === "h" ? parte.h : parte.w) - sep * 10), desde: cm(n.corte === "h" ? py : px), corte: n.corte });
+        }
+        if (n.corte === "h") py += parte.h; else px += parte.w;
+      });
+    };
+    poner(raiz, 0, 0, 1, 1);
+    // «A lo largo»: el corte corre al lado del lado más largo de la hoja.
+    hoja.sentido = raiz.corte ? ((raiz.corte === "h") === (W >= H) ? "largo" : "ancho") : "";
+    return hoja;
+  });
+}
+// piezas: [{ etiqueta, ancho, alto }], una por espejo físico.
+// separacion: el aire que se deja entre corte y corte.
+// adelantables: espejos de los próximos días (los más cercanos primero) para
+// llenar lo que sobra. Es trabajo que igual hay que hacer: se corta hoy y se
+// arma en su día.
+// «hojaDeMas»: en vez de acomodar lo de hoy, llena UNA hoja con adelantables.
+// «soloContar»: cuántas hojas hacen falta, sin dibujar. «vueltas»: cuánto prueba.
+function optimizarCortes(piezas, hojaAncho, hojaAlto, separacion = 0, medidasUtiles = [], adelantables = [], { hojaDeMas = false, soloContar = false, vueltas: cuantas = 1 } = {}) {
+  const nada = { hojas: [], sinUbicar: [], aprovechado: null, recorteUtil: null, tirado: null };
+  const anchoHoja = Number(hojaAncho) || 0, altoHoja = Number(hojaAlto) || 0, sep = Math.max(0, Number(separacion) || 0);
+  if (anchoHoja <= 0 || altoHoja <= 0) return nada;
+  // Todo en milímetros enteros, para que las cuentas den justas. Al final de
+  // cada tira no hace falta dejar aire: por eso la hoja lleva uno de más.
+  const mm = (v) => Math.round(v * 10), W = mm(anchoHoja + sep), H = mm(altoHoja + sep);
+  const entra = (p) => (p.w <= W && p.h <= H) || (p.h <= W && p.w <= H);
+  const preparar = (lista, extra) => (lista || [])
+    .filter((q) => Number(q?.ancho) > 0 && Number(q?.alto) > 0)
+    .map((q) => ({ ...q, ancho: Number(q.ancho), alto: Number(q.alto), ...(extra ? { adelantado: true } : {}) }))
+    .map((q) => ({ q, extra, w: mm(q.ancho + sep), h: mm(q.alto + sep), area: q.ancho * q.alto }));
+  // El orden en que vienen no cambia el dibujo.
+  const parejo = (a, b) => b.area - a.area || b.w - a.w || String(a.q.etiqueta || "").localeCompare(String(b.q.etiqueta || ""), "es", { numeric: true });
+  const todas = preparar(piezas, false), base = todas.filter(entra).sort(parejo);
+  const sinUbicar = todas.filter((p) => !entra(p)).map((p) => p.q);
+  const dias = [...new Set((adelantables || []).map((p) => p?.dia || ""))].sort();
+  // Los días más cercanos pesan un poco más: son los menos arriesgados.
+  const extras = preparar(adelantables, true).filter(entra).sort(parejo)
+    .map((p) => ({ ...p, valor: p.area * Math.max(0.8, 1 - 0.03 * dias.indexOf(p.q.dia || "")) }));
+  if (!base.length && !hojaDeMas) return { ...nada, sinUbicar };
+  if (hojaDeMas && !extras.length) return nada;
+
+  const areaHoja = anchoHoja * altoHoja, rendir = rendidorDeSobrantes(medidasUtiles, sep);
+  const minimo = Math.ceil(base.reduce((t, p) => t + p.area, 0) / areaHoja - 1e-9);
+  // Qué forma es mejor, de más a menos importante: que entren todos los de hoy,
+  // la menor cantidad de hojas y el menor sobrante. Un espejo adelantado es
+  // trabajo hecho; un recorte de medida que se vende vale un poco menos, porque
+  // es una apuesta. A igual vidrio, la que lleva menos cortes y menos vueltas.
+  const costo = (s) => {
+    let c = s.afuera * 1e9 + s.hojas * 1e7 + s.hojas * areaHoja + 70 * s.cortes + 150 * s.hondas;
+    for (const u of s.puestas) c -= u.p.extra ? u.p.valor : u.p.area;
+    for (const r of s.sueltos) { const x = rendir(r.w / 10, r.h / 10); if (x) c -= 0.7 * x.valor; }
+    return c;
+  };
+  const azar = azarFijo(), tres = (n) => Math.floor(azar() * n);
+  const claves = [(p) => p.area, (p) => Math.max(p.w, p.h), (p) => Math.min(p.w, p.h), (p) => p.w + p.h];
+  const alAzar = (lista, valor, ruido, fijo) => lista
+    .map((p) => ({ o: fijo ? { p, ...fijo } : { p, giro: tres(2), partir: tres(4) }, v: valor(p) * (1 + ruido * (azar() - 0.5)) }))
+    .sort((a, b) => b.v - a.v).map((x) => x.o);
+  const deCero = (i) => ({
+    criterio: tres(4),
+    orden: [...alAzar(base, claves[i % 4], i < 16 ? 0 : 0.2 + 0.9 * azar(), azar() < 0.5 ? { giro: tres(2), partir: tres(4) } : null), ...alAzar(extras, (p) => p.valor, 0.8, null)],
+  });
+  const retocar = (m) => {
+    const orden = m.orden.slice(), n = orden.length;
+    for (let k = 1 + tres(3); k > 0; k--) {
+      const que = azar(), i = tres(n);
+      if (que < 0.35) { const j = tres(n), z = orden[i]; orden[i] = orden[j]; orden[j] = z; }
+      else if (que < 0.6) { const [z] = orden.splice(i, 1); orden.splice(tres(n), 0, z); }
+      else if (que < 0.8) orden[i] = { ...orden[i], partir: tres(4) };
+      else orden[i] = { ...orden[i], giro: 1 - orden[i].giro };
+    }
+    return { orden, criterio: azar() < 0.1 ? tres(4) : m.criterio };
+  };
+  const vueltas = Math.round(cuantas * Math.min(7000, Math.max(1500, 140000 / (base.length + extras.length + 5))));
+  let mejor = null, tope = Infinity;
+  for (let i = 0; i < vueltas; i++) {
+    if (soloContar && mejor && !mejor.s.afuera && mejor.s.hojas <= minimo) break;
+    // Un tercio de las pruebas arranca de cero; el resto retoca la mejor.
+    const prueba = !mejor || i < vueltas * 0.3 || azar() < 0.05 ? deCero(i) : retocar(mejor);
+    const s = pasadaDeCortes(prueba.orden, W, H, prueba.criterio, tope, hojaDeMas ? 1 : 0), c = costo(s);
+    if (!mejor || c <= mejor.c) {
+      mejor = { ...prueba, s, c };
+      if (!s.afuera) tope = Math.min(tope, s.hojas);
+    }
+  }
+  if (soloContar) return { ...nada, sinUbicar, cantidad: mejor.s.hojas };
+
+  const hojas = dibujarHojas(mejor.s, W, H, sep, rendir);
+  const uno = (v) => Math.round(v * 10) / 10;
+  const area = (lista) => lista.reduce((t, p) => t + p.anchoReal * p.altoReal, 0);
+  const cuentas = (lista) => {
+    const total = areaHoja * lista.length || 1;
+    const aprovechado = uno((lista.reduce((t, h) => t + area(h.piezas), 0) / total) * 100);
+    const recorteUtil = uno((lista.reduce((t, h) => t + area(h.recortes), 0) / total) * 100);
+    return { aprovechado, recorteUtil, tirado: uno(100 - aprovechado - recorteUtil) };
+  };
+  hojas.forEach((h) => Object.assign(h, cuentas([h])));
+  // Primero las hojas más llenas; la que queda con el pedazo grande, al final.
+  hojas.sort((a, b) => b.aprovechado - a.aprovechado);
+  return { hojas, sinUbicar, ...cuentas(hojas) };
 }
 
 function claseTaller(pedido) {
@@ -19924,10 +19950,13 @@ function CajaNumero({ titulo, valor, unidad, pie, antes, mejorSiBaja }) {
 // Los números de fábrica. Esta pantalla SOLO MIRA: no guarda ni cambia nada.
 // Todo sale de fechas que la app ya venía anotando en cada paso.
 /* ===========================================================================
-   OPTIMIZADOR DE CORTE — la pantalla
-   Les pide la medida de la hoja cruda y les dibuja dónde va cada espejo.
+   OPTIMIZADOR DE CORTE — la pantalla (rehecha el 26/12/2026)
+   Una tarjeta por hoja: el dibujo con las tiras numeradas en el orden en que
+   se separan y, abajo, los espejos que salen de cada tira con el nombre para
+   anotar atrás. Sin carteles que expliquen: se tiene que entender mirando.
    =========================================================================== */
 const HOJA_POR_DEFECTO = { ancho: 250, alto: 180, sep: 0 };
+// La última medida que se usó en este teléfono, hasta que llega la compartida.
 function leerHojaCruda() {
   try {
     const g = JSON.parse(localStorage.getItem("dg_hoja_corte") || "null");
@@ -19937,102 +19966,51 @@ function leerHojaCruda() {
   } catch (e) {}
   return HOJA_POR_DEFECTO;
 }
-
-// Los espejos que hay que CORTAR: los de la lista del día (o de la semana) a
-// los que todavía les falta pasar por la mesa de corte. Lo que ya está cortado
-// y armado esperando el embalado no va: esa hoja ya se usó.
-// La lista «Espejos para armar» (esm_armar) tampoco: vienen ya cortados.
-// Cuántos espejos de este pedido todavía no pasaron por la mesa de corte.
-// Un espejo ya cortado no se vuelve a cortar, por más que le falte el armado.
-function unidadesSinCortar(pedido) {
-  return unidadesDePedido(pedido).filter((u) => unidadPasosCompletados(u) === 0).length;
+const conComa = (n) => String(n).replace(".", ",");
+// Un circular se corta de un cuadrado de su diámetro.
+function medidaDeCorte(p) {
+  const d = diametroDe(p);
+  return [d || Number(p?.ancho) || 0, d || Number(p?.alto) || 0];
 }
+const vaAlTaller = (p) => !!p && p.estado !== "Cancelado" && p.estado !== "Sin pasar a fábrica";
 
-// Los espejos que hay que CORTAR, del día de hoy en adelante. Nunca de días
-// que ya pasaron: lo que quedó sin hacer el lunes se muestra aparte, en rojo,
-// para que lo vean, pero no entra al acomodo (si entrara, el dibujo de hoy
-// sería el de otro día).
-// Entran tres cosas:
-//   · la lista de hoy (y la de la semana, si eligen esa vista);
-//   · los esmerilados para cortar;
-//   · y los que están esperando para mandar a grabar, que hay que cortarlos
-//     igual y encima son los que frenan todo: el grabador es el cuello de
-//     botella, cuanto antes salgan de acá, mejor.
-function piezasParaCortar(pedidos, hoyIso, alcance = "dia") {
-  const piezas = [];
-  const sinMedida = [];
-  const hastaSabado = sabadoDeLaSemana(primerDiaTaller(hoyIso));
-  // Cuántos le quedan sin cortar a cada pedido. Se va descontando, así un
-  // pedido repartido en varios días no se cuenta dos veces.
-  const saldo = new Map();
-  const quedan = (p) => {
-    if (!saldo.has(p.id)) saldo.set(p.id, unidadesSinCortar(p));
-    return saldo.get(p.id);
+// Los espejos que hay que cortar, uno por uno.
+//   · hoy: los mismos que muestra el paso «Cortar», más los que esperan para
+//     mandar a grabar: no tienen día y son los que frenan todo;
+//   · atrasados: lo que quedó sin cortar de días que ya pasaron. Va aparte y
+//     entra al dibujo solo si lo piden (06/10/2026, Facundo);
+//   · proximos: los de los días que siguen. Llenan lo que sobra de cada hoja:
+//     es trabajo que igual hay que hacer, se corta hoy y se arma en su día.
+function espejosParaCortar({ pedidos, hoyIso, orden }) {
+  const { fecha, pasos } = pasosDelDiaTaller({ pedidos, hoyIso, orden });
+  const hasta = isoLocal(sumarDias(new Date(`${fecha}T12:00:00`), 7));
+  const usados = new Map(), sinMedida = new Map();
+  const tomar = (p, dia, destino, cuales) => {
+    if (!usados.has(p.id)) usados.set(p.id, new Set());
+    const ya = usados.get(p.id);
+    const faltan = espejosDelPedido(p).filter((e) => e.pasos === 0 && !ya.has(e.i) && (!Array.isArray(cuales) || cuales.includes(e.i)));
+    const van = typeof cuales === "number" ? faltan.slice(0, cuales) : faltan;
+    const [ancho, alto] = medidaDeCorte(p);
+    van.forEach((e) => ya.add(e.i));
+    if (van.length && !(ancho > 0 && alto > 0)) { sinMedida.set(p.id, p); return []; }
+    return van.map((e) => ({ id: p.id, i: e.i, etiqueta: "#" + (p.orden || "?"), ancho, alto, dia, destino }));
   };
-  const sumar = (p, cuantos, dia, destino) => {
-    const n = Math.min(Math.max(0, cuantos), quedan(p));
-    if (n <= 0) return;
-    const ancho = Number(p?.ancho) || 0, alto = Number(p?.alto) || 0;
-    if (ancho <= 0 || alto <= 0) { sinMedida.push(p); return; }
-    saldo.set(p.id, quedan(p) - n);
-    for (let k = 0; k < n; k++) {
-      piezas.push({ etiqueta: "#" + (p.orden || "?"), ancho, alto, dia, destino, cliente: p.cliente || "" });
-    }
-  };
-
-  ["simples", "esm_cortar"].forEach((lista) => {
-    const plan = planTaller(pedidos, hoyIso, lista);
-    const dias = alcance === "semana"
-      ? plan.filter((d) => !d.pasado && d.fecha <= hastaSabado)
-      : [diaDeHoyDelPlan(plan)].filter(Boolean);
-    dias.forEach((d) => (d.items || []).forEach((it) => sumar(it.pedido, it.unidades, d.fecha, "lista")));
-  });
-
-  // Los de grabado no tienen día puesto: están esperando que alguien los
-  // corte y los despache. Van siempre, en las dos vistas.
-  (pedidos || [])
-    .filter((p) => pedidoListaFabrica(p) === "mandar_grabar" && p.estado !== "Cancelado")
-    .sort((a, b) => compararPrioridadTaller(a, b))
-    .forEach((p) => sumar(p, unidadesSinCortar(p), "", "grabado"));
-
-  return { piezas, sinMedida: [...new Map(sinMedida.map((p) => [p.id, p])).values()] };
-}
-
-// Lo que quedó sin cortar de días que ya pasaron. NO entra al acomodo: se
-// muestra aparte y en rojo, para que sepan que está colgado.
-function piezasAtrasadasSinCortar(pedidos, hoyIso) {
-  const atrasadas = [];
-  const saldo = new Map();
-  ["simples", "esm_cortar"].forEach((lista) => {
-    planTaller(pedidos, hoyIso, lista).filter((d) => d.pasado).forEach((d) => {
-      (d.items || []).forEach((it) => {
-        const p = it.pedido;
-        if (!saldo.has(p.id)) saldo.set(p.id, unidadesSinCortar(p));
-        const n = Math.min(Math.max(0, Number(it.unidades) || 0), saldo.get(p.id));
-        if (n <= 0) return;
-        saldo.set(p.id, saldo.get(p.id) - n);
-        atrasadas.push({
-          etiqueta: "#" + (p.orden || "?"), cliente: p.cliente || "",
-          ancho: Number(p.ancho) || 0, alto: Number(p.alto) || 0,
-          unidades: n, dia: d.fecha,
-        });
-      });
-    });
-  });
-  return atrasadas.sort((a, b) => String(a.dia).localeCompare(String(b.dia)));
-}
-
-// Lo mismo pero espejo por espejo, listo para meter al acomodo cuando deciden
-// cortarlos. Van marcados como "atrasado" para que se vean distinto.
-function piezasDeLoAtrasado(atrasadas) {
-  const piezas = [];
-  (atrasadas || []).forEach((x) => {
-    if (!(x.ancho > 0) || !(x.alto > 0)) return;
-    for (let k = 0; k < x.unidades; k++) {
-      piezas.push({ etiqueta: x.etiqueta, cliente: x.cliente, ancho: x.ancho, alto: x.alto, dia: x.dia, destino: "atrasado" });
-    }
-  });
-  return piezas;
+  const filas = (id) => pasos.find((x) => x.id === id)?.filas || [];
+  const destinoDe = (p) => (pedidoProcesoTaller(p) === "esmerilados" ? "grabado" : "lista");
+  const hoy = [
+    ...filas("cortar").filter((f) => !f.anulado).flatMap((f) => tomar(f.pedido, fecha, destinoDe(f.pedido), f.indices)),
+    ...(pedidos || []).filter((p) => vaAlTaller(p) && pedidoListaFabrica(p) === "mandar_grabar").flatMap((p) => tomar(p, "", "grabado")),
+  ];
+  const atrasados = filas("demorados").filter((f) => !f.enLista).flatMap((f) => tomar(f.pedido, f.era, "atrasado", f.casillas[0].indices));
+  const porId = new Map((pedidos || []).map((p) => [p.id, p]));
+  const plan = planTaller(pedidos, hoyIso, "simples").filter((d) => !d.pasado);
+  const dias = [...plan.map((d) => d.fecha), ...Object.keys(orden?.sumados || {}).map((k) => k.split("|")[1] || "")];
+  const proximos = [...new Set(dias)].filter((d) => d > fecha && d <= hasta).sort().flatMap((dia) => [
+    ...(plan.find((d) => d.fecha === dia)?.items || []).flatMap((x) => tomar(x.pedido, dia, "lista", parteDelDiaReparto(x.pedido, dia)?.espejos || x.unidades)),
+    ...sumadosDelDia(orden, "simples", dia).filter((x) => x.desde === "esm_cortar").map((x) => porId.get(x.id))
+      .filter((p) => vaAlTaller(p) && pedidoProcesoTaller(p) === "esmerilados").flatMap((p) => tomar(p, dia, "grabado")),
+  ]);
+  return { fecha, sabado: sabadoDeLaSemana(fecha), hoy, atrasados, proximos, sinMedida: [...sinMedida.values()] };
 }
 // Una medida de 3 metros no existe: está cargada en milímetros. Pasa en los
 // pedidos viejos (500×850 en vez de 50×85) y conviene decirlo, no mandarlos a
@@ -20041,494 +20019,495 @@ function pareceMilimetros(p) {
   return Number(p?.ancho) >= 300 || Number(p?.alto) >= 300;
 }
 
-// «4 de 60×80, 2 de 70×90…», para poder cantar la lista en voz alta.
-function resumenDeMedidas(piezas) {
-  const m = new Map();
-  piezas.forEach((p) => {
-    const k = p.ancho + "×" + p.alto;
-    m.set(k, (m.get(k) || 0) + 1);
+// Qué pasó con un espejo del dibujo: «cortado», «anulado» (el pedido ya no va,
+// o le cambiaron la medida o la cantidad) o "" si falta cortarlo.
+function estadoDeCorte(z, porId) {
+  const p = porId.get(z.id), e = p && espejosDelPedido(p)[z.i];
+  if (e?.pasos > 0) return "cortado";
+  const [a, b] = medidaDeCorte(p);
+  const misma = (z.anchoReal === a && z.altoReal === b) || (z.anchoReal === b && z.altoReal === a);
+  return e && vaAlTaller(p) && misma ? "" : "anulado";
+}
+const contarPorPedido = (piezas) => piezas.reduce((m, z) => m.set(z.id, (m.get(z.id) || 0) + 1), new Map());
+// La lista sin los espejos que ya están puestos en alguna hoja.
+function sinEstos(lista, puestos) {
+  const ya = new Set(puestos.map((z) => z.id + ":" + z.i));
+  return lista.filter((q) => !ya.has(q.id + ":" + q.i));
+}
+// Una hoja más, llena con espejos de los días que siguen.
+function hojaParaAdelantar(proximos, hoja, medidas) {
+  return optimizarCortes([], hoja.ancho, hoja.alto, hoja.sep, medidas, proximos, { hojaDeMas: true }).hojas.map((h) => ({ ...h, deMas: true }));
+}
+// Una hoja con algo cortado, o ya impresa, no se toca más.
+const hojaEmpezada = (h, porId) => !!h.impresa || h.piezas.some((z) => estadoDeCorte(z, porId) === "cortado");
+// El dibujo no cambia solo mientras cortan. El que ya estaba sirve si tiene
+// todos los de hoy y ninguno que ya no vaya. Si entró uno nuevo, anularon
+// alguno o cambiaron la hoja, se rehacen únicamente las hojas sin empezar: las
+// otras quedan como están y con su número.
+function cortesAlDia(previo, { piezas, proximos, porId, hoja, medidas, rehacer }) {
+  const { ancho: W, alto: H, sep } = hoja;
+  const va = (z) => estadoDeCorte(z, porId), empezada = (h) => hojaEmpezada(h, porId);
+  const fijas = (previo?.hojas || []).filter(empezada), libres = (previo?.hojas || []).filter((h) => !empezada(h));
+  const porCortar = (hojas) => hojas.flatMap((h) => h.piezas).filter((z) => !va(z));
+  const deHoy = piezas.filter((q) => (q.ancho <= W && q.alto <= H) || (q.alto <= W && q.ancho <= H));
+  if (previo && !rehacer) {
+    // Se compara cuántos van de cada pedido, no cuáles: en uno dividido en
+    // días, al marcar uno se corre cuál es de cada día.
+    const enFijas = contarPorPedido(porCortar(fijas)), enLibres = contarPorPedido(porCortar(libres));
+    const descontar = (lista, m) => lista.filter((q) => { const n = m.get(q.id) || 0; if (n > 0) m.set(q.id, n - 1); return n <= 0; });
+    const nuevos = descontar(descontar(deHoy, enFijas), enLibres);
+    descontar(descontar(proximos, enFijas), enLibres);
+    if (!nuevos.length && [...enLibres.values()].every((n) => !n)
+      && libres.every((h) => h.W === W && h.H === H && h.sep === sep && h.piezas.every((z) => va(z) !== "anulado"))) return previo;
+  }
+  const otros = sinEstos(proximos, porCortar(fijas));
+  const nuevas = optimizarCortes(sinEstos(deHoy, porCortar(fijas)), W, H, sep, medidas, otros).hojas;
+  if (libres.some((h) => h.deMas)) nuevas.push(...hojaParaAdelantar(sinEstos(otros, porCortar(nuevas)), hoja, medidas));
+  const numeros = new Set(fijas.map((h) => h.numero));
+  let n = 0;
+  return { hojas: [...fijas, ...nuevas.map((h) => { do n++; while (numeros.has(n)); return { ...h, numero: n, W, H, sep }; })] };
+}
+// Lo guardado vale por el día. El de la semana, si es el que están usando,
+// sigue hasta el sábado: lo que imprimieron el lunes tiene que servir el martes.
+function cortesVigentes(dato, { fecha, sabado }) {
+  if (!dato || dato.fecha === fecha) return dato || null;
+  return dato.enUso === "semana" && dato.fecha < fecha && sabadoDeLaSemana(dato.fecha) === sabado ? { ...dato, dia: null } : null;
+}
+// Lo que les conviene: una hoja más para adelantar trabajo, o cortar toda la
+// semana junta. La app lo calcula y lo muestra; deciden ellos.
+function ideasDeCorte({ cortes, piezas, proximos, porId, lista, hoja, medidas }) {
+  const [deMas] = cortes.hojas.some((h) => h.deMas) ? [] : hojaParaAdelantar(sinEstos(proximos, cortes.hojas.flatMap((h) => h.piezas)), hoja, medidas);
+  const ideas = { deMas: deMas?.piezas.length >= 3 ? deMas : null, sueltas: 0, juntas: 0 };
+  const semana = [...piezas, ...proximos.filter((q) => q.dia <= lista.sabado)].map((q) => ({ ...q, dia: q.dia > lista.fecha ? q.dia : lista.fecha }));
+  const dias = [...new Set(semana.map((q) => q.dia))].sort();
+  if (dias.length < 2 || cortes.hojas.some((h) => hojaEmpezada(h, porId))) return ideas;
+  const cortar = (van, otros, forma) => optimizarCortes(van, hoja.ancho, hoja.alto, hoja.sep, medidas, otros, forma);
+  // Día por día, con cada día llenando lo que le sobra con los que siguen.
+  const diaPorDia = (vueltas) => {
+    let quedan = semana, hojas = 0;
+    dias.forEach((dia) => {
+      const resto = quedan.filter((q) => q.dia !== dia), r = cortar(quedan.filter((q) => q.dia === dia), resto, { vueltas });
+      hojas += r.hojas.length;
+      quedan = sinEstos(resto, r.hojas.flatMap((h) => h.piezas));
+    });
+    return hojas;
+  };
+  ideas.juntas = cortar(semana, [], { soloContar: true }).cantidad || 0;
+  // Son muchos espejos de golpe: se lo dice solo si de ninguna de las tres
+  // formas que prueba se llega con las mismas hojas yendo día por día.
+  ideas.sueltas = Infinity;
+  for (const vueltas of [0.3, 0.6, 1]) if (ideas.sueltas > ideas.juntas) ideas.sueltas = Math.min(ideas.sueltas, diaPorDia(vueltas));
+  return ideas;
+}
+
+// Lo que comparten todos los teléfonos: la medida de la hoja, si van los
+// atrasados y los dibujos del día. Así el teléfono, la compu y el papel dicen
+// lo mismo. Se lee al abrir esta pantalla, no al arrancar la app.
+const CLAVE_CORTES = "cortes-taller";
+function useCortesCompartidos(puedeGuardar) {
+  const [dato, setDato] = useState(undefined); // undefined: todavía no llegó
+  // texto: lo último que se sabe que está guardado; turno: el último cambio;
+  // fila: se lee y se guarda de a uno, en orden.
+  const r = useRef({ texto: undefined, turno: 0, fila: Promise.resolve(), escritos: new Set() }).current;
+  const enFila = (tarea) => (r.fila = r.fila.then(tarea).catch(() => {}));
+  const leer = async () => (await storage.get(CLAVE_CORTES, true))?.value || "null";
+  // Vale lo que está guardado. Si este teléfono estaba por guardar algo hecho
+  // sobre un dibujo viejo, se descarta.
+  const recibir = (texto) => {
+    r.turno++;
+    r.texto = texto;
+    let nuevo = null;
+    try { nuevo = JSON.parse(texto) || null; } catch (e) {}
+    setDato(nuevo);
+  };
+  // Sin señal no se queda esperando: calcula acá.
+  const seguir = () => setDato((d) => (d === undefined ? null : d));
+  const ponerAlDia = () => enFila(async () => {
+    try { const hay = await leer(); if (hay !== r.texto) recibir(hay); } catch (e) { seguir(); }
   });
+  useEffect(() => {
+    // Un teléfono bloqueado no se entera de los cambios: al volver, mira.
+    const alVolver = () => { if (document.visibilityState === "visible") ponerAlDia(); };
+    ponerAlDia();
+    const espera = setTimeout(seguir, 2500);
+    const soltar = storage.subscribe((f) => { if (f?.key === CLAVE_CORTES) recibir(f.value); });
+    window.addEventListener("online", alVolver);
+    document.addEventListener("visibilitychange", alVolver);
+    return () => { clearTimeout(espera); soltar(); window.removeEventListener("online", alVolver); document.removeEventListener("visibilitychange", alVolver); };
+  }, []);
+  const guardar = (nuevo, aMano) => {
+    const texto = JSON.stringify(nuevo);
+    // Nunca guarda sola dos veces lo mismo: si dos teléfonos ven listas
+    // distintas por un rato, no se quedan pisándose el dibujo.
+    if (!aMano && r.escritos.has(texto)) return;
+    setDato(nuevo);
+    if (!puedeGuardar) return;
+    const turno = ++r.turno;
+    enFila(async () => {
+      if (turno !== r.turno) return; // ya tocaron otra cosa: se guarda esa
+      const hay = await leer();
+      if (turno !== r.turno) return;
+      if (hay !== r.texto) { recibir(hay); return; } // otro lo cambió: vale el suyo
+      await storage.set(CLAVE_CORTES, texto, true);
+      r.escritos.add(texto);
+      r.texto = texto;
+    });
+  };
+  return [dato, guardar, ponerAlDia];
+}
+
+// De qué grupo es cada espejo: el color del dibujo y de la lista.
+const claseDeCorte = (z, fecha) => (z.destino === "grabado" ? "grab" : z.destino === "atrasado" || (z.dia && z.dia < fecha) ? "atras" : z.dia > fecha ? "adel" : "hoy");
+// El dibujo queda quieto, pero el día de cada espejo es el de ahora: si lo
+// pasaron de día o se atrasó, el color y la etiqueta lo siguen.
+function conElDiaDeAhora(hojas, lista) {
+  const ahora = new Map([...lista.proximos, ...lista.atrasados, ...lista.hoy].map((q) => [q.id + ":" + q.i, q]));
+  return hojas.map((h) => ({ ...h, piezas: h.piezas.map((z) => {
+    const q = ahora.get(z.id + ":" + z.i);
+    return q ? { ...z, dia: q.dia, destino: q.destino } : z;
+  }) }));
+}
+// Los colores del dibujo, con cuántos hay de cada uno. Lo cortado va aparte:
+// lo que ya se cortó no está atrasado.
+function gruposDeCorte(piezas, porId, fecha, hoyIso) {
+  const m = new Map();
+  piezas.forEach((z) => {
+    const va = estadoDeCorte(z, porId), id = va === "cortado" ? "ok" : va ? "" : claseDeCorte(z, fecha);
+    m.set(id, (m.get(id) || 0) + 1);
+  });
+  return [["hoy", fecha === hoyIso ? "de hoy" : `del ${diaCortito(fecha)}`], ["atras", "atrasado", "atrasados"], ["grab", "a grabado"], ["adel", "de otro día", "de otros días"], ["ok", "cortado", "cortados"]]
+    .filter(([id]) => m.has(id)).map(([id, uno, varios]) => ({ id, n: m.get(id), nombre: m.get(id) > 1 && varios ? varios : uno }));
+}
+function medidaParaCortar(p, z) {
+  const d = diametroDe(p);
+  if (d) return `Ø ${conComa(d)}`;
+  const [a, b] = medidaDeCorte(p);
+  // Como está en el pedido, no como quedó acostado en la hoja.
+  const [x, y] = (a === z.anchoReal && b === z.altoReal) || (a === z.altoReal && b === z.anchoReal) ? [a, b] : [z.anchoReal, z.altoReal];
+  return `${conComa(x)} × ${conComa(y)}`;
+}
+const tirasDe = (h) => (h.tiras.length ? h.tiras : [{ n: 1 }]);
+function comoArrancar(h) {
+  const n = h.tiras.length;
+  return !n || !h.sentido ? "Va entera" : `${n} tira${n === 1 ? "" : "s"} a lo ${h.sentido}`;
+}
+
+// Lo que se escribe adentro de cada espejo: el pedido siempre; la medida y el
+// cliente, si entran. En los angostos va acostado.
+function TextoDeCorte({ x, y, w, h, t, lineas }) {
+  const parado = w < t * 3.4 && h > w;
+  const largo = (parado ? h : w) - t * .4, alto = (parado ? w : h) - t * .2;
+  const van = [];
+  let usado = 0;
+  lineas.forEach(({ txt, s, recorta, clase }, i) => {
+    let tam = t * s, texto = txt;
+    const caben = Math.floor(largo / (tam * .56));
+    if (txt.length > caben) {
+      if (recorta) texto = caben >= 5 ? txt.slice(0, caben - 1).trim() + "…" : "";
+      else tam *= Math.max(.6, caben / txt.length);
+    }
+    if (i === 0 && tam > alto) tam = alto * .9;
+    if (!texto || usado + tam * 1.12 > alto * 1.06) return;
+    van.push({ texto, tam, clase, y: usado + tam * .86 });
+    usado += tam * 1.12;
+  });
+  const cx = x + w / 2, cy = y + h / 2;
+  return (
+    <g transform={parado ? `rotate(-90 ${cx} ${cy})` : undefined}>
+      {van.map((l, i) => <text key={i} x={cx} y={cy - usado / 2 + l.y} fontSize={l.tam} className={l.clase}>{l.texto}</text>)}
+    </g>
+  );
+}
+function DibujoDeHoja({ hoja, porId, fecha }) {
+  const { W, H, tiras } = hoja;
+  const alCostado = tiras[0]?.corte !== "v";
+  const t = Math.max(W, H) / 25; // la letra acompaña el tamaño de la hoja
+  const izq = tiras.length && alCostado ? t * 2.7 : 1, arriba = tiras.length && !alCostado ? t * 2.7 : 1;
+  return (
+    <svg className="dg-hoja-svg" viewBox={`${-izq} ${-arriba} ${W + izq + 1} ${H + arriba + 1}`} role="img" aria-label={`Dibujo de la hoja ${hoja.numero}: ${comoArrancar(hoja)}`}>
+      <rect width={W} height={H} className="dg-hoja-fondo" />
+      {hoja.recortes.map((r, i) => (
+        <g key={"r" + i} className="dg-hoja-guardar">
+          <rect x={r.x + .8} y={r.y + .8} width={r.anchoReal - 1.6} height={r.altoReal - 1.6} />
+          <TextoDeCorte x={r.x} y={r.y} w={r.anchoReal} h={r.altoReal} t={t} lineas={[{ txt: r.etiqueta.replace("×", " × ").replace(/\./g, ","), s: .8 }]} />
+        </g>
+      ))}
+      {hoja.piezas.map((z, i) => {
+        const p = porId.get(z.id), va = estadoDeCorte(z, porId), redondo = diametroDe(p);
+        return (
+          <g key={i} className={`dg-hoja-pieza dg-corte-${claseDeCorte(z, fecha)} ${va ? "dg-hoja-" + va : ""}`}>
+            <rect x={z.x} y={z.y} width={z.anchoReal} height={z.altoReal} className="dg-hoja-base" />
+            <rect x={z.x} y={z.y} width={z.anchoReal} height={z.altoReal} className="dg-hoja-color" />
+            {redondo > 0 && <circle cx={z.x + z.anchoReal / 2} cy={z.y + z.altoReal / 2} r={redondo / 2 - .8} className="dg-hoja-redondo" />}
+            <TextoDeCorte x={z.x} y={z.y} w={z.anchoReal} h={z.altoReal} t={t} lineas={[
+              { txt: (va === "cortado" ? "✓ " : "") + z.etiqueta, s: 1, clase: "dg-hoja-ped" },
+              { txt: medidaParaCortar(p, z), s: .86, clase: "dg-hoja-med" },
+              { txt: p?.cliente || "", s: .72, clase: "dg-hoja-cli", recorta: true },
+            ]} />
+          </g>
+        );
+      })}
+      {hoja.cortes.map((c, i) => <line key={"c" + i} x1={c.x1} y1={c.y1} x2={Math.min(c.x2, W)} y2={Math.min(c.y2, H)} className={`dg-hoja-corte dg-hoja-corte-${Math.min(3, c.nivel)}`} />)}
+      <rect width={W} height={H} className="dg-hoja-borde" />
+      {tiras.map((s) => {
+        // El número de la tira y, al lado del borde, a cuánto se corta.
+        const medio = s.desde + s.medida / 2, finita = alCostado && s.medida < t * 2.3;
+        const [nx, ny, mx, my] = !alCostado ? [medio, -t * 1.95, medio, -t * .35]
+          : finita ? [-t * 2.1, medio, -t * .75, medio + t * .3] : [-t * 1.35, medio - t * .55, -t * 1.35, medio + t * .95];
+        const r = finita ? t * .55 : t * .7;
+        return (
+          <g key={s.n} className="dg-hoja-tira">
+            <circle cx={nx} cy={ny} r={r} />
+            <text x={nx} y={ny + r * .5} fontSize={r * 1.45} className="dg-hoja-tira-n">{s.n}</text>
+            <text x={mx} y={my} fontSize={finita ? t * .8 : t * .95}>{conComa(s.medida)}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+// `casilla`: la que se toca para marcarlo cortado. En papel va una vacía.
+function EspejosDeLaHoja({ hoja, porId, fecha, casilla }) {
+  const guardar = resumenDeMedidas(hoja.recortes);
+  return (
+    <div className="dg-tiras">
+      {tirasDe(hoja).map((s) => (
+        <Fragment key={s.n}>
+          <div className="dg-tira"><b>{s.n}</b>{s.medida ? <span>Tira de {conComa(s.medida)}</span> : <span>Hoja entera</span>}</div>
+          {hoja.piezas.filter((z) => z.tira === s.n).map((z, i) => {
+            const p = porId.get(z.id), va = estadoDeCorte(z, porId), clase = claseDeCorte(z, fecha);
+            const nota = va === "anulado" ? "no va" : clase === "grab" ? "a grabado" : clase === "adel" ? diaCortito(z.dia) : clase === "atras" ? diaCortito(z.dia) || "atrasado" : "";
+            return (
+              <div key={i} className={`dg-corte-fila dg-corte-${clase} ${va ? "dg-corte-fila-" + va : ""}`}>
+                {casilla && p ? casilla(z, p, va) : <i className="dg-corte-marca">{va === "cortado" && <Check size={14} />}</i>}
+                <b>{z.etiqueta}</b>
+                <span>{p?.cliente || "—"}</span>
+                <div><strong>{medidaParaCortar(p, z)}</strong>{nota && <em>{nota}</em>}</div>
+              </div>
+            );
+          })}
+        </Fragment>
+      ))}
+      {guardar.length > 0 && (
+        <div className="dg-corte-guardar"><b>Para guardar</b> {guardar.map((m) => `${m.n} de ${m.medida}`).join(" · ")}</div>
+      )}
+    </div>
+  );
+}
+// «4 de 60 × 80, 2 de 70 × 90…»
+function resumenDeMedidas(recortes) {
+  const m = new Map();
+  recortes.forEach((r) => { const k = r.etiqueta.replace("×", " × ").replace(/\./g, ","); m.set(k, (m.get(k) || 0) + 1); });
   return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([medida, n]) => ({ medida, n }));
 }
-
-// A veces conviene gastar UNA hoja más. Con los espejos de hoy puede que no
-// sobre nada aprovechable, pero abriendo una hoja extra entran los pedidos y
-// además salen 8 espejos de las medidas que se venden todas las semanas. Esa
-// hoja no se gastó: quedó guardada en forma de espejos cortados.
-// La app NO lo decide sola: lo calcula, lo muestra y deciden ellos.
-function oportunidadDeHojaExtra(piezas, W, H, sep, medidas, adelantables, hojasBase, recortesBase = 0) {
-  if (!piezas || !piezas.length || !hojasBase) return null;
-  const limpias = piezas
-    .filter((p) => Number(p.ancho) > 0 && Number(p.alto) > 0)
-    .map((p) => ({ ...p, ancho: Number(p.ancho), alto: Number(p.alto) }));
-  if (!limpias.length) return null;
-
-  // Lo mejor que se puede meter en esa hoja extra es trabajo de verdad de los
-  // próximos días. Solo si no queda nada para adelantar tiene sentido cortar
-  // medidas estándar por las dudas.
-  const reales = (adelantables || [])
-    .filter((p) => Number(p.ancho) > 0 && Number(p.alto) > 0)
-    .map((p) => ({ ...p, ancho: Number(p.ancho), alto: Number(p.alto), fantasma: true, adelantado: true }));
-  const esReal = reales.length > 0;
-  if (!esReal && (!medidas || !medidas.length)) return null;
-
-  const m = medidas && medidas[0];
-  const fantasma = () => ({ ancho: m.ancho, alto: m.alto, etiqueta: m.ancho + "×" + m.alto, fantasma: true });
-  const porArea = (a, b) => (b.ancho * b.alto) - (a.ancho * a.alto) || (a.fantasma ? 1 : 0) - (b.fantasma ? 1 : 0);
-  const rellenos = esReal
-    ? [...new Set([3, 6, 9, 12, 16, 20, reales.length])]
-        .filter((n) => n > 0 && n <= reales.length)
-        .sort((a, b) => a - b)
-        .map((n) => reales.slice(0, n))
-    : [2, 4, 6, 8, 10].map((n) => Array.from({ length: n }, fantasma));
-
-  let mejor = null;
-  for (const relleno of rellenos) {
-    // Mezclado y al final, igual que en el acomodo normal.
-    const ordenes = [
-      [...limpias, ...relleno].sort(porArea),
-      [...limpias.slice().sort(porArea), ...relleno],
-    ];
-    for (const orden of ordenes) {
-      for (const criterio of ["corto", "area"]) {
-        const r = acomodarUnaVez(orden, W, H, sep, criterio, true, medidas, true);
-        // Solo sirve si gasta EXACTAMENTE una hoja más y entran todos los pedidos.
-        if (r.hojas.length !== hojasBase + 1 || r.sinUbicar.length) continue;
-        const extra = esReal
-          ? r.hojas.reduce((t, h) => t + h.piezas.filter((p) => p.adelantado).length, 0)
-          : r.hojas.reduce((t, h) => t + h.recortes.length, 0);
-        if (!mejor || extra > mejor.extra) mejor = { extra, tirado: r.tirado, r };
-      }
-    }
-  }
-  // Tiene que dar al menos 3 espejos MÁS de los que ya salen sin gastar la
-  // hoja: si no, no se gana nada y es un cartel al pedo.
-  const piso = esReal ? 3 : recortesBase + 3;
-  if (!mejor || mejor.extra < piso) return null;
-  const dias = esReal
-    ? [...new Set(mejor.r.hojas.flatMap((h) => h.piezas.filter((p) => p.adelantado).map((p) => p.dia)))].sort()
-    : [];
-  return { hojas: hojasBase + 1, extra: mejor.extra, tirado: mejor.tirado, esReal, dias, resultado: mejor.r };
-}
-
-// ¿Conviene cortar toda la semana hoy, en vez de día por día? Cortando día a
-// día cada jornada arranca hojas nuevas y lo que sobró ayer queda tirado.
-// Juntando todo, los espejos de un día llenan los huecos del otro.
-function compararDiaContraSemana(piezasSemana, W, H, sep, medidas) {
-  const porDia = new Map();
-  (piezasSemana || []).forEach((p) => {
-    const d = p.dia || "";
-    if (!porDia.has(d)) porDia.set(d, []);
-    porDia.get(d).push(p);
-  });
-  if (porDia.size < 2) return null;   // un solo día: no hay nada que comparar
-  let hojasSueltas = 0;
-  porDia.forEach((lista) => { hojasSueltas += optimizarCortes(lista, W, H, sep, medidas).hojas.length; });
-  const junto = optimizarCortes(piezasSemana, W, H, sep, medidas);
-  return {
-    dias: porDia.size,
-    hojasSueltas,
-    hojasJuntas: junto.hojas.length,
-    ahorro: hojasSueltas - junto.hojas.length,
-  };
-}
-
-// "mar 6/10", para que entre en la etiqueta del dibujo.
+// «mar 6/10», para que entre al lado de la medida.
 function diaCortito(iso) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || "")) return "";
   const [y, m, d] = iso.split("-").map(Number);
-  const f = new Date(y, m - 1, d);
-  return (DIAS_TALLER[f.getDay()] || "").slice(0, 3).toLowerCase() + " " + d + "/" + m;
+  return (DIAS_TALLER[new Date(y, m - 1, d).getDay()] || "").slice(0, 3).toLowerCase() + " " + d + "/" + m;
+}
+// Escribir la medida no rehace los cortes con cada tecla: recién al terminar.
+function MedidaDeHoja({ valor, onCambiar, minimo = 1, disabled, etiqueta }) {
+  const [texto, setTexto] = useState(null);
+  const listo = () => {
+    const n = Number(String(texto).replace(",", "."));
+    if (texto !== null && texto.trim() !== "" && n >= minimo && n !== valor) onCambiar(n);
+    setTexto(null);
+  };
+  return <input type="text" inputMode="decimal" disabled={disabled} value={texto ?? conComa(valor)} aria-label={etiqueta}
+    onChange={(e) => setTexto(e.target.value)} onFocus={(e) => e.target.select()} onBlur={listo} onKeyDown={(e) => e.key === "Enter" && e.target.blur()} />;
 }
 
-function HojaDibujo({ hoja, W, H, numero }) {
-  const clase = hoja.tirado <= 8 ? "dg-hoja-ok" : hoja.tirado <= 20 ? "dg-hoja-medio" : "dg-hoja-mal";
-  const chico = (p) => Math.min(p.anchoReal, p.altoReal) < 24;
-  return (
-    <div className="dg-hoja">
-      <div className="dg-hoja-top">
-        <strong>Hoja {numero}</strong>
-        <span>{hoja.piezas.filter((p) => !p.adelantado && p.destino !== "grabado" && p.destino !== "atrasado").length} de hoy</span>
-        {hoja.piezas.some((p) => p.destino === "atrasado") && (
-          <span className="dg-hoja-atrasados">+ {hoja.piezas.filter((p) => p.destino === "atrasado").length} atrasados</span>
-        )}
-        {hoja.piezas.some((p) => p.destino === "grabado") && (
-          <span className="dg-hoja-grabados">+ {hoja.piezas.filter((p) => p.destino === "grabado").length} a grabado</span>
-        )}
-        {hoja.piezas.some((p) => p.adelantado) && (
-          <span className="dg-hoja-adelantados">+ {hoja.piezas.filter((p) => p.adelantado).length} adelantados</span>
-        )}
-        {hoja.recortes.length > 0 && (
-          <span className="dg-hoja-sobra">+ {hoja.recortes.length} del recorte</span>
-        )}
-        <span className={"dg-hoja-pct " + clase}>{hoja.tirado}% a la basura</span>
+function OptimizadorCortePanel({ pedidos, onChange, session, onRegistrar, ordenFabrica, trabasTaller, canEdit }) {
+  const hoyIso = isoLocal(new Date());
+  const [elegido, setElegido] = useState("");
+  const [verAtrasados, setVerAtrasados] = useState(false);
+  const [ideas, setIdeas] = useState(null);
+  const [dato, guardar, ponerAlDia] = useCortesCompartidos(canEdit);
+  const [porImprimir, setPorImprimir] = useState("");
+  const toqueRepetido = useToqueRepetido();
+  const hoja = useMemo(() => dato?.hoja || leerHojaCruda(), [dato]);
+  const lista = useMemo(() => espejosParaCortar({ pedidos, hoyIso, orden: ordenFabrica }), [pedidos, hoyIso, ordenFabrica, trabasTaller]);
+  const medidas = useMemo(() => medidasQueSeRepiten(pedidos), [pedidos]);
+  const porId = useMemo(() => new Map((pedidos || []).map((p) => [p.id, p])), [pedidos]);
+  // «enUso»: el dibujo que imprimieron o donde marcaron algo. La pantalla abre
+  // en ese y el otro se arma a partir de él.
+  const deHoy = useMemo(() => cortesVigentes(dato, lista), [dato, lista.fecha]);
+  // Sumar los atrasados vale para esos cortes: al otro día arranca sin ellos.
+  const conAtrasados = !!deHoy?.atrasados;
+  const alcance = elegido || deHoy?.enUso || "dia";
+  const propio = deHoy?.[alcance] || null;
+  const { piezas, proximos } = useMemo(() => {
+    const van = conAtrasados ? [...lista.atrasados, ...lista.hoy] : lista.hoy;
+    return alcance === "dia" ? { piezas: van, proximos: lista.proximos } : { piezas: [...van, ...lista.proximos.filter((q) => q.dia <= lista.sabado)], proximos: [] };
+  }, [lista, conAtrasados, alcance]);
+  const soltar = (c) => c && { hojas: c.hojas.map(({ impresa, ...h }) => h) };
+  // Mientras se ve la copia del teléfono, vale el dibujo guardado.
+  const cortes = useMemo(() => (dato === undefined ? null : propio && !DATOS_FRESCOS ? propio
+    : cortesAlDia(propio || soltar(deHoy?.[deHoy.enUso]), { piezas, proximos, porId, hoja, medidas, rehacer: !propio })),
+    [dato, piezas, proximos, porId, hoja, medidas, DATOS_FRESCOS]);
+  const base = { hoja, atrasados: conAtrasados, fecha: lista.fecha, enUso: deHoy?.enUso || "", dia: deHoy?.dia || null, semana: deHoy?.semana || null };
+  useEffect(() => {
+    if (!cortes || cortes === propio || !DATOS_FRESCOS || !(cortes.hojas.length || propio)) return undefined;
+    const t = setTimeout(() => guardar({ ...base, [alcance]: cortes }), 1200);
+    return () => clearTimeout(t);
+  }, [cortes, propio, alcance]);
+  const queFalta = [...piezas, ...proximos].map((q) => q.id + q.i + q.dia).join();
+  useEffect(() => {
+    if (!cortes?.hojas.length || alcance !== "dia") return undefined;
+    const t = setTimeout(() => setIdeas(ideasDeCorte({ cortes, piezas, proximos, porId, lista, hoja, medidas })), 300);
+    return () => clearTimeout(t);
+  }, [cortes, alcance, queFalta]);
+
+  // Lo que cambian a mano rehace todo lo que no esté cortado, aunque lo hayan impreso.
+  const cambiar = (cambio) => guardar({ ...base, ...cambio, dia: soltar(base.dia), semana: soltar(base.semana) }, true);
+  const cambiarHoja = (cambio) => {
+    const nueva = { ...hoja, ...cambio };
+    try { localStorage.setItem("dg_hoja_corte", JSON.stringify(nueva)); } catch (e) {}
+    cambiar({ hoja: nueva });
+  };
+  const conEstasHojas = (hojas) => guardar({ ...base, [alcance]: { hojas } }, true);
+  const usarEste = (hojas) => guardar({ ...base, enUso: alcance, dia: null, semana: null, [alcance]: { hojas } }, true);
+  // Antes de imprimir mira que sea el último dibujo: el papel y los teléfonos
+  // tienen que decir lo mismo.
+  const imprimir = () => {
+    setPorImprimir("mirando");
+    Promise.race([ponerAlDia(), new Promise((listo) => setTimeout(listo, 2000))]).then(() => setPorImprimir("ya"));
+  };
+  useEffect(() => {
+    if (porImprimir !== "ya") return;
+    setPorImprimir("");
+    if (!cortes?.hojas.length) return;
+    if (canEdit) usarEste(cortes.hojas.map((h) => ({ ...h, impresa: true })));
+    window.print();
+  }, [porImprimir]);
+  const paraAnotar = { onRegistrar, session, onChange: (next) => onChange(fijarDiaAlTrabajar(pedidos, next, hoyIso)) };
+  const casilla = (z, p, va) => {
+    const e = espejosDelPedido(p)[z.i];
+    if (!e || va === "anulado") return <i className="dg-corte-marca" />;
+    return <CajaDelPaso fila={{ ...filaDelPaso(p, "cortado", [e]), puede: !va }} canEdit={canEdit}
+      onMarcar={(f) => {
+        if (toqueRepetido(`${f.clave}|${f.indices}`)) return;
+        if (cortes !== propio || base.enUso !== alcance || base[alcance === "dia" ? "semana" : "dia"]) usarEste(cortes.hojas);
+        marcarDesdeCasilla(pedidos, f, paraAnotar);
+      }}
+      onDeshacer={(f) => !toqueRepetido(`${f.clave}|${f.indices}`) && desmarcarUltimoPaso(pedidos, f.clave, paraAnotar)} />;
+  };
+  const barra = (
+    <div className="dg-corte-barra">
+      <div className="dg-corte-hoja">
+        <span><Ruler size={13} /> Hoja</span>
+        <div className="dg-corte-medidas">
+          <MedidaDeHoja disabled={dato === undefined} valor={hoja.ancho} onCambiar={(ancho) => cambiarHoja({ ancho })} etiqueta="Largo de la hoja en cm" />
+          <i>×</i>
+          <MedidaDeHoja disabled={dato === undefined} valor={hoja.alto} onCambiar={(alto) => cambiarHoja({ alto })} etiqueta="Ancho de la hoja en cm" />
+          <small>cm</small>
+        </div>
       </div>
-      <svg className="dg-hoja-svg" viewBox={"-3 -3 " + (W + 6) + " " + (H + 6)} role="img" aria-label={"Hoja " + numero}>
-        <rect x="0" y="0" width={W} height={H} className="dg-hoja-fondo" />
-        {/* Lo que se puede sacar del recorte va primero y en punteado: es un
-            extra, no parte del pedido. */}
-        {hoja.recortes.map((p, i) => (
-          <g key={"r" + i}>
-            <rect x={p.x} y={p.y} width={p.anchoReal} height={p.altoReal} className="dg-hoja-recorte" />
-            {!chico(p) && <text x={p.x + p.anchoReal / 2} y={p.y + p.altoReal / 2 + 2.5} className="dg-hoja-recorte-txt">{p.etiqueta}</text>}
-          </g>
-        ))}
-        {hoja.piezas.map((p, i) => {
-          const cx = p.x + p.anchoReal / 2, cy = p.y + p.altoReal / 2;
-          const aparte = p.adelantado || p.destino === "grabado" || p.destino === "atrasado";
-          const corrido = aparte ? 4 : 0;
-          const extra = p.destino === "atrasado" ? " dg-hoja-pieza-atras"
-            : p.destino === "grabado" ? " dg-hoja-pieza-grab"
-            : p.adelantado ? " dg-hoja-pieza-adel" : "";
-          return (
-            <g key={i}>
-              <rect x={p.x} y={p.y} width={p.anchoReal} height={p.altoReal} className={"dg-hoja-pieza" + extra} />
-              {chico(p) ? (
-                <text x={cx} y={cy + 2.5} className="dg-hoja-ref">{p.etiqueta}</text>
-              ) : (
-                <Fragment>
-                  <text x={cx} y={cy - 1.5 - corrido} className="dg-hoja-ref">{p.etiqueta}</text>
-                  <text x={cx} y={cy + 8 - corrido} className="dg-hoja-med">{p.anchoReal}×{p.altoReal}{p.rotada ? " ↻" : ""}</text>
-                  {aparte && (
-                    <text x={cx} y={cy + 16} className="dg-hoja-adel">
-                      {p.destino === "grabado" ? "A GRABADO"
-                        : p.destino === "atrasado" ? "ATRASADO"
-                        : diaCortito(p.dia)}
-                    </text>
-                  )}
-                </Fragment>
-              )}
-            </g>
-          );
-        })}
-      </svg>
-      {hoja.recortes.length > 0 && (
-        <p className="dg-hoja-pie">
-          <Sparkles size={12} /> De lo que sobra {hoja.recortes.length === 1 ? "sale" : "salen"}{" "}
-          {resumenDeMedidas(hoja.recortes.map((p) => ({ ancho: p.anchoReal, alto: p.altoReal }))).map((m) => m.n + " de " + m.medida).join(", ")}.{" "}
-          {hoja.recortes.length === 1 ? "Cortalo y guardalo." : "Cortalos y guardalos."}
-        </p>
-      )}
+      <div className="dg-corte-hoja">
+        <span>Entre cortes</span>
+        <div className="dg-corte-medidas">
+          <MedidaDeHoja disabled={dato === undefined} valor={hoja.sep} minimo={0} onCambiar={(sep) => cambiarHoja({ sep })} etiqueta="Separación entre cortes en cm" />
+          <small>cm</small>
+        </div>
+      </div>
+      <div className="dg-corte-que">
+        <button type="button" className={alcance === "dia" ? "dg-btn-primary" : "dg-btn-ghost"} aria-pressed={alcance === "dia"} onClick={() => setElegido("dia")}><ClipboardList size={15} /> {lista.fecha === hoyIso ? "Cortes de hoy" : `Cortes del ${diaCortito(lista.fecha)}`}</button>
+        <button type="button" className={alcance === "semana" ? "dg-btn-primary" : "dg-btn-ghost"} aria-pressed={alcance === "semana"} onClick={() => setElegido("semana")}><CalendarDays size={15} /> De la semana</button>
+      </div>
+      <button type="button" className="dg-btn-ghost dg-corte-print" disabled={!cortes?.hojas.length || !!porImprimir} onClick={imprimir}><Printer size={15} /> Imprimir</button>
     </div>
   );
-}
+  if (!cortes) return <div className="dg-page">{barra}</div>;
 
-function OptimizadorCortePanel({ pedidos }) {
-  const hoy = isoLocal(new Date());
-  // La medida de la hoja se lee una sola vez, al abrir la pantalla.
-  const [guardada] = useState(leerHojaCruda);
-  const [ancho, setAncho] = useState(String(guardada.ancho));
-  const [alto, setAlto] = useState(String(guardada.alto));
-  const [sep, setSep] = useState(String(guardada.sep));
-  const [alcance, setAlcance] = useState("dia");
-  // Si tocan "Agregar la hoja", se muestra el acomodo con una hoja más.
-  const [hojaExtra, setHojaExtra] = useState(false);
-  // Si los espejos que quedaron de días anteriores entran o no al dibujo.
-  // Arranca apagado —el dibujo del día es el día— pero la elección se guarda:
-  // si lo prendieron una vez, al día siguiente sigue prendido.
-  const [sumarAtrasados, setSumarAtrasados] = useState(() => {
-    try { return localStorage.getItem("dg_corte_atrasados") === "1"; } catch (e) { return false; }
-  });
-  useEffect(() => {
-    try { localStorage.setItem("dg_corte_atrasados", sumarAtrasados ? "1" : "0"); } catch (e) {}
-  }, [sumarAtrasados]);
-
-  useEffect(() => {
-    const W = Number(ancho) || 0, H = Number(alto) || 0;
-    if (W <= 0 || H <= 0) return;
-    try { localStorage.setItem("dg_hoja_corte", JSON.stringify({ ancho: W, alto: H, sep: Math.max(0, Number(sep) || 0) })); } catch (e) {}
-  }, [ancho, alto, sep]);
-
-  // Si cambian de vista o de medida, la hoja extra ya no aplica.
-  useEffect(() => { setHojaExtra(false); }, [alcance, ancho, alto, sep]);
-
-  const W = Number(ancho) || 0, H = Number(alto) || 0;
-  const aire = Math.max(0, Number(sep) || 0);
-  // Toda la cuenta va junta y memorizada: son varias pasadas del optimizador y
-  // si no, se rehace entera con cada tecla que tocan en la medida de la hoja.
-  const cuenta = useMemo(() => {
-    // Qué medidas se repiten en los pedidos: con eso se sabe si lo que sobra
-    // sirve para los espejos que van a entrar, o si va derecho a la basura.
-    const medidas = medidasQueSeRepiten(pedidos);
-    const { piezas: delDia, sinMedida } = piezasParaCortar(pedidos, hoy, alcance);
-    const semana = piezasParaCortar(pedidos, hoy, "semana").piezas;
-    const atrasadas = piezasAtrasadasSinCortar(pedidos, hoy);
-    // Los atrasados, cuando los suman, se acomodan como trabajo de hoy: hay que
-    // cortarlos sí o sí, así que pueden abrir una hoja si hace falta.
-    const piezas = sumarAtrasados ? [...piezasDeLoAtrasado(atrasadas), ...delDia] : delDia;
-    // El hueco que sobra en la hoja se llena con espejos de los próximos días:
-    // es trabajo que igual hay que hacer y se adelanta sin gastar vidrio de más.
-    // Los más cercanos primero, que son los menos arriesgados de cortar antes.
-    const diasDeHoy = new Set(piezas.map((p) => p.dia));
-    const adelantables = alcance === "dia"
-      ? semana.filter((p) => p.dia && !diasDeHoy.has(p.dia))
-              .sort((a, b) => String(a.dia).localeCompare(String(b.dia)))
-      : [];
-    const r = optimizarCortes(piezas, W, H, aire, medidas, adelantables);
-    const adelantados = r.hojas.reduce((t, h) => t + h.piezas.filter((p) => p.adelantado).length, 0);
-    const delRecorte = r.hojas.reduce((t, h) => t + h.recortes.length, 0);
-    return {
-      medidas, piezas, sinMedida, r, adelantados, atrasadas,
-      resumen: resumenDeMedidas(piezas),
-      ubicadas: r.hojas.reduce((t, h) => t + h.piezas.filter((p) => !p.adelantado).length, 0),
-      delRecorte,
-      // Días de los que se adelantó algo, para poder decirlo.
-      diasAdelantados: [...new Set(r.hojas.flatMap((h) => h.piezas.filter((p) => p.adelantado).map((p) => p.dia)))].sort(),
-      // ¿Y si gastaran una hoja más? Si quedan espejos de los próximos días
-      // sin adelantar, esa hoja se llena con trabajo de verdad; si no queda
-      // nada, con medidas estándar por las dudas.
-      stock: W > 0 && H > 0
-        ? oportunidadDeHojaExtra(piezas, W, H, aire, medidas, adelantables, r.hojas.length, delRecorte)
-        : null,
-      // Comparar día por día contra toda la semana junta.
-      comparacion: W > 0 && H > 0 ? compararDiaContraSemana(semana, W, H, aire, medidas) : null,
-    };
-  }, [pedidos, hoy, alcance, W, H, aire, sumarAtrasados]);
-  const { piezas, sinMedida, resumen, stock, comparacion, atrasadas } = cuenta;
-  // El acomodo que se muestra: el normal, o el de la hoja extra si lo pidieron.
-  const r = hojaExtra && stock ? stock.resultado : cuenta.r;
-  const ubicadas = r.hojas.reduce((t, h) => t + h.piezas.filter((p) => !p.adelantado && p.destino !== "grabado" && p.destino !== "atrasado").length, 0);
-  const atrasadosEnElDibujo = r.hojas.reduce((t, h) => t + h.piezas.filter((p) => p.destino === "atrasado").length, 0);
-  const aGrabado = r.hojas.reduce((t, h) => t + h.piezas.filter((p) => p.destino === "grabado").length, 0);
-  const adelantados = r.hojas.reduce((t, h) => t + h.piezas.filter((p) => p.adelantado).length, 0);
-  const delRecorte = r.hojas.reduce((t, h) => t + h.recortes.length, 0);
-  const diasAdelantados = [...new Set(r.hojas.flatMap((h) => h.piezas.filter((p) => p.adelantado).map((p) => p.dia)))].sort();
-
+  const hojas = conElDiaDeAhora([...cortes.hojas].sort((a, b) => a.numero - b.numero), lista);
+  const todas = hojas.flatMap((h) => h.piezas);
+  const grupos = gruposDeCorte(todas, porId, lista.fecha, hoyIso);
+  // Los que ya están en alguna hoja no se ofrecen de nuevo.
+  const atrasados = conAtrasados ? lista.atrasados : sinEstos(lista.atrasados, todas);
+  const superficie = hojas.reduce((s, h) => s + h.W * h.H, 0) || 1;
+  const parte = (campo) => Math.round(hojas.reduce((s, h) => s + h[campo] * h.W * h.H, 0) / superficie);
+  const noEntran = [...new Map(piezas.filter((q) => !((q.ancho <= hoja.ancho && q.alto <= hoja.alto) || (q.alto <= hoja.ancho && q.ancho <= hoja.alto))).map((q) => [q.id, q])).values()];
+  const espejos = (n) => `${n} espejo${n === 1 ? "" : "s"}`, enHojas = (n) => `${n} hoja${n === 1 ? "" : "s"}`;
+  const deLosDias = (h) => [...new Set(h.piezas.map((z) => z.dia).filter(Boolean))].sort().map(diaCortito).join(", ");
   return (
-    <div className="dg-page">
-      <div className="dg-corte-barra">
-        <div className="dg-corte-hoja">
-          <label><Ruler size={13} /> Hoja cruda</label>
-          <div className="dg-corte-medidas">
-            <input type="number" inputMode="numeric" value={ancho} onChange={(e) => setAncho(e.target.value)} placeholder="250" aria-label="Ancho de la hoja en cm" />
-            <span>×</span>
-            <input type="number" inputMode="numeric" value={alto} onChange={(e) => setAlto(e.target.value)} placeholder="180" aria-label="Alto de la hoja en cm" />
-            <small>cm</small>
+    <div className="dg-page dg-pagina-fabrica">
+      {barra}
+      {atrasados.length > 0 && (
+        <div className="dg-corte-atrasado">
+          <AlarmClock size={17} />
+          <button type="button" className="dg-corte-ver" aria-expanded={verAtrasados} onClick={() => setVerAtrasados(!verAtrasados)}>
+            <strong>{espejos(atrasados.length)} sin cortar de otros días</strong> <ChevronDown size={15} />
+          </button>
+          <button type="button" className={conAtrasados ? "dg-btn-ghost" : "dg-btn-primary"} onClick={() => cambiar({ atrasados: !conAtrasados })}>
+            {conAtrasados ? "Sacarlos" : "Sumarlos"}
+          </button>
+          {verAtrasados && (
+            <ul>
+              {[...contarPorPedido(atrasados)].map(([id, n]) => {
+                const q = atrasados.find((x) => x.id === id);
+                return <li key={id}><b>{q.etiqueta}</b> <span>{porId.get(id)?.cliente || "—"}</span> <strong>{medidaParaCortar(porId.get(id), { anchoReal: q.ancho, altoReal: q.alto })}{n > 1 ? ` · ${n}` : ""}</strong> <em>{diaCortito(q.dia)}</em></li>;
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+      {(noEntran.length > 0 || lista.sinMedida.length > 0) && (
+        <div className="dg-corte-aviso">
+          <AlertTriangle size={15} />
+          <div>
+            {noEntran.length > 0 && <p><strong>No {noEntran.length === 1 ? "entra" : "entran"} en la hoja:</strong> {noEntran.map((q) => `${q.etiqueta} (${conComa(q.ancho)} × ${conComa(q.alto)})`).join(", ")}{noEntran.some(pareceMilimetros) ? ". Revisá la medida: parece estar en milímetros." : ""}</p>}
+            {lista.sinMedida.length > 0 && <p><strong>Sin medida:</strong> {lista.sinMedida.map((p) => "#" + (p.orden || "?")).join(", ")}</p>}
           </div>
         </div>
-        <div className="dg-corte-hoja">
-          <label>Separación entre cortes</label>
-          <div className="dg-corte-medidas">
-            <input type="number" inputMode="numeric" value={sep} onChange={(e) => setSep(e.target.value)} placeholder="0" aria-label="Separación entre cortes en cm" />
-            <small>cm</small>
-          </div>
-        </div>
-        <div className="dg-corte-que">
-          <button type="button" className={alcance === "dia" ? "dg-btn-primary" : "dg-btn-ghost"} onClick={() => setAlcance("dia")}>
-            <ClipboardList size={14} /> Cortes de hoy
-          </button>
-          <button type="button" className={alcance === "semana" ? "dg-btn-primary" : "dg-btn-ghost"} onClick={() => setAlcance("semana")}>
-            <CalendarDays size={14} /> Cortes de la semana
-          </button>
-        </div>
-        <button className="dg-btn-ghost dg-corte-print" onClick={() => window.print()}><Printer size={14} /> Imprimir</button>
-      </div>
-
-      {W <= 0 || H <= 0 ? (
-        <div className="dg-empty">Poné la medida de la hoja de espejo crudo para que calcule los cortes.</div>
-      ) : !piezas.length ? (
-        <div className="dg-empty">
-          No hay espejos para cortar {alcance === "dia" ? "en la lista de hoy" : "en lo que queda de la semana"}.
-        </div>
-      ) : (
+      )}
+      {!hojas.length ? <div className="dg-empty">{alcance === "dia" ? "Nada para cortar hoy." : "Nada para cortar esta semana."}</div> : (
         <>
-          {atrasadas.length > 0 && (
-            <div className="dg-corte-atrasado">
-              <AlertTriangle size={15} />
-              <div>
-                <strong>
-                  Quedaron {atrasadas.reduce((t, x) => t + x.unidades, 0)} espejos sin cortar de días anteriores
-                </strong>
-                <span>
-                  {sumarAtrasados
-                    ? "Están metidos en el dibujo, marcados en rojo. Se cortan junto con los de hoy."
-                    : "No están en el dibujo: el acomodo es de hoy en adelante. Si los van a cortar hoy, tocá «Agregar al corte»."}
-                </span>
-                <ul className="dg-corte-atrasado-lista">
-                  {atrasadas.map((x, k) => (
-                    <li key={k}>
-                      <b>{x.etiqueta}</b> {x.cliente || "—"} · {medidaEspejo(x, { cm: false })}
-                      {x.unidades > 1 ? " · " + x.unidades + " espejos" : ""}
-                      <span>{diaCortito(x.dia)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <button type="button" className={sumarAtrasados ? "dg-btn-ghost" : "dg-btn-primary"}
-                onClick={() => setSumarAtrasados(!sumarAtrasados)}>
-                {sumarAtrasados ? "Sacar del corte" : "Agregar al corte"}
-              </button>
-            </div>
-          )}
-          {/* Una sola sugerencia por vez. Antes salían tres carteles seguidos
-              arriba de los números y terminaba pasando lo mismo que con los
-              avisos de fábrica: los saltean sin leer. */}
-          {!stock && alcance === "dia" && comparacion && comparacion.ahorro > 0 && (
-            <div className="dg-corte-tip">
-              <Sparkles size={15} />
-              <div>
-                <strong>Les conviene cortar toda la semana hoy.</strong>
-                <span>
-                  Día por día son {comparacion.hojasSueltas} hojas en {comparacion.dias} jornadas, porque cada día arranca una hoja nueva y lo de ayer queda cortado.
-                  Cortando todo junto son {comparacion.hojasJuntas}: <b>se ahorran {comparacion.ahorro} hoja{comparacion.ahorro === 1 ? "" : "s"}</b>.
-                </span>
-              </div>
-              <button type="button" className="dg-btn-primary" onClick={() => setAlcance("semana")}>Ver la semana</button>
-            </div>
-          )}
-
-          {stock && (
-            <div className="dg-corte-stock">
-              <Sparkles size={15} />
-              <div>
-                <strong>
-                  Con una hoja más {stock.esReal ? "adelantan " + stock.extra + " espejos de los próximos días" : "se llevan " + stock.extra + " espejos de stock"}
-                </strong>
-                <span>
-                  Con {r.hojas.length} hoja{r.hojas.length === 1 ? "" : "s"} los pedidos de hoy entran justos y no sobra lugar para nada más.
-                  {stock.esReal ? (
-                    <>
-                      {" "}Abriendo {stock.hojas} salen además <b>{stock.extra} espejos de {stock.dias.map(diaCortito).join(" y ")}</b>.
-                      Es trabajo que igual hay que hacer: se corta hoy y el armado sigue en su día.
-                    </>
-                  ) : (
-                    <>
-                      {" "}Abriendo {stock.hojas} salen <b>{stock.extra} de {cuenta.medidas[0].ancho}×{cuenta.medidas[0].alto}</b>, que es la medida que más venden.
-                      Esa hoja no se gasta: queda guardada en espejos ya cortados.
-                    </>
-                  )}
-                </span>
-              </div>
-              <button type="button" className={hojaExtra ? "dg-btn-ghost" : "dg-btn-primary"} onClick={() => setHojaExtra(!hojaExtra)}>
-                {hojaExtra ? "Volver" : "Agregar la hoja"}
-              </button>
-            </div>
-          )}
-
-
-          <div className="dg-corte-resumen">
-            <div className="dg-corte-dato"><strong>{ubicadas}</strong><span>espejos de hoy</span></div>
-            {atrasadosEnElDibujo > 0 && (
-              <div className="dg-corte-dato dg-corte-dato-atras"><strong>{atrasadosEnElDibujo}</strong><span>atrasados</span></div>
-            )}
-            {aGrabado > 0 && (
-              <div className="dg-corte-dato dg-corte-dato-grab"><strong>{aGrabado}</strong><span>para grabado</span></div>
-            )}
-            {adelantados > 0 && (
-              <div className="dg-corte-dato dg-corte-dato-adel"><strong>{adelantados}</strong><span>adelantados</span></div>
-            )}
-            <div className="dg-corte-dato"><strong>{r.hojas.length}</strong><span>hoja{r.hojas.length === 1 ? "" : "s"} de {W}×{H}</span></div>
-            <div className="dg-corte-dato"><strong>{r.aprovechado}%</strong><span>va a los pedidos</span></div>
-            <div className="dg-corte-dato dg-corte-dato-recorte"><strong>{r.recorteUtil}%</strong><span>recorte que sirve</span></div>
-            <div className="dg-corte-dato dg-corte-dato-sobra"><strong>{r.tirado}%</strong><span>a la basura</span></div>
+          <div className="dg-corte-grupos">
+            {grupos.map((g) => <span key={g.id} className={`dg-corte-chip dg-corte-${g.id}`}><b>{g.n}</b> {g.nombre}</span>)}
+            <span className="dg-corte-numeros"><b>{enHojas(hojas.length)}</b> · {parte("aprovechado")}% a pedidos{parte("recorteUtil") > 0 ? ` · ${parte("recorteUtil")}% para guardar` : ""} · {100 - parte("aprovechado") - parte("recorteUtil")}% se tira</span>
           </div>
-
-          {/* Qué es cada color del dibujo, en una línea. Reemplaza al cartel
-              que explicaba lo mismo en un párrafo. */}
-          {(aGrabado > 0 || adelantados > 0 || atrasadosEnElDibujo > 0) && (
-            <div className="dg-corte-leyenda">
-              <span className="dg-leyenda-hoy">de hoy: se cortan y se arman</span>
-              {atrasadosEnElDibujo > 0 && <span className="dg-leyenda-atras">atrasados: quedaron de días anteriores, van primero</span>}
-              {aGrabado > 0 && <span className="dg-leyenda-grab">a grabado: se cortan y se despachan al grabador</span>}
-              {adelantados > 0 && (
-                <span className="dg-leyenda-adel">
-                  adelantados de {diasAdelantados.map(diaCortito).join(" y ")}: se cortan hoy, se anotan y se dejan aparte
-                </span>
-              )}
-            </div>
-          )}
-
-          <div className="dg-corte-lista">
-            <Scissors size={13} />
-            {resumen.map((m) => <span key={m.medida}><b>{m.n}</b> de {m.medida}</span>)}
-          </div>
-
-          {delRecorte > 0 && (
-            <div className="dg-corte-stock">
-              <Sparkles size={14} />
-              <div>
-                <strong>De lo que sobra {delRecorte === 1 ? "sale" : "salen"} {delRecorte} espejo{delRecorte === 1 ? "" : "s"} más</strong>
-                <span>
-                  {resumenDeMedidas(r.hojas.flatMap((h) => h.recortes).map((p) => ({ ancho: p.anchoReal, alto: p.altoReal }))).map((m) => m.n + " de " + m.medida).join(", ")}
-                  {" "}— son medidas que se repiten en los pedidos. Si los cortan ahora y los guardan, los espejos que entren esta semana ya salen de ahí.
-                </span>
-              </div>
-            </div>
-          )}
-
-
-          {r.sinUbicar.length > 0 && (
-            <div className="dg-corte-aviso">
-              <AlertTriangle size={14} />
-              <div>
-                <strong>{r.sinUbicar.length} no entra{r.sinUbicar.length === 1 ? "" : "n"} en una hoja de {W}×{H}:</strong>{" "}
-                {[...new Set(r.sinUbicar.map((p) => p.etiqueta + " (" + p.ancho + "×" + p.alto + ")"))].join(", ")}.{" "}
-                {r.sinUbicar.some(pareceMilimetros)
-                  ? "Esas medidas parecen cargadas en milímetros: revisá el pedido antes de cortar."
-                  : "Hay que cortarlos de una hoja más grande."}
-              </div>
-            </div>
-          )}
-
-          {sinMedida.length > 0 && (
-            <div className="dg-corte-aviso">
-              <AlertTriangle size={14} />
-              <div><strong>Sin medida cargada:</strong> {sinMedida.map((p) => "#" + (p.orden || "?")).join(", ")}. Esos no se pueden calcular.</div>
-            </div>
-          )}
-
           <div className="dg-hojas">
-            {r.hojas.map((hoja, i) => <HojaDibujo key={i} hoja={hoja} W={W} H={H} numero={i + 1} />)}
+            {hojas.map((h) => (
+              <article key={h.numero} className="dg-hoja">
+                <header className="dg-hoja-top">
+                  <h3>Hoja {h.numero}</h3><span>{comoArrancar(h)}</span>
+                  {h.piezas.every((z) => estadoDeCorte(z, porId)) ? <em className="dg-hoja-lista"><Check size={15} /> Cortada</em>
+                    : h.deMas && !hojaEmpezada(h, porId) ? <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => conEstasHojas(cortes.hojas.filter((x) => x.numero !== h.numero))}>Sacarla</button>
+                    : <em>{conComa(h.tirado)}% se tira</em>}
+                </header>
+                <DibujoDeHoja hoja={h} porId={porId} fecha={lista.fecha} />
+                <EspejosDeLaHoja hoja={h} porId={porId} fecha={lista.fecha} casilla={casilla} />
+              </article>
+            ))}
           </div>
-
-          <ListaParaAnotar hojas={r.hojas} />
+          {alcance === "dia" && ideas && ideas.sueltas > ideas.juntas && (
+            <div className="dg-corte-idea">
+              <div><strong>Conviene cortar toda la semana hoy</strong><span>{enHojas(ideas.juntas)} en vez de {ideas.sueltas}</span></div>
+              <button type="button" className="dg-btn-ghost" onClick={() => setElegido("semana")}><CalendarDays size={15} /> Ver la semana</button>
+            </div>
+          )}
+          {alcance === "dia" && ideas?.deMas && !hojas.some((h) => h.deMas) && (
+            <div className="dg-corte-idea">
+              <div><strong>Con una hoja más adelantan {espejos(ideas.deMas.piezas.length)}</strong><span>{deLosDias(ideas.deMas)}</span></div>
+              <button type="button" className="dg-btn-ghost" onClick={() => conEstasHojas([...cortes.hojas, { ...ideas.deMas, numero: Math.max(...hojas.map((h) => h.numero)) + 1, W: hoja.ancho, H: hoja.alto, sep: hoja.sep }])}><Plus size={15} /> Sumar la hoja</button>
+            </div>
+          )}
+          <div className="dg-print-area dg-print-fabrica dg-corte-papel">
+            <style>{"@media print { @page { size: A4 portrait; margin: 9mm; } html, body { background:#fff !important; color-scheme:light !important; } }"}</style>
+            <div className="dg-corte-papel-cab">
+              <strong>{alcance === "dia" ? "Cortes del" : "Cortes de la semana ·"} {nombreDiaTaller(lista.fecha, lista.fecha).replace("Hoy · ", "").toLowerCase()}</strong>
+              <span>{enHojas(hojas.length)} · {espejos(todas.length)}</span>
+            </div>
+            {hojas.map((h) => (
+              <section key={h.numero} className="dg-corte-papel-hoja">
+                <div><h3>Hoja {h.numero} <small>{conComa(h.W)} × {conComa(h.H)} · {comoArrancar(h)}</small></h3><DibujoDeHoja hoja={h} porId={porId} fecha={lista.fecha} /></div>
+                <EspejosDeLaHoja hoja={h} porId={porId} fecha={lista.fecha} />
+              </section>
+            ))}
+          </div>
         </>
       )}
-    </div>
-  );
-}
-
-// La planilla que se llevan a la mesa de corte: cada corte con el nombre del
-// cliente, para escribirlo atrás con fibrón apenas lo cortan y dejarlo
-// separado. Sin esto, a la media hora son todos vidrios iguales.
-function ListaParaAnotar({ hojas }) {
-  const filas = [];
-  hojas.forEach((hoja, k) => {
-    hoja.piezas.forEach((p) => filas.push({ hoja: k + 1, ...p }));
-  });
-  if (!filas.length) return null;
-  return (
-    <div className="dg-section-card dg-corte-anotar">
-      <div className="dg-section-header"><NotebookPen size={14} /> Para anotar atrás de cada corte</div>
-      <p className="dg-corte-anotar-txt">
-        Escribile el nombre atrás apenas lo cortás y dejalo aparte. Después tachá la fila.
-        Los que dicen un día en «Día» son adelantados: se cortan hoy pero se arman ese día.
-        Los que dicen «a grabado» no van al armado: se cortan y se despachan al grabador.
-      </p>
-      <div className="dg-corte-tabla-caja">
-      <table className="dg-corte-tabla">
-        <thead>
-          <tr><th>Hoja</th><th>Pedido</th><th>Cliente</th><th>Medida</th><th>Día</th><th aria-label="Listo" /></tr>
-        </thead>
-        <tbody>
-          {filas.map((f, i) => (
-            <tr key={i}>
-              <td className="dg-corte-td-hoja">{f.hoja}</td>
-              <td className="dg-corte-td-ped">{f.etiqueta}</td>
-              <td className="dg-corte-td-cli">{f.cliente || "—"}</td>
-              <td className="dg-corte-td-med">{f.anchoReal}×{f.altoReal}{f.rotada ? " ↻" : ""}</td>
-              <td className="dg-corte-td-cuando">
-                {f.destino === "atrasado" ? <span className="dg-corte-atras">{diaCortito(f.dia)}</span>
-                  : f.destino === "grabado" ? <span className="dg-corte-grab">a grabado</span>
-                  : f.adelantado ? <span className="dg-corte-adel">{diaCortito(f.dia)}</span>
-                  : "hoy"}
-              </td>
-              <td className="dg-corte-td-ok"><span className="dg-corte-casilla" aria-hidden="true" /></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      </div>
     </div>
   );
 }
@@ -22688,6 +22667,36 @@ function filaSePuedeVolver(fila) {
   const previo = volverUnPaso(fila.pedido);
   return previo !== fila.pedido && hechosDeLaFila(previo, fila) < fila.hechos;
 }
+// Un toque en la casilla: el espejo llega a ese paso y queda anotado quién lo
+// hizo. Lo usan «Hoy, paso a paso» y el optimizador de corte.
+function marcarDesdeCasilla(pedidos, fila, { onChange, onRegistrar, session }) {
+  const p = pedidos.find((x) => x.id === fila.clave);
+  const ahora = new Date().toISOString();
+  const responsable = session?.nombre || (session?.role === "admin" ? "Administrador" : "Fábrica");
+  const { pedido, pasos } = avanzarEspejo(p, fila.pasoId, fila.indices, responsable, ahora);
+  if (!pasos.length) return;
+  const etiqueta = `${(Number(p.cant) || 1) > 1 ? "1 unidad(es): " : ""}${pasos.map((x) => x.label).join(" y ")}`;
+  onChange(guardarPaso(pedidos, pedidos.map((x) => (x.id === p.id ? pedido : x)), etiqueta, responsable, ahora));
+  if (onRegistrar) onRegistrar("Actualizó producción", `#${p.orden} — ${p.cliente} — ${etiqueta}`);
+}
+// Deshace lo último que se le marcó al pedido (ver «Volver un paso»).
+function desmarcarUltimoPaso(pedidos, id, { onChange, onRegistrar }) {
+  const p = pedidos.find((x) => x.id === id);
+  const u = pasoParaVolver(p);
+  if (!p || !u) return;
+  if (!window.confirm(`¿Volver el último paso del #${p.orden}?\n\n«${u.etiqueta}»${u.quien ? ` — lo marcó ${u.quien}` : ""}\n\nQueda como estaba antes de marcarlo.`)) return;
+  onChange(pedidos.map((x) => (x.id === id ? volverUnPaso(x) : x)));
+  if (onRegistrar) onRegistrar("Volvió un paso", `#${p.orden} — ${p.cliente || "Sin nombre"} — deshizo «${u.etiqueta}»`);
+}
+// Un segundo toque sin querer en la misma casilla no cuenta.
+function useToqueRepetido() {
+  const ultimo = useRef({ clave: "", cuando: 0 });
+  return (clave) => {
+    const antes = ultimo.current;
+    ultimo.current = { clave, cuando: Date.now() };
+    return antes.clave === clave && Date.now() - antes.cuando < 700;
+  };
+}
 function idsEnOtroDia(plan, fecha) {
   const ids = new Set();
   (plan || []).forEach((d) => { if (d.fecha !== fecha) [...(d.items || []), ...(d.porEmbalar || [])].forEach((x) => ids.add(x.pedido.id)); });
@@ -23618,12 +23627,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
   const esAdmin = session?.role === "admin";
   function volverPasoFabrica(id) {
     setMenuAbierto(null);
-    const p = pedidos.find((x) => x.id === id);
-    const u = pasoParaVolver(p);
-    if (!p || !u) return;
-    if (!window.confirm(`¿Volver el último paso del #${p.orden}?\n\n«${u.etiqueta}»${u.quien ? ` — lo marcó ${u.quien}` : ""}\n\nQueda como estaba antes de marcarlo.`)) return;
-    onChange(pedidos.map((x) => (x.id === id ? volverUnPaso(x) : x)));
-    if (onRegistrar) onRegistrar("Volvió un paso", `#${p.orden} — ${p.cliente || "Sin nombre"} — deshizo «${u.etiqueta}»`);
+    desmarcarUltimoPaso(pedidos, id, { onChange, onRegistrar });
   }
   const ventanaDividir = dividiendo ? (() => {
     const p = pedidos.find((x) => x.id === dividiendo.id) || dividiendo;
@@ -23736,25 +23740,15 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     if (Math.max(1, Number(p.cant) || 1) > 1) avanzarUnidadesBulk(p.id, pasoId, 1, indices && indices.length ? indices : undefined);
     else avanzarFlujoFabrica(p.id);
   }
-  // Marcar desde «Hoy, paso a paso». Un segundo toque sin querer no cuenta.
-  const ultimoToque = useRef({ clave: "", cuando: 0 });
-  const toqueRepetido = (fila) => {
-    const antes = ultimoToque.current;
-    ultimoToque.current = { clave: `${fila.clave}|${fila.pasoId}`, cuando: Date.now() };
-    return antes.clave === ultimoToque.current.clave && Date.now() - antes.cuando < 700;
-  };
+  // Marcar desde «Hoy, paso a paso».
+  const segundoToque = useToqueRepetido();
+  const toqueRepetido = (fila) => segundoToque(`${fila.clave}|${fila.pasoId}`);
   function marcarEnPaso(fila) {
     const p = pedidos.find((x) => x.id === fila.clave);
     if (!canEdit || !p || (toqueRepetido(fila) && fila.total === 1)) return;
     if (fila.pasoId === "grabado") { avanzarFlujoFabrica(p.id); return; }
     if (fila.pasoId === "embalado" && !confirmarEmbaladoInterior(p)) return;
-    const ahora = new Date().toISOString();
-    const responsable = session?.nombre || (session?.role === "admin" ? "Administrador" : "Fábrica");
-    const { pedido, pasos } = avanzarEspejo(p, fila.pasoId, fila.indices, responsable, ahora);
-    if (!pasos.length) return;
-    const etiqueta = `${(Number(p.cant) || 1) > 1 ? "1 unidad(es): " : ""}${pasos.map((x) => x.label).join(" y ")}`;
-    onChange(guardarPaso(pedidos, pedidos.map((x) => (x.id === p.id ? pedido : x)), etiqueta, responsable, ahora));
-    if (onRegistrar) onRegistrar("Actualizó producción", `#${p.orden} — ${p.cliente} — ${etiqueta}`);
+    marcarDesdeCasilla(pedidos, fila, { onChange, onRegistrar, session });
   }
   function deshacerEnPaso(fila) { if (canEdit && !toqueRepetido(fila)) volverPasoFabrica(fila.clave); }
   function llevarAGrabar(ids, espejos) {
@@ -29183,7 +29177,7 @@ function SectorPage({
       )}
 
       {subpage === "corte" && sector.id === "fabrica" && (
-        canSeePedidos ? <OptimizadorCortePanel pedidos={pedidos} /> : <LockedPage label="Optimizador de corte" onLogin={onRequestLogin} />
+        canSeePedidos ? <OptimizadorCortePanel pedidos={pedidos} onChange={onChangePedidos} session={session} onRegistrar={onRegistrar} ordenFabrica={ordenFabrica} trabasTaller={trabasTaller} canEdit={canEditFabrica} /> : <LockedPage label="Optimizador de corte" onLogin={onRequestLogin} />
       )}
 
       {subpage === "numeros" && sector.id === "fabrica" && isAdmin && <NumerosFabricaPanel pedidos={pedidos} />}
@@ -31387,114 +31381,145 @@ function Style() {
       .dg-num-dias { text-align:right; font-variant-numeric:tabular-nums; font-weight:700; white-space:nowrap; padding-left:12px !important; }
       td.dg-num-n { text-align:right; font-variant-numeric:tabular-nums; color:var(--dg-text-dim); font-size:12px; white-space:nowrap; padding-left:10px !important; }
       @media (max-width:640px) { .dg-num-barra { display:none; } .dg-num-etapa { white-space:normal; } }
-      /* --- Optimizador de corte --- */
+      /* --- Optimizador de corte (rehecho el 26/12/2026) --- */
       .dg-corte-barra { display:flex; align-items:flex-end; gap:16px; flex-wrap:wrap; padding:12px 14px; margin-bottom:14px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); border:1px solid rgba(var(--dg-line-rgb),.1); }
       .dg-corte-hoja { display:flex; flex-direction:column; gap:5px; }
-      .dg-corte-hoja label { display:inline-flex; align-items:center; gap:5px; font-size:11px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; color:var(--dg-text-dim); }
+      .dg-corte-hoja > span { display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600; color:var(--dg-text-dim); }
       .dg-corte-medidas { display:flex; align-items:center; gap:6px; }
-      .dg-corte-medidas input { width:76px; background:var(--dg-surface); border:1px solid rgba(var(--dg-line-rgb),.18); border-radius:var(--dg-r-control); padding:8px 9px; color:var(--dg-text); font-size:15px; font-weight:700; font-variant-numeric:tabular-nums; text-align:center; }
-      .dg-corte-medidas span { color:var(--dg-text-dim); font-size:14px; }
+      .dg-corte-medidas input { width:70px; background:var(--dg-surface); border:1px solid rgba(var(--dg-line-rgb),.18); border-radius:var(--dg-r-control); padding:8px 6px; color:var(--dg-text); font-size:16px; font-weight:700; font-variant-numeric:tabular-nums; text-align:center; }
+      .dg-corte-medidas i { font-style:normal; color:var(--dg-text-dim); }
       .dg-corte-medidas small { font-size:12px; color:var(--dg-text-dim); }
-      .dg-corte-que { display:flex; gap:8px; flex-wrap:wrap; }
+      .dg-corte-que { display:flex; gap:8px; }
+      .dg-corte-que button, .dg-corte-print { display:inline-flex; align-items:center; justify-content:center; gap:7px; }
       .dg-corte-print { margin-left:auto; }
-      .dg-corte-resumen { display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:12px; margin-bottom:12px; }
-      .dg-corte-dato { display:flex; flex-direction:column; gap:2px; padding:13px 14px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); border:1px solid rgba(var(--dg-line-rgb),.1); }
-      .dg-corte-dato strong { font-family:'Jost',sans-serif; font-size:28px; font-weight:700; line-height:1.05; color:var(--dg-text); font-variant-numeric:tabular-nums; }
-      .dg-corte-dato span { font-size:11px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; color:var(--dg-text-dim); }
-      .dg-corte-dato-sobra strong { color:var(--dg-warning-2); }
-      .dg-corte-lista { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:9px 12px; margin-bottom:12px; border-radius:var(--dg-r-bloque); background:rgba(var(--dg-accent-rgb),.08); color:var(--dg-text); font-size:13px; }
-      .dg-corte-lista b { font-variant-numeric:tabular-nums; }
-      /* Qué significa cada color del dibujo, en una línea. */
-      .dg-corte-leyenda { display:flex; align-items:center; gap:7px 18px; flex-wrap:wrap; margin-bottom:12px; font-size:12px; color:var(--dg-text-dim); }
-      .dg-corte-leyenda span { display:inline-flex; align-items:center; gap:6px; }
-      .dg-corte-leyenda span::before { content:""; width:11px; height:11px; border-radius:3px; flex:none; border:1px solid; }
-      .dg-leyenda-hoy::before { background:rgba(var(--dg-accent-rgb),.22); border-color:var(--dg-accent-2); }
-      .dg-leyenda-grab::before { background:rgba(var(--dg-warning-rgb),.22); border-color:var(--dg-warning-2); }
-      .dg-leyenda-adel::before { background:rgba(var(--dg-interior-rgb),.2); border-color:var(--dg-interior); }
-      .dg-corte-aviso { display:flex; align-items:flex-start; gap:9px; padding:10px 12px; margin-bottom:12px; border-radius:var(--dg-r-bloque); background:rgba(var(--dg-warning-rgb),.12); border:1px solid rgba(var(--dg-warning-rgb),.3); color:var(--dg-text); font-size:13px; line-height:1.45; }
+      /* Los cuatro colores: valen para el dibujo, la lista y los contadores. */
+      .dg-corte-hoy { --c:var(--dg-accent-rgb); }
+      .dg-corte-atras { --c:var(--dg-danger-rgb); }
+      .dg-corte-grab { --c:var(--dg-warning-rgb); }
+      .dg-corte-adel { --c:var(--dg-interior-rgb); }
+      .dg-corte-ok { --c:var(--dg-success-rgb); }
+      .dg-corte-atrasado { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:9px 12px 9px 15px; margin-bottom:12px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); border:1px solid rgba(var(--dg-danger-rgb),.38); box-shadow:inset 4px 0 0 var(--dg-danger); }
+      .dg-corte-atrasado > svg { flex:none; color:var(--dg-danger); }
+      .dg-corte-ver { flex:1 1 200px; display:flex; align-items:center; gap:6px; min-height:36px; padding:0; border:0; background:none; color:var(--dg-text-dim); font:inherit; text-align:left; cursor:pointer; }
+      .dg-corte-ver strong { font-size:15px; font-weight:600; color:var(--dg-danger); }
+      .dg-corte-ver svg { flex:none; transition:transform .15s ease; }
+      .dg-corte-ver[aria-expanded="true"] svg { transform:rotate(180deg); }
+      .dg-corte-ver:focus-visible { outline:2px solid var(--dg-danger); outline-offset:2px; border-radius:var(--dg-r-detalle); }
+      .dg-corte-atrasado ul { flex-basis:100%; list-style:none; margin:0; padding:0; }
+      .dg-corte-atrasado li { display:grid; grid-template-columns:auto minmax(0,1fr) auto 70px; gap:10px; align-items:center; padding:7px 0; border-top:1px solid rgba(var(--dg-line-rgb),.1); font-size:14px; color:var(--dg-text); }
+      .dg-corte-atrasado li strong { font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .dg-corte-atrasado li em { font-style:normal; font-size:12px; font-weight:600; text-align:right; color:var(--dg-danger); }
+      .dg-corte-aviso { display:flex; align-items:flex-start; gap:9px; padding:10px 12px; margin-bottom:12px; border-radius:var(--dg-r-bloque); background:rgba(var(--dg-warning-rgb),.12); border:1px solid rgba(var(--dg-warning-rgb),.3); color:var(--dg-text); font-size:13.5px; line-height:1.45; }
       .dg-corte-aviso svg { flex:none; margin-top:2px; color:var(--dg-warning-2); }
-      .dg-hojas { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:14px; }
-      .dg-hoja { padding:12px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); border:1px solid rgba(var(--dg-line-rgb),.1); }
-      .dg-hoja-top { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:9px; font-size:12px; color:var(--dg-text-dim); }
-      .dg-hoja-top strong { font-size:14px; font-weight:700; color:var(--dg-text); }
-      .dg-hoja-pct { margin-left:auto; font-size:11px; font-weight:800; letter-spacing:.3px; font-variant-numeric:tabular-nums; }
-      .dg-hoja-ok { color:var(--dg-success); }
-      .dg-hoja-medio { color:var(--dg-warning-2); }
-      .dg-hoja-mal { color:var(--dg-danger); }
-      .dg-hoja-svg { display:block; width:100%; height:auto; }
-      .dg-hoja-fondo { fill:rgba(var(--dg-line-rgb),.08); stroke:rgba(var(--dg-line-rgb),.4); stroke-width:1.2; }
-      .dg-hoja-pieza { fill:rgba(var(--dg-accent-rgb),.22); stroke:var(--dg-accent-2); stroke-width:1; }
-      .dg-hoja-ref { fill:var(--dg-text); font-size:9px; font-weight:800; text-anchor:middle; font-family:'Jost',sans-serif; }
-      .dg-hoja-med { fill:var(--dg-text); opacity:.78; font-size:7.5px; font-weight:600; text-anchor:middle; font-variant-numeric:tabular-nums; }
-      .dg-hoja-pieza-adel { fill:rgba(var(--dg-interior-rgb),.2); stroke:var(--dg-interior); }
-      .dg-hoja-pieza-grab { fill:rgba(var(--dg-warning-rgb),.22); stroke:var(--dg-warning-2); }
-      .dg-hoja-pieza-atras { fill:rgba(var(--dg-danger-rgb),.22); stroke:var(--dg-danger); }
-      .dg-corte-dato-atras strong { color:var(--dg-danger); }
-      .dg-corte-atras { padding:2px 7px; border-radius:999px; font-weight:700; color:var(--dg-on-accent); background:var(--dg-danger); }
-      .dg-leyenda-atras::before { background:rgba(var(--dg-danger-rgb),.22); border-color:var(--dg-danger); }
-      .dg-corte-atrasado > button { flex:none; align-self:center; }
-      .dg-hoja-grabados { color:var(--dg-warning-2); font-weight:700; }
-      .dg-hoja-atrasados { color:var(--dg-danger); font-weight:700; }
-      .dg-corte-dato-grab strong { color:var(--dg-warning-2); }
-      .dg-corte-grab { padding:2px 7px; border-radius:999px; font-weight:700; color:var(--dg-on-accent); background:var(--dg-warning-2); }
-      /* Tarjeta sólida con franja roja al costado, no un fondo rojo translúcido:
-         sobre el fondo crema del tema claro el rojo del texto quedaba en 4,06. */
-      .dg-corte-atrasado { display:flex; align-items:flex-start; gap:12px; padding:12px 14px 12px 17px; margin-bottom:12px; border-radius:var(--dg-r-tarjeta);
-        background:var(--dg-surface-2); border:1px solid rgba(var(--dg-danger-rgb),.38); box-shadow:inset 4px 0 0 var(--dg-danger); }
-      .dg-corte-atrasado > svg { flex:none; margin-top:2px; color:var(--dg-danger); }
-      .dg-corte-atrasado > div { display:flex; flex-direction:column; gap:4px; min-width:0; }
-      .dg-corte-atrasado strong { font-family:'Jost',sans-serif; font-size:15px; font-weight:600; color:var(--dg-danger); }
-      .dg-corte-atrasado > div > span { font-size:13px; line-height:1.5; color:var(--dg-text-dim); }
-      .dg-corte-atrasado-lista { list-style:none; margin:6px 0 0; padding:0; display:flex; flex-direction:column; gap:5px; }
-      .dg-corte-atrasado-lista li { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px; color:var(--dg-text); }
-      .dg-corte-atrasado-lista li span { margin-left:auto; padding:1px 7px; border-radius:999px; font-size:11px; font-weight:700;
-        color:var(--dg-danger); white-space:nowrap; }
-      .dg-hoja-adel { fill:var(--dg-text); opacity:.85; font-size:6.5px; font-weight:800; text-anchor:middle; letter-spacing:.3px; }
-      .dg-hoja-adelantados { color:var(--dg-interior); font-weight:700; }
-      .dg-corte-dato-adel strong { color:var(--dg-interior); }
-      .dg-corte-td-cuando { width:1%; white-space:nowrap; color:var(--dg-text-dim); font-size:12px; }
-      .dg-corte-adel { padding:2px 7px; border-radius:999px; font-weight:700; color:var(--dg-on-interior); background:var(--dg-interior); }
-      .dg-hoja-recorte { fill:rgba(var(--dg-success-rgb),.16); stroke:var(--dg-success); stroke-width:.9; stroke-dasharray:4 3; }
-      .dg-hoja-recorte-txt { fill:var(--dg-text); opacity:.72; font-size:7px; font-weight:700; text-anchor:middle; font-variant-numeric:tabular-nums; }
-      .dg-hoja-sobra { color:var(--dg-success); font-weight:700; }
-      .dg-hoja-pie { display:flex; align-items:flex-start; gap:6px; margin:9px 0 0; font-size:12px; line-height:1.45; color:var(--dg-text-dim); }
-      .dg-hoja-pie svg { flex:none; margin-top:2px; color:var(--dg-success); }
-      .dg-corte-dato-recorte strong { color:var(--dg-success); }
-      .dg-corte-tip, .dg-corte-stock { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:12px 14px; margin-bottom:12px; border-radius:var(--dg-r-tarjeta); }
-      .dg-corte-tip { background:rgba(var(--dg-accent-rgb),.1); border:1px solid rgba(var(--dg-accent-rgb),.3); }
-      .dg-corte-stock { background:rgba(var(--dg-success-rgb),.1); border:1px solid rgba(var(--dg-success-rgb),.28); }
-      .dg-corte-tip > svg { flex:none; color:var(--dg-accent-2); }
-      .dg-corte-stock > svg { flex:none; color:var(--dg-success); }
-      .dg-corte-tip > div, .dg-corte-stock > div { display:flex; flex-direction:column; gap:3px; flex:1 1 260px; min-width:0; }
-      .dg-corte-tip strong, .dg-corte-stock strong { font-family:'Jost',sans-serif; font-size:15px; font-weight:600; color:var(--dg-text); }
-      .dg-corte-tip span, .dg-corte-stock span { font-size:13px; line-height:1.5; color:var(--dg-text-dim); }
-      .dg-corte-tip > button, .dg-corte-stock > button { flex:none; }
-      .dg-corte-anotar { margin-top:16px; }
-      /* Con la columna "Cuándo" la tabla no entra en un teléfono: que scrollee
-         sola adentro de la tarjeta y no empuje la página entera. */
-      .dg-corte-tabla-caja { overflow-x:auto; }
+      .dg-corte-aviso p { margin:0; }
+      .dg-corte-grupos { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+      .dg-corte-chip { display:inline-flex; align-items:center; gap:6px; padding:5px 11px 5px 9px; border-radius:999px; font-size:13.5px; color:var(--dg-text); background:rgba(var(--c),.15); border:1px solid rgba(var(--c),.42); }
+      .dg-corte-chip::before { content:""; width:12px; height:12px; border-radius:3px; background:rgb(var(--c)); }
+      .dg-corte-chip b { font-size:15px; font-variant-numeric:tabular-nums; }
+      .dg-corte-numeros { margin-left:auto; font-size:13px; color:var(--dg-text-dim); font-variant-numeric:tabular-nums; }
+      .dg-corte-numeros b { font-size:15px; color:var(--dg-text); }
+      .dg-hojas { display:grid; grid-template-columns:repeat(auto-fill, minmax(430px, 1fr)); gap:16px; align-items:start; }
+      .dg-hoja { min-width:0; padding:14px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); border:1px solid rgba(var(--dg-line-rgb),.14); }
+      .dg-hoja-top { display:flex; align-items:baseline; gap:10px; margin-bottom:10px; }
+      .dg-hoja-top h3 { margin:0; font-family:'Jost',sans-serif; font-size:20px; font-weight:700; color:var(--dg-text); }
+      .dg-hoja-top > span { font-size:15px; font-weight:600; color:var(--dg-text); }
+      .dg-hoja-top em { margin-left:auto; font-style:normal; font-size:12.5px; color:var(--dg-text-dim); font-variant-numeric:tabular-nums; }
+      .dg-hoja-top button { margin-left:auto; }
+      .dg-hoja-top em.dg-hoja-lista { display:inline-flex; align-items:center; gap:5px; align-self:center; font-size:14px; font-weight:700; color:var(--dg-success); }
+      /* El dibujo: lo gris es lo que se tira. */
+      .dg-hoja-svg { display:block; width:100%; height:auto; font-family:'Jost',sans-serif; }
+      .dg-hoja-svg text { fill:var(--dg-text); text-anchor:middle; }
+      .dg-hoja-fondo { fill:rgba(var(--dg-line-rgb),.24); }
+      .dg-hoja-borde { fill:none; stroke:var(--dg-text); stroke-width:1.6; }
+      .dg-hoja-base { fill:var(--dg-surface); }
+      .dg-hoja-color { fill:rgba(var(--c),.24); }
+      .dg-hoja-redondo { fill:none; stroke:var(--dg-text); stroke-width:.6; opacity:.5; }
+      .dg-hoja-ped { font-weight:700; }
+      .dg-hoja-med { font-weight:600; }
+      .dg-hoja-cli { opacity:.85; }
+      .dg-hoja-cortado .dg-hoja-color { fill:rgba(var(--dg-success-rgb),.3); }
+      .dg-hoja-cortado .dg-hoja-ped { fill:var(--dg-success); }
+      .dg-hoja-anulado .dg-hoja-color { fill:rgba(var(--dg-line-rgb),.24); }
+      .dg-hoja-anulado text { opacity:.6; text-decoration:line-through; }
+      .dg-hoja-guardar rect { fill:var(--dg-surface); stroke:var(--dg-success); stroke-width:1; stroke-dasharray:4 3; }
+      .dg-hoja-guardar text { fill:var(--dg-success); font-weight:600; }
+      .dg-hoja-corte { stroke:var(--dg-text); stroke-width:.7; }
+      .dg-hoja-corte-1 { stroke-width:2.4; }
+      .dg-hoja-corte-2 { stroke-width:1.2; }
+      .dg-hoja-tira text { font-weight:700; font-variant-numeric:tabular-nums; }
+      .dg-hoja-tira circle { fill:var(--dg-text); }
+      .dg-hoja-tira text.dg-hoja-tira-n { fill:var(--dg-surface); }
+      /* Los espejos de cada hoja, tira por tira. */
+      .dg-tiras { margin-top:8px; }
+      .dg-tira { display:flex; align-items:center; gap:9px; padding:10px 0 6px; font-size:15px; font-weight:600; color:var(--dg-text); }
+      .dg-tira b { flex:none; display:grid; place-items:center; width:24px; height:24px; border-radius:50%; background:var(--dg-text); color:var(--dg-surface); font-size:14px; line-height:1; }
+      .dg-corte-fila { display:flex; align-items:center; gap:10px; padding:4px 0; border-top:1px solid rgba(var(--dg-line-rgb),.1); font-size:14.5px; color:var(--dg-text); }
+      .dg-corte-fila > span { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
+      .dg-corte-fila > div { flex:none; display:flex; align-items:center; gap:10px; }
+      .dg-corte-fila strong { font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .dg-corte-fila em { padding:1px 8px; border-radius:999px; font-style:normal; font-size:12px; font-weight:600; white-space:nowrap; background:rgba(var(--c),.18); border:1px solid rgba(var(--c),.42); }
+      .dg-corte-marca { flex:none; display:grid; place-items:center; width:20px; height:20px; border-radius:var(--dg-r-detalle); background:rgba(var(--c),.24); border:1.5px solid rgb(var(--c)); color:var(--dg-surface); }
+      .dg-corte-fila .dg-fpaso-caja { flex:none; width:42px; height:38px; border:2px solid rgb(var(--c)); border-radius:var(--dg-r-control); background:rgba(var(--c),.16); font-size:16px; }
+      .dg-corte-fila .dg-fpaso-caja-on { background:var(--dg-success); border-color:var(--dg-success); }
+      .dg-corte-fila-anulado .dg-corte-marca { width:42px; height:38px; opacity:.4; }
+      .dg-corte-fila-cortado .dg-corte-marca { background:var(--dg-success); border-color:var(--dg-success); }
+      .dg-corte-fila-cortado > span, .dg-corte-fila-cortado > div { opacity:.65; }
+      .dg-corte-fila-anulado > b, .dg-corte-fila-anulado > span, .dg-corte-fila-anulado strong { opacity:.6; text-decoration:line-through; }
+      .dg-corte-guardar { margin-top:10px; padding:8px 11px; border-radius:var(--dg-r-control); border:1px dashed var(--dg-success); font-size:14px; color:var(--dg-text); }
+      .dg-corte-guardar b { margin-right:6px; color:var(--dg-success); }
+      .dg-corte-idea { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:14px; padding:11px 14px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); border:1px solid rgba(var(--dg-line-rgb),.14); }
+      .dg-corte-idea > div { flex:1 1 220px; display:flex; flex-direction:column; gap:2px; }
+      .dg-corte-idea strong { font-size:15px; font-weight:600; color:var(--dg-text); }
+      .dg-corte-idea span { font-size:13.5px; color:var(--dg-text-dim); }
+      .dg-corte-idea button { display:inline-flex; align-items:center; gap:6px; }
       @media (max-width:640px) {
-        .dg-corte-tabla th, .dg-corte-tabla td { padding-right:6px; }
-        .dg-corte-td-med, .dg-corte-td-cuando { font-size:12px; }
-        /* Un nombre largo tipo "Construcciones" fijaba el ancho mínimo de la
-           tabla y empujaba la columna del día afuera de la pantalla. */
-        .dg-corte-td-cli { overflow-wrap:anywhere; }
-        .dg-corte-adel { padding:2px 5px; }
-        /* El casillero es para tachar en el papel: en el teléfono no se puede
-           escribir, y se está comiendo el ancho de la columna del día. */
-        .dg-corte-tabla th:last-child, .dg-corte-tabla td:last-child { display:none; }
+        .dg-corte-barra { gap:10px 14px; padding:11px 12px; }
+        .dg-corte-medidas input { width:62px; }
+        .dg-corte-print { display:none; }
+        .dg-corte-que { flex:1 1 100%; }
+        .dg-corte-que button { flex:1; padding-left:6px; padding-right:6px; }
+        .dg-corte-numeros { margin-left:0; flex-basis:100%; }
+        .dg-hojas { grid-template-columns:minmax(0,1fr); gap:12px; }
+        .dg-hoja { padding:12px; }
+        .dg-corte-idea > div { flex-basis:150px; }
+        .dg-corte-fila > div { flex-direction:column; align-items:flex-end; gap:1px; }
+        .dg-corte-fila em { font-size:11.5px; line-height:1.3; }
+        .dg-corte-atrasado li { grid-template-columns:auto minmax(0,1fr) auto; }
+        .dg-corte-atrasado li em { grid-column:2 / -1; text-align:left; margin-top:-6px; }
       }
-      .dg-corte-anotar-txt { margin:0 0 10px; font-size:13px; color:var(--dg-text-dim); }
-      .dg-corte-tabla { width:100%; border-collapse:collapse; font-size:13px; }
-      .dg-corte-tabla th { text-align:left; font-size:11px; letter-spacing:.4px; text-transform:uppercase; color:var(--dg-text-dim); padding:0 10px 6px 0; font-weight:700; }
-      .dg-corte-tabla td { padding:9px 10px 9px 0; border-top:1px solid rgba(var(--dg-line-rgb),.09); color:var(--dg-text); }
-      .dg-corte-td-hoja { width:1%; white-space:nowrap; color:var(--dg-text-dim); font-variant-numeric:tabular-nums; }
-      .dg-corte-td-ped { width:1%; white-space:nowrap; font-weight:700; font-variant-numeric:tabular-nums; }
-      .dg-corte-td-cli { font-weight:600; }
-      .dg-corte-td-med { width:1%; white-space:nowrap; color:var(--dg-text-dim); font-variant-numeric:tabular-nums; }
-      .dg-corte-td-ok { width:1%; padding-right:0 !important; }
-      .dg-corte-casilla { display:block; width:19px; height:19px; border-radius:var(--dg-r-detalle); border:1.5px solid rgba(var(--dg-line-rgb),.28); }
-      @media (max-width:640px) { .dg-corte-barra { gap:12px; } .dg-corte-print { display:none; } .dg-corte-que button { flex:1; justify-content:center; } }
+      /* La hoja impresa: el dibujo a la izquierda y los espejos al lado, con el
+         casillero para tachar. Los colores son claros a propósito: en blanco y
+         negro se leen igual. */
+      @media print {
+        .dg-corte-papel { padding:0 !important; font-family:Arial, Helvetica, sans-serif !important; }
+        .dg-corte-papel, .dg-corte-papel *, .dg-corte-papel .dg-corte-guardar b { color:#000; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+        .dg-corte-papel-cab { display:flex; justify-content:space-between; align-items:baseline; padding-bottom:2mm; border-bottom:2px solid #000; font-size:13px; }
+        .dg-corte-papel-cab strong { font-size:19px; }
+        .dg-corte-papel-hoja { display:grid; grid-template-columns:minmax(0,1.75fr) minmax(0,1fr); gap:5mm; padding:3.5mm 0; border-bottom:1px solid #888; break-inside:avoid; }
+        .dg-corte-papel-hoja h3 { margin:0 0 2mm; font-family:Arial, Helvetica, sans-serif; font-size:17px; }
+        .dg-corte-papel-hoja h3 small { margin-left:2mm; font-size:12.5px; font-weight:400; }
+        .dg-corte-papel .dg-hoja-svg { font-family:Arial, Helvetica, sans-serif; }
+        .dg-corte-papel .dg-hoja-svg text { fill:#000; }
+        .dg-corte-papel .dg-hoja-fondo, .dg-corte-papel .dg-hoja-anulado .dg-hoja-color { fill:#C9C9C9; }
+        .dg-corte-papel .dg-hoja-base, .dg-corte-papel .dg-hoja-guardar rect { fill:#FFF; }
+        .dg-corte-papel .dg-hoja-guardar rect { stroke:#333; }
+        .dg-corte-papel .dg-hoja-borde, .dg-corte-papel .dg-hoja-corte, .dg-corte-papel .dg-hoja-redondo { stroke:#000; }
+        .dg-corte-papel .dg-hoja-tira circle, .dg-corte-papel .dg-tira b { fill:#000; background:#000; }
+        .dg-corte-papel .dg-hoja-tira text.dg-hoja-tira-n, .dg-corte-papel .dg-tira b { fill:#FFF; color:#FFF; }
+        .dg-corte-papel .dg-corte-hoy { --c:255,255,255; }
+        .dg-corte-papel .dg-corte-atras { --c:214,70,70; }
+        .dg-corte-papel .dg-corte-grab { --c:235,165,30; }
+        .dg-corte-papel .dg-corte-adel { --c:150,100,220; }
+        .dg-corte-papel .dg-tiras { margin:0; }
+        .dg-corte-papel .dg-tira { padding:1.6mm 0 1mm; font-size:13px; }
+        .dg-corte-papel .dg-tira b { width:5mm; height:5mm; font-size:12px; }
+        .dg-corte-papel .dg-corte-fila { gap:2mm; padding:1.2mm 0; border-top:1px solid #BBB; font-size:12px; }
+        .dg-corte-papel .dg-corte-fila > div { flex-direction:row; align-items:center; gap:1.5mm; opacity:1; }
+        .dg-corte-papel .dg-corte-fila em { padding:0 1.5mm; font-size:10px; border-color:#777; }
+        .dg-corte-papel .dg-corte-marca { width:4.2mm; height:4.2mm; border:1.3px solid #000; border-radius:0; background:#FFF; }
+        .dg-corte-papel .dg-corte-fila-cortado .dg-corte-marca { background:#FFF; border-color:#000; }
+        .dg-corte-papel .dg-corte-guardar { margin-top:2mm; padding:1.5mm 2mm; border-color:#333; font-size:11.5px; }
+      }
       .dg-sumar-extra { margin-bottom:10px; }
       .dg-sumar-extra select { width:100%; background:var(--dg-surface); border:1px dashed rgba(var(--dg-interior-rgb),.5); border-radius:var(--dg-r-control); padding:9px 10px; color:var(--dg-interior); font-size:13px; font-weight:600; cursor:pointer; }
       .dg-dia-taller-vencido { border-color:rgba(var(--dg-danger-rgb),.45); }
@@ -34023,7 +34048,7 @@ function Style() {
         color-scheme:dark;
       }
       .dg-app[data-theme="light"] .dg-brand-mark { background:#3A3468; }
-      .dg-app[data-theme="light"] :is(.dg-tabla, .dg-recorrido-tabla, .dg-flete-tabla, .dg-prod-tabla, .dg-envios-tabla, .dg-tdia-tabla, .dg-num-tabla, .dg-corte-tabla) th {
+      .dg-app[data-theme="light"] :is(.dg-tabla, .dg-recorrido-tabla, .dg-flete-tabla, .dg-prod-tabla, .dg-envios-tabla, .dg-tdia-tabla, .dg-num-tabla) th {
         background:#221E3D; color:#F4EEE6;
       }
       .dg-app[data-theme="light"] :is(.dg-section-card, .dg-panel-card, .dg-chart-card, .dg-total-card, .dg-sector-workbar) {
