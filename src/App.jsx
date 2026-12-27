@@ -501,6 +501,44 @@ function pedidoFacturadoOEfectivo(pedido) {
 function esUrgente(pedido) {
   return !!pedido?.urgente || pedido?.tipoPedido === "reclamo";
 }
+// ===== EL ESPEJO QUE SE REHACE POR UN RECLAMO (27/12/2026) ==================
+// Facundo: «la tarjeta con un color solo para reclamos, que diga RECLAMO y por
+// qué se rehace». Es de reclamo el pedido que se cargó así y también la venta
+// que PostVenta conectó a un reclamo.
+function esPedidoDeReclamo(pedido) {
+  return pedido?.tipoPedido === "reclamo" || !!pedido?.reclamoId;
+}
+// El motivo va escrito al principio de la aclaración para el taller, con el
+// texto que la app ya usaba al mandar el espejo desde Reclamos. Así también
+// sale en la hoja impresa, y en el link del cliente ya está escondido.
+function textoCambioReclamo(motivo, detalle = "") {
+  return motivo ? `Cambio por reclamo (${motivo})${detalle ? `: ${detalle}` : ""}` : detalle;
+}
+function partesCambioReclamo(texto) {
+  const m = String(texto || "").match(/^\s*cambio por reclamo \(([^)]*)\)(?:: ?| )?([\s\S]*)$/i);
+  return m ? { motivo: m[1].trim(), detalle: m[2] } : { motivo: "", detalle: String(texto || "") };
+}
+// Manda el motivo del reclamo conectado; si no hay, el que quedó escrito.
+// «Otro» no le dice nada al taller: ahí vale lo que escribieron.
+function motivoDelCambio(pedido, reclamos) {
+  if (!esPedidoDeReclamo(pedido)) return "";
+  const r = pedido.reclamoId ? (reclamos || []).find((x) => x?.id === pedido.reclamoId) : null;
+  const motivo = (r && (r.motivo || r.tipo) ? etiquetaMotivoReclamo(r) : "") || partesCambioReclamo(pedido.aclaracionTaller).motivo;
+  return /^otro$/i.test(motivo) ? "" : motivo;
+}
+// La aclaración para el taller sin el motivo, que ya lo dice la franja.
+function aclaracionSinMotivo(pedido) {
+  const texto = aclaracionDe(pedido, "aclaracionTaller");
+  return esPedidoDeReclamo(pedido) ? partesCambioReclamo(texto).detalle.trim() : texto;
+}
+// Al cargarlo desde Ventas se elige por qué se rehace. El que viene de
+// Reclamos ya lo trae, y a los terminados no se les pide.
+function faltaMotivoDelCambio(pedido) {
+  if (pedido?.tipoPedido !== "reclamo" || pedido.reclamoId || pedido.estado === "Cancelado" || pedidoEstaListo(pedido)) return "";
+  const { motivo, detalle } = partesCambioReclamo(pedido.aclaracionTaller);
+  if (!motivo) return "Elegí por qué se rehace el espejo";
+  return /^otro$/i.test(motivo) && !detalle.trim() ? "Escribí por qué se rehace en la aclaración para el taller" : "";
+}
 const ESTADO_PEDIDO_OPTIONS = ["Sin pasar a fábrica", "Verificado", "Mandar a grabar", "En grabado", "Sin pedir", "En biseladora", "Pedir biselado", "Para armar", "Espejo listo", "Despachado", "Entregado", "Cancelado"];
 const MOTIVOS_CANCELACION = ["Cliente se arrepintió", "Precio", "Demora en la entrega", "Cliente no responde", "Error de carga", "Otro"];
 const MOTIVOS_REPROCESO = ["Espejo dañado en fábrica", "Medida incorrecta", "Cliente pidió un cambio", "Falla en una función (touch, luz, etc)", "Se rompió en el transporte", "Otro"];
@@ -8372,6 +8410,21 @@ function embalajeTaller(p) {
   return "comun";
 }
 function claseSalidaTaller(p) { return { "Envío": "envio", "Retira": "retira", "Colocación": "coloca" }[p?.metodo] || "otro"; }
+// La franja de los reclamos: la misma en el renglón del día, en la tabla de la
+// semana y en la tarjeta. Nada más de la app lleva este color.
+function EspejoRajado(props) {
+  return <svg {...props} viewBox="0 0 26 26" aria-hidden="true"><rect x="5" y="2.5" width="16" height="21" rx="2" fill="none" stroke="currentColor" strokeWidth="2.3" /><path d="M14.5 2.5l-3.6 6.7 4.2 4-4 4.6 1.6 5.7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /></svg>;
+}
+function FranjaReclamo({ pedido, reclamos, apagada = false, onClick }) {
+  if (!esPedidoDeReclamo(pedido)) return null;
+  const motivo = motivoDelCambio(pedido, reclamos);
+  return <div className={`dg-rehace ${apagada ? "dg-rehace-apagada" : ""}`} onClick={onClick}><EspejoRajado /><b>RECLAMO</b>{motivo && <span>{motivo}</span>}</div>;
+}
+// Al lado del nombre, donde no hay franja: RECLAMO con su color o URGENTE en rojo.
+function EtiquetaPrioridad({ pedido }) {
+  if (esPedidoDeReclamo(pedido)) return <span className="dg-pedido-flag dg-flag-reclamo">RECLAMO</span>;
+  return esUrgente(pedido) ? <span className="dg-pedido-flag">URGENTE</span> : null;
+}
 function FranjaEmbalaje({ pedido: p }) {
   const e = embalajeTaller(p);
   if (e === "cajon") {
@@ -9384,7 +9437,7 @@ function trabasAutomaticas(pedidos, trabas, ahora = new Date()) {
 // estaba no se toca nunca. Una clave por día en kv: «fotos-listas:AAAA-MM-DD»
 // (no entra en la sincronización de siempre: se lee solo al mirarla).
 const CLAVE_FOTO_LISTAS = (fecha) => `fotos-listas:${fecha}`;
-const CAMPOS_FOTO_LISTA = [...CAMPOS_DEL_ESPEJO, "orden", "cliente", "metodo", "aclaracionTaller", "urgente", "tipoPedido", "listo", "grupoId"];
+const CAMPOS_FOTO_LISTA = [...CAMPOS_DEL_ESPEJO, "orden", "cliente", "metodo", "aclaracionTaller", "urgente", "tipoPedido", "reclamoId", "listo", "grupoId"];
 function copiaParaFotoLista(p) {
   const espejo = {};
   CAMPOS_FOTO_LISTA.forEach((c) => { const v = p?.[c]; if (v !== undefined && v !== null && v !== "") espejo[c] = v; });
@@ -12840,6 +12893,8 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
         vendedor: toSave.vendedor, tipoFactura: toSave.tipoFactura, metodo: toSave.metodo, barrio: toSave.barrio, detalleEntrega: toSave.detalleEntrega, piso: toSave.piso,
         tipoPedido: toSave.tipoPedido, urgente: toSave.urgente, reclamoId: toSave.reclamoId, sinCargo: toSave.sinCargo, saldoMedio: toSave.saldoMedio,
       }));
+      const motivoCambio = toSave.tipoPedido === "reclamo" ? partesCambioReclamo(toSave.aclaracionTaller).motivo : "";
+      if (motivoCambio) setNextDraft((d) => ({ ...d, aclaracionTaller: textoCambioReclamo(motivoCambio) }));
       if (Object.keys(delPresupuesto).length) setNextDraft((d) => ({ ...d, ...delPresupuesto }));
     } else {
       colaPresupuesto.current = [];
@@ -13111,7 +13166,7 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
                 {/* Lo primero que se tiene que leer (Facundo, 26/12/2026): el
                     nombre, los espejos, cómo se entrega y para cuándo. */}
                 <span className="dg-order-compact-item dg-order-compact-client">
-                  <strong>{p.cliente || "Sin nombre"}{esUrgente(p) && <span className="dg-pedido-flag">{p.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}</strong>
+                  <strong>{p.cliente || "Sin nombre"}<EtiquetaPrioridad pedido={p} /></strong>
                   <span className="dg-order-compact-step">
                     <i>#{p.orden}</i> {grupoCompletamenteListo
                       ? <b className="dg-order-ready-label">✓ Pedido listo</b>
@@ -14088,16 +14143,25 @@ function PedidoModal({ pedido, vendedores, canEditFull, canEditEstadoOnly, onClo
   const puedeMarcarEntregado = draft.estado === "Entregado" || (pedido.estado === "Espejo listo" && draft.clienteAvisado && (!esPedidoConEnvio(draft) || draft.envioConfirmado));
   const estadoOptions = ESTADO_PEDIDO_OPTIONS.filter((estado) => estado !== "Entregado" || puedeMarcarEntregado);
 
-  const errores = validarPedido(draft);
+  // El motivo del cambio se pide donde se puede elegir: al cargarlo y al editar
+  // el espejo, no al editar los datos de la entrega.
+  const revisar = (p) => {
+    const falta = verEspejo && canEditFull ? faltaMotivoDelCambio(p) : "";
+    return { ...(falta ? { motivoCambio: falta } : {}), ...validarPedido(p) };
+  };
+  const errores = revisar(draft);
   const cantErrores = Object.keys(errores).length;
   const err = (campo) => (intentoGuardar && errores[campo]) || null;
 
   function set(field, val) { setDraft((d) => ({ ...d, [field]: val })); }
+  // En un reclamo, el motivo se elige arriba y la aclaración se escribe abajo:
+  // se guardan juntos (ver textoCambioReclamo).
+  const partesAclaracion = draft.tipoPedido === "reclamo" ? partesCambioReclamo(draft.aclaracionTaller) : { motivo: "", detalle: draft.aclaracionTaller || "" };
   const [pidiendoMotivoCancelacion, setPidiendoMotivoCancelacion] = useState(false);
 
   function intentarGuardar(opts) {
     setIntentoGuardar(true);
-    if (Object.keys(validarPedido(draft)).length > 0) {
+    if (Object.keys(revisar(draft)).length > 0) {
       ref_scrollTop();
       return;
     }
@@ -14169,9 +14233,19 @@ function PedidoModal({ pedido, vendedores, canEditFull, canEditEstadoOnly, onClo
 
         <EnterFlow onSubmit={intentarGuardar}>
         {draft.tipoPedido === "reclamo" && (
-          <div className="dg-validacion-banner dg-banner-reclamo">
-            <AlertTriangle size={15} />
-            <div><strong>Pedido de reclamo / cambio / falla</strong> — no requiere factura y va primero en fábrica.</div>
+          <div className="dg-banner-reclamo">
+            <div className="dg-rehace"><EspejoRajado /><b>RECLAMO</b>{partesAclaracion.motivo && <span>{partesAclaracion.motivo}</span>}<small>No requiere factura y va primero en fábrica.</small></div>
+            {verEspejo && !draft.reclamoId && (
+              <div className="dg-banner-motivos">
+                <strong className={err("motivoCambio") ? "dg-banner-falta" : ""}>¿Por qué se rehace?</strong>
+                <div className="dg-reclamo-opciones">
+                  {MOTIVOS_DEL_CAMBIO.map((m) => (
+                    <button key={m.id} type="button" disabled={!canEditFull} aria-pressed={partesAclaracion.motivo === m.label} className={`dg-reclamo-opcion ${partesAclaracion.motivo === m.label ? "dg-reclamo-opcion-on" : ""}`}
+                      onClick={() => setDraft((d) => ({ ...d, aclaracionTaller: textoCambioReclamo(m.label, partesCambioReclamo(d.aclaracionTaller).detalle) }))}>{m.label}</button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
         <label className="dg-urgente-toggle">
@@ -14195,8 +14269,8 @@ function PedidoModal({ pedido, vendedores, canEditFull, canEditEstadoOnly, onClo
           </div>
           <div className="dg-aclaracion-campo">
             <label>Aclaración para el taller <small>— lo que no entra en las funciones de arriba</small></label>
-            <CampoQueCrece rows={2} disabled={!canEditFull} value={draft.aclaracionTaller || ""} placeholder="Ej: el cliente quiere los bordes sin pulir, lleva perforación para la canilla…"
-              onChange={(e) => set("aclaracionTaller", e.target.value)} />
+            <CampoQueCrece rows={2} disabled={!canEditFull} value={partesAclaracion.detalle} placeholder="Ej: el cliente quiere los bordes sin pulir, lleva perforación para la canilla…"
+              onChange={(e) => set("aclaracionTaller", textoCambioReclamo(partesAclaracion.motivo, e.target.value))} />
           </div>
           <div className="dg-aclaracion-campo dg-planos-campo">
             <label>Foto de los planos <small>— el taller la ve con «Ver imagen»</small></label>
@@ -17837,6 +17911,8 @@ const RECLAMO_FLUJOS = {
     { id: "finalizado", nombre: "Finalizado", texto: "Finalizado", fin: true },
   ],
 };
+// Los motivos por los que se hace un espejo de nuevo, para elegir en el pedido.
+const MOTIVOS_DEL_CAMBIO = [...RECLAMO_MOTIVOS.filter((m) => m.soluciones.includes("nuevo")), RECLAMO_MOTIVOS.find((m) => m.id === "otro")];
 function motivoDeReclamo(r) {
   return RECLAMO_MOTIVOS.find((m) => m.id === r?.motivo) || null;
 }
@@ -18426,7 +18502,7 @@ function ReclamosPanel({ reclamos, onChange, onCrearPedido, onChangePedidos, ped
       cliente: r.cliente || origen?.cliente || (ficha ? ficha.nombre : ""),
       celular: r.celular || origen?.celular || (ficha ? ficha.celular : ""),
       reclamoId: r.id,
-      aclaracionTaller: `Cambio por reclamo (${motivo})${r.notas ? `: ${r.notas}` : ""}`,
+      aclaracionTaller: textoCambioReclamo(motivo, r.notas),
       aclaracionEntrega: "Es un cambio por reclamo: ese día retirar el espejo anterior.",
     });
     setCampoReclamo(r.id, { pedidoCreado: true });
@@ -22226,7 +22302,7 @@ function FotosDeListasPanel({ pedidos, hoyIso, listaInicial }) {
                       <tr className={`dg-envios-fila ${cambios.length ? "dg-fotos-listas-fila-cambio" : ""}`}>
                         <td className="dg-envios-nombre">
                           <b>#{e.orden || "—"}</b> {e.cliente || "Sin nombre"}
-                          {(e.urgente || e.tipoPedido === "reclamo") && <span className="dg-pedido-flag">{e.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}
+                          <EtiquetaPrioridad pedido={e} />
                           {x.agregado && <span className="dg-envios-chip-tipo" title="Se sumó a la lista ese día">+ {x.agregado}</span>}
                           {x.extra && <span className="dg-envios-chip-tipo">extra</span>}
                         </td>
@@ -22930,7 +23006,7 @@ function DetalleDelPaso({ fila: f, paso }) {
   if (detalle && esGrabado && ["cortar", "armar", "grabar"].includes(paso)) chips.push(medidaGrabado({ grabado: detalle }));
   const avisos = paso === "demorados" ? [] : [
     ...(pedidoEstaListo(p) ? [] : cambiosParaElTaller(p)).map((t) => ({ t: `Cambió: ${t}`, cambio: true })),
-    ...[aclaracionDe(p, "aclaracionTaller"), esGrabado ? "" : detalle].filter(Boolean).map((t) => ({ t })),
+    ...[aclaracionSinMotivo(p), esGrabado ? "" : detalle].filter(Boolean).map((t) => ({ t })),
   ];
   const tono = String(p.tono || "").trim();
   return (
@@ -22949,19 +23025,22 @@ function DetalleDelPaso({ fila: f, paso }) {
   );
 }
 // Un renglón. Tocarlo (fuera de la casilla) abre abajo la tarjeta de siempre.
-function FilaDelPaso({ fila: f, paso, esHoy, canEdit, abierta, onAbrir, onMarcar, onDeshacer, onSumar, tarjeta }) {
+function FilaDelPaso({ fila: f, paso, esHoy, canEdit, abierta, onAbrir, onMarcar, onDeshacer, onSumar, tarjeta, reclamos }) {
   const p = f.pedido;
+  const deReclamo = esPedidoDeReclamo(p);
+  const apagada = f.anulado || (!f.casillas && f.hechos >= f.total);
   const d = diametroDe(p);
   const cant = (f.casillas ? f.casillas[0] : f).indices.length;
   const quien = (
     <button type="button" className="dg-fpaso-quien" onClick={onAbrir} aria-expanded={abierta} disabled={f.anulado}>
-      <small>#{p.orden}{esUrgente(p) && <span className="dg-pedido-flag">{p.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}</small>{p.cliente || "Sin nombre"}
+      <small>#{p.orden}{!deReclamo && <EtiquetaPrioridad pedido={p} />}</small>{p.cliente || "Sin nombre"}
     </button>
   );
   const que = <DetalleDelPaso fila={f} paso={paso} />;
   return (
     <>
-      <div className={`dg-fpaso dg-fpaso-${paso} ${!f.casillas && (f.anulado || f.hechos >= f.total) ? "dg-fpaso-hecha" : ""} ${abierta ? "dg-fpaso-abierta" : ""} ${f.anulado ? "dg-fpaso-anulada" : ""}`}
+      <FranjaReclamo pedido={p} reclamos={reclamos} apagada={apagada} onClick={onAbrir} />
+      <div className={`dg-fpaso dg-fpaso-${paso} ${!f.casillas && (f.anulado || f.hechos >= f.total) ? "dg-fpaso-hecha" : ""} ${abierta ? "dg-fpaso-abierta" : ""} ${f.anulado ? "dg-fpaso-anulada" : ""} ${deReclamo ? "dg-fpaso-reclamo" : ""}`}
         onClick={(ev) => { if (!ev.target.closest("button, a, input, select")) onAbrir(); }}>
         {f.casillas
           ? <div className="dg-fpaso-cajas">{f.casillas.map((c) => <CajaDelPaso key={c.pasoId} fila={c} canEdit={canEdit} onMarcar={onMarcar} onDeshacer={onDeshacer} />)}</div>
@@ -23007,7 +23086,7 @@ function FilaDeInsumo({ fila: f, canEdit, onContar }) {
     </div>
   );
 }
-function HoyPasoAPaso({ dia, hoyIso, canEdit, onMarcar, onDeshacer, onSumar, onLlevar, onContar, onVerCortes, onImprimir, renderTarjeta, hojaDelDia, hojaRemito }) {
+function HoyPasoAPaso({ dia, hoyIso, canEdit, onMarcar, onDeshacer, onSumar, onLlevar, onContar, onVerCortes, onImprimir, renderTarjeta, hojaDelDia, hojaRemito, reclamos }) {
   // Abre en lo primero que falta. Una vez elegido el paso, solo cambia si lo
   // tocan: terminar una lista no la saca de la vista.
   const [elegido, setElegido] = useState({ fecha: "", id: "" });
@@ -23057,7 +23136,7 @@ function HoyPasoAPaso({ dia, hoyIso, canEdit, onMarcar, onDeshacer, onSumar, onL
                 ? <FilaDeInsumo key={`${dia.fecha}|${f.clave}`} fila={f} canEdit={canEdit} onContar={onContar} />
                 : <FilaDelPaso key={f.clave} fila={f} paso={actual.id} esHoy={dia.esHoy} canEdit={canEdit}
                     abierta={!f.anulado && abierta === f.clave} onAbrir={() => !f.anulado && setAbierta(abierta === f.clave ? "" : f.clave)}
-                    onMarcar={onMarcar} onDeshacer={onDeshacer} onSumar={onSumar} tarjeta={() => renderTarjeta(f.pedido, actual.id)} />))}
+                    onMarcar={onMarcar} onDeshacer={onDeshacer} onSumar={onSumar} tarjeta={() => renderTarjeta(f.pedido, actual.id)} reclamos={reclamos} />))}
             </Fragment>
           ))}
           {!actual.grupos.length && <p className="dg-plis-vacio">{info.vacio}</p>}
@@ -23116,7 +23195,7 @@ function RemitoGrabado({ pedidos, lineas }) {
     </div>
   );
 }
-function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeBorrar = true, session, onRegistrar, editorListas = "", trabasTaller = {}, onCambiarTrabas, auditoria = [], ordenFabrica = {}, onChangeOrdenFabrica, materiales = [], onChangeMateriales, onVerCortes }) {
+function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeBorrar = true, session, onRegistrar, editorListas = "", trabasTaller = {}, onCambiarTrabas, auditoria = [], ordenFabrica = {}, onChangeOrdenFabrica, materiales = [], onChangeMateriales, onVerCortes, reclamos = [] }) {
   const [quienPaso, setQuienPaso] = useState(null);
   const [imprimiendo, setImprimiendo] = useState(false);
   // Todo cambio que sale de Fábrica le anota el día al espejo que empezaron a
@@ -23856,6 +23935,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     const menuOpen = menuAbierto === p.id;
     return (
       <div className={`dg-fab-card dg-fab-${entrega.clase} ${terminado ? "dg-fab-terminado" : ""} ${menuOpen ? "dg-fab-card-menu" : ""}`} key={totalUnidadesPedido > 1 ? `${p.id}-${unidad}` : p.id}>
+        <FranjaReclamo pedido={p} reclamos={reclamos} />
         <FranjaEmbalaje pedido={p} />
         <div className="dg-fab-zona-datos">
           {totalUnidadesPedido > 1 && (
@@ -23863,7 +23943,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
           )}
           <div className="dg-fab-head">
             <span className="dg-fab-orden">{p.orden}</span>
-            <span className="dg-fab-cliente">{p.cliente || "Sin nombre"}{esperaAcuseFabrica(p) && <span className="dg-pedido-flag dg-flag-nuevo">NUEVO</span>}{esUrgente(p) && <span className="dg-pedido-flag">{p.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}</span>
+            <span className="dg-fab-cliente">{p.cliente || "Sin nombre"}{esperaAcuseFabrica(p) && <span className="dg-pedido-flag dg-flag-nuevo">NUEVO</span>}{!esPedidoDeReclamo(p) && <EtiquetaPrioridad pedido={p} />}</span>
             <span className="dg-fab-entrega" style={{ "--ec": entrega.color }}>{p.metodo}</span>
           </div>
 
@@ -23878,7 +23958,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
           <FuncionesTaller pedido={p} />
 
           {/* «Ojo con»: todo lo que hay que leer, junto (11/12/2026). Si no hay nada, no se ve. */}
-          <div className="dg-fab-ojo"><CambioTrasVerificarTaller pedido={p} /><AclaracionesDelPedido pedido={p} cuales={["aclaracionTaller"]} />{observaciones && <div className="dg-fab-obs"><span>Observaciones</span> {observaciones}</div>}<VerPlanos pedido={p} /></div>
+          <div className="dg-fab-ojo"><CambioTrasVerificarTaller pedido={p} /><AclaracionesDelPedido pedido={{ ...p, aclaracionTaller: aclaracionSinMotivo(p) }} cuales={["aclaracionTaller"]} />{observaciones && <div className="dg-fab-obs"><span>Observaciones</span> {observaciones}</div>}<VerPlanos pedido={p} /></div>
           <LinksOrdenPapel pedido={p} />
           {/* La foto del espejo terminado (27/10/2026): control antes de
               embalar, y el cliente la ve en su link. Aparece cuando ya está
@@ -24059,13 +24139,14 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     ];
     return (
       <div className={`dg-fab-card dg-fab-multi dg-fab-${entrega.clase} ${terminado ? "dg-fab-terminado" : ""} ${menuOpen ? "dg-fab-card-menu" : ""}`} key={claveTarjeta}>
+        <FranjaReclamo pedido={p} reclamos={reclamos} />
         <FranjaEmbalaje pedido={p} />
         <button type="button" className={`dg-fab-multi-head ${abierto ? "dg-fab-multi-abierto" : ""}`} onClick={() => toggleMulti(claveTarjeta)}>
           <ChevronRight size={16} className="dg-fab-multi-chevron" />
           <div className="dg-fab-multi-htxt">
             <div className="dg-fab-multi-l1">
               <span className="dg-fab-orden">{p.orden}</span>
-              <span className="dg-fab-cliente">{p.cliente || "Sin nombre"}{esperaAcuseFabrica(p) && <span className="dg-pedido-flag dg-flag-nuevo">NUEVO</span>}{esUrgente(p) && <span className="dg-pedido-flag">{p.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}</span>
+              <span className="dg-fab-cliente">{p.cliente || "Sin nombre"}{esperaAcuseFabrica(p) && <span className="dg-pedido-flag dg-flag-nuevo">NUEVO</span>}{!esPedidoDeReclamo(p) && <EtiquetaPrioridad pedido={p} />}</span>
               <span className="dg-fab-multi-resumen">{resumen}</span>
             </div>
             <div className="dg-fab-multi-l2">
@@ -24092,7 +24173,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
             <div className="dg-fab-linea">{[formaAparte(p), p.tipo].filter(Boolean).join(" · ")} · <span className="dg-fab-proceso" style={{ color: procesoInfo?.color }}>{procesoInfo?.label || "Simple"}</span> · <span className="dg-fab-entrega" style={{ "--ec": entrega.color }}>{p.metodo}</span></div>
             <FuncionesTaller pedido={p} />
             {/* «Ojo con»: todo lo que hay que leer, junto (11/12/2026). Si no hay nada, no se ve. */}
-          <div className="dg-fab-ojo"><CambioTrasVerificarTaller pedido={p} /><AclaracionesDelPedido pedido={p} cuales={["aclaracionTaller"]} />{observaciones && <div className="dg-fab-obs"><span>Observaciones</span> {observaciones}</div>}<VerPlanos pedido={p} /></div>
+          <div className="dg-fab-ojo"><CambioTrasVerificarTaller pedido={p} /><AclaracionesDelPedido pedido={{ ...p, aclaracionTaller: aclaracionSinMotivo(p) }} cuales={["aclaracionTaller"]} />{observaciones && <div className="dg-fab-obs"><span>Observaciones</span> {observaciones}</div>}<VerPlanos pedido={p} /></div>
           <LinksOrdenPapel pedido={p} />
           {/* La foto del espejo terminado (27/10/2026): control antes de
               embalar, y el cliente la ve en su link. Aparece cuando ya está
@@ -24227,7 +24308,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
       {enPasos ? (
         <HoyPasoAPaso dia={diaPasos} hoyIso={hoyTaller} canEdit={canEdit} onMarcar={marcarEnPaso} onDeshacer={deshacerEnPaso}
           onSumar={(f) => traerDemorado(f.clave, diaPasos.fecha)} onLlevar={llevarAGrabar} onContar={contarInsumo} onVerCortes={onVerCortes}
-          onImprimir={() => setImprimiendo(true)} renderTarjeta={tarjetaDelPaso} hojaDelDia={hojaDeHoy("simples")}
+          onImprimir={() => setImprimiendo(true)} renderTarjeta={tarjetaDelPaso} reclamos={reclamos} hojaDelDia={hojaDeHoy("simples")}
           hojaRemito={<RemitoGrabado pedidos={(diaPasos.pasos.find((x) => x.id === "grabar")?.filas || []).map((f) => f.pedido)} lineas={lineasRemitoHoy} />} />
       ) : (<>
       {filtroEstado !== "historial" && filtroEstado !== "demorados" ? (
@@ -24447,8 +24528,9 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                               const obs = detalleFabrica(p);
                               return (
                                 <Fragment key={p.id}>
+                                  {esPedidoDeReclamo(p) && <tr className="dg-tdia-rehace" onClick={() => setFilaDiaAbierta(abierta ? null : p.id)}><td colSpan={10}><FranjaReclamo pedido={p} reclamos={reclamos} apagada={x.estadoQuieto === "hecho"} /></td></tr>}
                                   <tr
-                                    className={`dg-tdia-fila ${abierta ? "dg-tdia-fila-abierta" : ""} ${esUrgente(p) ? "dg-tdia-fila-urgente" : ""} ${x.estadoQuieto === "hecho" ? "dg-tdia-fila-hecha" : ""}`}
+                                    className={`dg-tdia-fila ${abierta ? "dg-tdia-fila-abierta" : ""} ${esPedidoDeReclamo(p) ? "dg-tdia-fila-reclamo" : esUrgente(p) ? "dg-tdia-fila-urgente" : ""} ${x.estadoQuieto === "hecho" ? "dg-tdia-fila-hecha" : ""}`}
                                     onClick={() => setFilaDiaAbierta(abierta ? null : p.id)}
                                     aria-expanded={abierta}>
                                     <td className="dg-tdia-marcar">
@@ -24463,11 +24545,11 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                     <td className="dg-tdia-cliente">{p.cliente || "Sin nombre"}</td>
                                     <td className="dg-tdia-detalles"><div className="dg-tdia-orden">
                                       <EtiquetaEmbalaje pedido={p} />
-                                      {esUrgente(p) && <span className="dg-pedido-flag">{p.tipoPedido === "reclamo" ? "CAMBIO" : "URGENTE"}</span>}
+                                      {!esPedidoDeReclamo(p) && <EtiquetaPrioridad pedido={p} />}
                                       {x.estadoQuieto === "hecho" && <span className="dg-tdia-hecho" title={etiquetaQuietaTaller(p)}>HECHO</span>}
                                       {x.estadoQuieto === "embalar" && <span className="dg-tdia-hecho" title="Armado, falta embalar">ARMADO</span>}
                                       {!x.estadoQuieto || x.estadoQuieto === "pendiente" ? (estaAtrasadoTaller(p, hoyTaller) && <span className="dg-tdia-atrasado" title="Ya tendría que estar terminado">ATRASADO</span>) : null}
-                                      {aclaracionDe(p, "aclaracionTaller") && <span className="dg-tdia-aclaracion" title={p.aclaracionTaller}>NOTA</span>}
+                                      {aclaracionSinMotivo(p) && <span className="dg-tdia-aclaracion" title={aclaracionSinMotivo(p)}>NOTA</span>}
                                       {fotosPlanoDe(p).length > 0 && <span className="dg-tdia-aclaracion dg-tdia-plano" title="Tiene foto de los planos">PLANO</span>}
                                     </div></td>
                                     <td className="dg-tdia-proceso" style={{ color: colorProc }}>{(proc?.label || "Simples").replace(/s$/, "")}</td>
@@ -24483,7 +24565,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                           <span><b>Sale por</b> <EtiquetaEntrega metodo={p.metodo} chica /></span>
                                           <span><b>Terminar</b> <RelojObjetivoFabrica pedido={p} /></span>
                                           {obs && <span className="dg-tdia-detalle-obs"><b>Observaciones</b> {obs}</span>}
-                                          {aclaracionDe(p, "aclaracionTaller") && <span className="dg-tdia-detalle-obs dg-tdia-detalle-aclaracion"><b>Aclaración</b> {p.aclaracionTaller}</span>}
+                                          {aclaracionSinMotivo(p) && <span className="dg-tdia-detalle-obs dg-tdia-detalle-aclaracion"><b>Aclaración</b> {aclaracionSinMotivo(p)}</span>}
                                           <VerPlanos pedido={p} />
                                           <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={(ev) => irATarjeta(ev, x)}><ChevronRight size={13} /> Ir a la tarjeta</button>
                                         </div>
@@ -29172,7 +29254,7 @@ function SectorPage({
 
       {subpage === "pedidos" && sector.id === "fabrica" && (
         canSeePedidos ? <FabricaPedidosPage pedidos={pedidos} onChange={onChangePedidos} canEdit={canEditFabrica} puedeBorrar={puedeBorrar} session={session} onRegistrar={onRegistrar} editorListas={editorListas} trabasTaller={trabasTaller} onCambiarTrabas={onCambiarTrabas} auditoria={auditoria || []} ordenFabrica={ordenFabrica} onChangeOrdenFabrica={onChangeOrdenFabrica}
-            materiales={stockMateriales} onChangeMateriales={onChangeStockMateriales} onVerCortes={() => setSubpage("corte")} />
+            materiales={stockMateriales} onChangeMateriales={onChangeStockMateriales} onVerCortes={() => setSubpage("corte")} reclamos={reclamos} />
           : <LockedPage label="Pedidos de fábrica" onLogin={onRequestLogin} />
       )}
 
@@ -31564,6 +31646,38 @@ function Style() {
       /* La cabecera y las ventanas del tema claro son índigo: van los tonos claros. */
       .dg-app[data-theme="light"] :is(.dg-header, .dg-modal:not(.dg-op)) { --dg-fucsia:#F79AD6; --dg-fucsia-rgb:247,154,214;
         --dg-verde-retira:#7BE092; --dg-verde-retira-rgb:123,224,146; --dg-naranja:#FFB27A; --dg-naranja-rgb:255,178,122; }
+      /* El espejo que se rehace por un reclamo (27/12/2026): un color que no usa
+         nadie más, el mismo en los dos temas. Siempre de fondo y con texto
+         oscuro encima. */
+      .dg-app { --dg-reclamo:#C6F135; --dg-reclamo-rgb:198,241,53; --dg-on-reclamo:#1B2400; }
+      .dg-rehace { display:flex; flex-wrap:wrap; align-items:center; gap:0 8px; padding:4px 20px; background:var(--dg-reclamo); color:var(--dg-on-reclamo); font-size:14px; line-height:1.35; }
+      .dg-rehace svg { width:16px; height:16px; flex:none; }
+      .dg-rehace b { font-weight:800; letter-spacing:.05em; }
+      .dg-rehace span { font-weight:700; }
+      .dg-rehace small { font-size:12.5px; font-weight:500; }
+      .dg-rehace-apagada { opacity:.5; }
+      .dg-pedido-flag.dg-flag-reclamo { background:var(--dg-reclamo); color:var(--dg-on-reclamo); }
+      .dg-fpaso-reclamo { border-top:0; background:rgba(var(--dg-reclamo-rgb),.13); }
+      .dg-plis .dg-rehace { cursor:pointer; }
+      /* La curva de la franja es la de adentro del borde de cada tarjeta. */
+      .dg-fab-card > .dg-rehace { padding:6px 13px; border-radius:calc(var(--dg-r-tarjeta) - 1px) calc(var(--dg-r-tarjeta) - 1px) 0 0; border-top-left-radius:calc(var(--dg-r-tarjeta) - 5px) calc(var(--dg-r-tarjeta) - 1px); font-size:15px; }
+      .dg-fab-card.dg-fab-flex > .dg-rehace { border-radius:calc(var(--dg-r-tarjeta) - 3px) calc(var(--dg-r-tarjeta) - 3px) 0 0; }
+      .dg-fab-card.dg-fab-interior > .dg-rehace { border-radius:calc(var(--dg-r-tarjeta) - 2px) calc(var(--dg-r-tarjeta) - 2px) 0 0; border-top-left-radius:calc(var(--dg-r-tarjeta) - 6px) calc(var(--dg-r-tarjeta) - 2px); }
+      .dg-fab-card > .dg-rehace + .dg-emb { border-radius:0; }
+      .dg-tdia-tabla .dg-tdia-rehace > td { padding:0 !important; border-top:0; }
+      .dg-tdia-rehace .dg-rehace { padding:3px 12px; font-size:13px; }
+      .dg-tdia-fila-reclamo { background:rgba(var(--dg-reclamo-rgb),.13); }
+      .dg-tdia-tabla .dg-tdia-fila-reclamo > td { border-top:0; }
+      .dg-banner-reclamo { margin-bottom:14px; border:1.5px solid var(--dg-reclamo); border-radius:var(--dg-r-tarjeta); overflow:hidden; }
+      .dg-banner-reclamo .dg-rehace { padding:8px 14px; }
+      .dg-banner-motivos { display:grid; gap:9px; padding:11px 14px 13px; }
+      .dg-banner-motivos > strong { font-size:14px; font-weight:600; }
+      .dg-banner-motivos .dg-banner-falta { color:var(--dg-danger); }
+      .dg-banner-motivos .dg-reclamo-opcion-on { border-color:var(--dg-reclamo); background:var(--dg-reclamo); color:var(--dg-on-reclamo); }
+      @media (max-width:760px) {
+        .dg-rehace { padding:3px 13px; font-size:13.5px; }
+        .dg-fab-card > .dg-rehace { font-size:14.5px; }
+      }
       /* La forma de entrega, cada palabra con su color (26/12/2026). */
       .dg-ent { --e:var(--dg-text-dim); --e-rgb:var(--dg-line-rgb); display:inline-flex; align-items:center; justify-content:center; padding:4px 12px; border:1px solid rgba(var(--e-rgb),.5); border-radius:999px; background:rgba(var(--e-rgb),.15); color:var(--e); font-family:'Jost',sans-serif; font-size:14px; font-weight:700; line-height:1.2; white-space:nowrap; }
       .dg-ent-chica { padding:1px 8px; font-size:11px; }
@@ -33356,7 +33470,6 @@ function Style() {
       .dg-pedido-flag { display:inline-block; margin-left:7px; padding:1px 6px; border-radius:var(--dg-r-control); font-family:'JetBrains Mono',monospace; font-size:11px; font-weight:700; letter-spacing:0.3px; background:var(--dg-danger); color:#fff; vertical-align:middle; }
       .dg-urgente-toggle { display:flex; align-items:center; gap:7px; margin:0 0 12px; padding:8px 11px; border:1px solid rgba(var(--dg-danger-rgb),.3); border-radius:var(--dg-r-control); background:rgba(var(--dg-danger-rgb),.05); font-size:13px; font-weight:600; color:var(--dg-text); cursor:pointer; }
       .dg-urgente-toggle input { width:15px; height:15px; flex:none; }
-      .dg-banner-reclamo { border-color:var(--dg-danger) !important; background:color-mix(in srgb, var(--dg-danger) 10%, var(--dg-surface)) !important; }
       .dg-order-card .dg-pedido-orden { color:var(--dg-accent); }
       .dg-order-card .dg-lead-name { font-family:'Jost',sans-serif; font-size:15px; font-weight:600; }
       .dg-order-card .dg-pago-monto { color:var(--dg-text); font-size:13px; }
