@@ -26988,9 +26988,11 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
                   ? <span className="dg-recorrido-vacio">—</span>
                   : <span className="dg-recorrido-vacio">se calcula</span>}
             </td>
-            <td className="dg-agenda-acciones">
-              <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setFilaEdit(null)}>Cancelar</button>
-              <button type="button" className="dg-btn-primary dg-mini-btn" onClick={guardarFila} disabled={!filaValida(f)}><Check size={13} /> Guardar</button>
+            <td className="dg-agenda-td-acciones">
+              <div className="dg-agenda-acciones">
+                <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setFilaEdit(null)}>Cancelar</button>
+                <button type="button" className="dg-btn-primary dg-mini-btn" onClick={guardarFila} disabled={!filaValida(f)}><Check size={13} /> Guardar</button>
+              </div>
             </td>
           </tr>
         </Fragment>
@@ -27048,16 +27050,18 @@ function DeudasPanel({ deudas, onChangeDeudas, purchases, onChangePurchases, ses
           </td>
           <td className="dg-num dg-recorrido-pagado" onClick={abrir("motivo")}>{yaAbonadoDeuda(d) > 0 ? money(yaAbonadoDeuda(d)) : <span className="dg-recorrido-vacio">—</span>}</td>
           <td className="dg-num dg-recorrido-total" onClick={abrir("resta")}>{money(restaPagarDeuda(d))}</td>
-          <td className="dg-agenda-acciones">
-            {ordenAgenda === "mano" && !conFiltro && (
-              <span className="dg-agenda-mover">
-                <button type="button" className="dg-icon-btn" onClick={() => moverFila(d, -1)} disabled={pos <= 0} title="Subir" aria-label="Subir"><ChevronUp size={14} /></button>
-                <button type="button" className="dg-icon-btn" onClick={() => moverFila(d, 1)} disabled={pos < 0 || pos >= enGrupo.length - 1} title="Bajar" aria-label="Bajar"><ChevronDown size={14} /></button>
-              </span>
-            )}
-            {prox && <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => { setFilaEdit(null); empezarPago(d); }}><Check size={13} /> Pagar</button>}
-            <button type="button" className="dg-icon-btn" onClick={() => empezarEdicionFila(d)} title="Editar esta fila"><Pencil size={14} /></button>
-            <button type="button" className="dg-icon-btn dg-task-del" onClick={() => borrar(d)} title="Borrar"><Trash2 size={14} /></button>
+          <td className="dg-agenda-td-acciones">
+            <div className="dg-agenda-acciones">
+              {ordenAgenda === "mano" && !conFiltro && (
+                <span className="dg-agenda-mover">
+                  <button type="button" className="dg-icon-btn" onClick={() => moverFila(d, -1)} disabled={pos <= 0} title="Subir" aria-label="Subir"><ChevronUp size={14} /></button>
+                  <button type="button" className="dg-icon-btn" onClick={() => moverFila(d, 1)} disabled={pos < 0 || pos >= enGrupo.length - 1} title="Bajar" aria-label="Bajar"><ChevronDown size={14} /></button>
+                </span>
+              )}
+              {prox && <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => { setFilaEdit(null); empezarPago(d); }}><Check size={13} /> Pagar</button>}
+              <button type="button" className="dg-icon-btn" onClick={() => empezarEdicionFila(d)} title="Editar esta fila"><Pencil size={14} /></button>
+              <button type="button" className="dg-icon-btn dg-task-del" onClick={() => borrar(d)} title="Borrar"><Trash2 size={14} /></button>
+            </div>
           </td>
         </tr>
         {pagando && pagando.id === d.id && prox && (
@@ -32485,7 +32489,9 @@ function Style() {
       .dg-agenda { padding:0; overflow:hidden; }
       .dg-agenda-vistas { display:inline-flex; gap:6px; }
       .dg-agenda-scroll { overflow-x:auto; }
-      .dg-agenda-tabla { font-size:13px; }
+      /* Bordes separados: con los bordes juntos, la primera columna (que queda
+         fija al correr la tabla) tapaba las rayitas entre filas. */
+      .dg-agenda-tabla { font-size:13px; border-collapse:separate; border-spacing:0; }
       .dg-agenda-tabla th { background:rgba(var(--dg-line-rgb),.06); }
       .dg-agenda-tabla td { vertical-align:middle; padding:9px 9px; }
       .dg-agenda-tabla td:first-child { white-space:normal; min-width:170px; }
@@ -32503,6 +32509,8 @@ function Style() {
       }
       .dg-agenda-roja { color:var(--dg-danger) !important; font-weight:600; }
       .dg-agenda-vencida td:first-child { box-shadow:inset 3px 0 0 var(--dg-danger); }
+      /* Va en un div ADENTRO de la celda: puesto en el td, la celda dejaba de
+         medir lo que mide la fila y el gris quedaba cortado (26/12/2026). */
       .dg-agenda-acciones { display:flex; gap:5px; align-items:center; justify-content:flex-end; white-space:nowrap; }
       .dg-agenda-pie td { border-top:2px solid rgba(var(--dg-line-rgb),.18); font-weight:700; background:rgba(var(--dg-line-rgb),.04); }
       .dg-agenda-hint { padding:0 13px 12px; margin:8px 0 0; }
@@ -32512,6 +32520,9 @@ function Style() {
       .dg-agenda-tabla td.dg-recorrido-pagado { color:var(--dg-success); }
       .dg-agenda-tabla tbody tr:hover td { background:rgba(var(--dg-accent-rgb),.05); }
       .dg-agenda-tabla tbody tr:hover td:first-child { background:var(--dg-surface); }
+      /* El total va de un solo color de punta a punta. Opaco, porque la primera
+         columna queda fija y lo de atrás no se tiene que ver. */
+      .dg-agenda-tabla tbody tr.dg-agenda-pie td, .dg-agenda-tabla tbody tr.dg-agenda-pie td:first-child { background:linear-gradient(rgba(var(--dg-line-rgb),.05), rgba(var(--dg-line-rgb),.05)), var(--dg-surface); }
 
       /* Edición de la fila ahí mismo */
       /* La primera columna queda fija al desplazar. Con una fila en edicion la
@@ -32533,7 +32544,8 @@ function Style() {
       .dg-agenda-editando .dg-agenda-input[type="date"], .dg-agenda-editando .dg-agenda-input[type="month"] { min-width:0; width:124px; padding:5px 4px; }
 
       /* La fila que se abre para confirmar un pago */
-      .dg-agenda-pagando td { background:rgba(var(--dg-success-rgb),.08); white-space:normal; }
+      .dg-agenda-pagando td, .dg-agenda-tabla .dg-agenda-pagando td:first-child { background:rgba(var(--dg-success-rgb),.08); white-space:normal; }
+      .dg-agenda-tabla .dg-agenda-pagando td strong { display:inline; font-size:inherit; }
       .dg-agenda-pago-caja { display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:12.5px; }
       .dg-agenda-pago-monto { display:inline-flex; align-items:center; gap:6px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.3px; color:var(--dg-text-dim); }
       .dg-agenda-pago-monto input { width:120px; padding:5px 7px; font-size:12px; text-align:right; border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:var(--dg-r-detalle); background:var(--dg-bg); color:var(--dg-text); font-family:'JetBrains Mono', monospace; }
@@ -32703,7 +32715,8 @@ function Style() {
       .dg-agenda-orden select { padding:5px 8px; font-size:12px; font-weight:600; text-transform:none; letter-spacing:0; border:1px solid rgba(var(--dg-line-rgb),.18); border-radius:var(--dg-r-detalle); background:var(--dg-bg); color:var(--dg-text); }
       .dg-agenda-mano-aviso { font-size:11.5px; color:var(--dg-accent); font-weight:600; }
 
-      .dg-agenda-grupo td { background:rgba(var(--dg-accent-rgb),.1) !important; padding:7px 11px !important; border-top:2px solid rgba(var(--dg-accent-rgb),.3); white-space:normal; }
+      /* Opaco: al correr la tabla en el celular, los montos se veían por atrás del nombre. */
+      .dg-agenda-grupo td { background:linear-gradient(rgba(var(--dg-accent-rgb),.1), rgba(var(--dg-accent-rgb),.1)), var(--dg-surface) !important; padding:7px 11px !important; border-top:2px solid rgba(var(--dg-accent-rgb),.3); white-space:normal; }
       .dg-agenda-grupo strong { font-size:12px; text-transform:uppercase; letter-spacing:.4px; color:color-mix(in srgb, var(--dg-accent) 45%, var(--dg-text)); margin-right:10px; }
       .dg-agenda-grupo span { font-size:11.5px; color:var(--dg-text-dim); font-weight:600; }
       .dg-agenda-titular-chip { display:inline-block !important; margin-left:5px; padding:1px 7px; border-radius:99px; font-size:10px !important; font-weight:700 !important; border:1px solid rgba(var(--dg-line-rgb),.22); color:var(--dg-text-dim) !important; }
@@ -32712,7 +32725,7 @@ function Style() {
       .dg-agenda-mover .dg-icon-btn:disabled { opacity:.3; cursor:default; }
       .dg-agenda-input-titular { margin-top:4px; font-size:11px; }
       /* Tocar una celda para editar, y la segunda linea con el resto */
-      .dg-agenda-fila td:not(.dg-agenda-acciones) { cursor:pointer; }
+      .dg-agenda-fila td:not(.dg-agenda-td-acciones) { cursor:pointer; }
       .dg-agenda-mas { margin:0 13px 12px; padding:11px 13px; border:1px solid var(--dg-accent); border-radius:var(--dg-r-bloque); background:color-mix(in srgb, var(--dg-accent) 8%, var(--dg-surface)); }
       .dg-agenda-mas-titulo { display:flex; align-items:center; gap:6px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.3px; color:color-mix(in srgb, var(--dg-accent) 45%, var(--dg-text)); margin-bottom:9px; }
       .dg-agenda-mas-titulo strong { text-transform:none; letter-spacing:0; color:var(--dg-text); font-size:12.5px; }
