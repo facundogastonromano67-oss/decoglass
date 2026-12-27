@@ -508,6 +508,24 @@ function esUrgente(pedido) {
 function esPedidoDeReclamo(pedido) {
   return pedido?.tipoPedido === "reclamo" || !!pedido?.reclamoId;
 }
+// En las listas del taller van al final (27/12/2026, Facundo: «el recuadro
+// verde parece que a partir de ahí todos los que siguen son reclamos»). Cambia
+// solo el lugar en la lista: siguen teniendo prioridad para entrar a un día.
+// Entre ellos, y entre los demás, queda el orden que traían.
+function reclamosAlFinal(lista) {
+  const suyo = (x) => esPedidoDeReclamo(x?.pedido || x);
+  return [...(lista || []).filter((x) => !suyo(x)), ...(lista || []).filter(suyo)];
+}
+// Lo mismo cuando la lista tiene títulos (simples, esmerilados…): los de todos
+// los grupos van juntos, abajo de todo.
+function gruposConReclamosAlFinal(grupos) {
+  const suyo = (x) => esPedidoDeReclamo(x.pedido);
+  const abajo = grupos.flatMap((g) => g.filas.filter(suyo));
+  if (!abajo.length) return grupos;
+  const resto = grupos.map((g) => ({ ...g, filas: g.filas.filter((x) => !suyo(x)) }));
+  const conTitulo = resto.some((g) => g.filas.length && (g.titulo || g.label));
+  return [...resto, { id: "reclamos", titulo: conTitulo ? "Reclamos" : "", label: "Reclamos", filas: abajo }];
+}
 // El motivo va escrito al principio de la aclaración para el taller, con el
 // texto que la app ya usaba al mandar el espejo desde Reclamos. Así también
 // sale en la hoja impresa, y en el link del cliente ya está escondido.
@@ -9511,7 +9529,7 @@ function listaQuietaDelDia(copiaLista, dia, pedidos, sacados, enOtroDia) {
   const resto = [...(dia.items || []), ...(dia.porEmbalar || []), ...(dia.hechos || []), ...(dia.alInterior || [])].map((x) => x.pedido);
   if (!copiaLista) resto.sort(ordenQuietoTaller);
   resto.forEach((p) => poner(p.id, null));
-  return orden.map(({ id, base }) => {
+  return reclamosAlFinal(orden.map(({ id, base }) => {
     const p = porId.get(id);
     if (!p) return null; // el pedido se borró
     if (fuera.has(id)) return null; // le tocaron «Terminado»
@@ -9522,7 +9540,7 @@ function listaQuietaDelDia(copiaLista, dia, pedidos, sacados, enOtroDia) {
     if (!hech.has(id) && ((enOtroDia && enOtroDia.has(id)) || (p.diaTaller && p.diaTaller !== dia.fecha))) return null;
     const unidades = hech.get(id)?.unidades || base?.unidades || 1;
     return { pedido: p, unidades, desde: 0, total, clase: claseTaller(p), extra: !!base?.extra, estadoQuieto: "hecho" };
-  }).filter(Boolean);
+  }).filter(Boolean));
 }
 // El orden de la lista que no se mueve: como la prioridad del taller, pero sin
 // subir arriba lo que ya empezaron (si no, al marcarlo cortado saltaba).
@@ -22455,7 +22473,7 @@ function sinRepetirEspejos(secciones) {
       return [{ ...x, unidades }];
     }));
   });
-  return (secciones || []).map((s) => ({ ...s, items: listas.get(s.id) })).filter((s) => s.items.length);
+  return (secciones || []).map((s) => ({ ...s, items: reclamosAlFinal(listas.get(s.id)) })).filter((s) => s.items.length);
 }
 // Todo seguido en un solo listado, o cada lista (y cada día) en su hoja. Los
 // renglones amarillos dicen de qué lista o día es cada tanda.
@@ -22866,18 +22884,19 @@ function pasosDelDiaTaller({ pedidos, hoyIso, orden, copia, materiales, demorado
     && (e.pasos === 2 || (e.pasos > 2 && hoy(e, "produccionEmbaladoFecha"))));
   const deAyer = vigentes.filter((p) => !esEnvioInterior(p) && (entraEnPlanTaller(p) || pedidoEstaListo(p)) && paraEmbalar(p).length).sort(ordenQuietoTaller);
   const saleHoy = (p) => !!fechaEnvioOListo(p) && fechaEnvioOListo(p) <= fecha;
-  const embalar = (lista) => lista.map((p) => filaDelPaso(p, "embalado", paraEmbalar(p)));
-  const salen = embalar(deAyer.filter(saleHoy));
-  const pasoEmbalar = paso("embalar", [
-    { id: "salen", titulo: fecha === hoyIso ? "Salen hoy" : "Salen el lunes", urgente: true, filas: salen },
-    { id: "resto", titulo: salen.length ? "Los demás" : "", filas: embalar(deAyer.filter((p) => !saleHoy(p))) },
-  ]);
+  const cuando = fecha === hoyIso ? "hoy" : "el lunes";
+  // El reclamo que sale hoy va abajo con los otros reclamos: lo dice su renglón.
+  const embalar = (lista) => lista.map((p) => ({ ...filaDelPaso(p, "embalado", paraEmbalar(p)), sale: esPedidoDeReclamo(p) && saleHoy(p) ? `Sale ${cuando}` : "" }));
+  const pasoEmbalar = paso("embalar", gruposConReclamosAlFinal([
+    { id: "salen", titulo: `Salen ${cuando}`, urgente: true, filas: embalar(deAyer.filter(saleHoy)) },
+    { id: "resto", titulo: deAyer.some((p) => saleHoy(p) && !esPedidoDeReclamo(p)) ? "Los demás" : "", filas: embalar(deAyer.filter((p) => !saleHoy(p))) },
+  ]));
 
   // Interior: no va a ningún día. Primero el que hace más que espera.
   const armadoEl = (p) => espejosDelPedido(p).map((e) => diaLocalDe(e.u?.produccionArmadoFecha)).filter(Boolean).sort()[0] || "";
   const interior = vigentes.filter((p) => esEnvioInterior(p) && (esperaEmbalajeInterior(p) || pedidoEstaListo(p)) && paraEmbalar(p).length)
     .sort((a, b) => armadoEl(a).localeCompare(armadoEl(b)) || (Number(a.orden) || 0) - (Number(b.orden) || 0));
-  const pasoInterior = paso("interior", [{ id: "interior", titulo: "", filas: aplicarOrdenGuardado(interior, orden?.listas?.int_embalar).map((p) => {
+  const pasoInterior = paso("interior", [{ id: "interior", titulo: "", filas: reclamosAlFinal(aplicarOrdenGuardado(interior, orden?.listas?.int_embalar)).map((p) => {
     const desde = armadoEl(p);
     const dias = desde ? Math.round((new Date(`${hoyIso}T12:00:00`) - new Date(`${desde}T12:00:00`)) / 86400000) : null;
     return { ...filaDelPaso(p, "embalado", paraEmbalar(p)), dias };
@@ -22891,18 +22910,19 @@ function pasosDelDiaTaller({ pedidos, hoyIso, orden, copia, materiales, demorado
     .filter((x) => x.espejos.length && pedidoProcesoTaller(x.p) === "simples");
   const sumadosDe = (desde) => sumadosDelDia(orden, "simples", fecha).filter((x) => x.desde === desde).map((x) => porId.get(x.id)).filter(enFabrica);
   const esmerilados = sumadosDe("esm_cortar").filter((p) => pedidoProcesoTaller(p) === "esmerilados");
-  const pasoCortar = paso("cortar", [
-    { id: "simples", titulo: esmerilados.length ? "Simples" : "", filas: delDia.map((x) => filaDelPaso(x.p, "cortado", x.espejos)) },
+  const pasoCortar = paso("cortar", gruposConReclamosAlFinal([
+    { id: "simples", titulo: esmerilados.some((p) => !esPedidoDeReclamo(p)) ? "Simples" : "", filas: delDia.map((x) => filaDelPaso(x.p, "cortado", x.espejos)) },
     { id: "esmerilados", titulo: "Esmerilados", filas: esmerilados.map((p) => filaDelPaso(p, "cortado", espejosDelPedido(p))) },
-  ]);
+  ]));
   const vueltas = sumadosDe("esm_armar")
     .filter((p) => pestanaTaller(p) === "esm_armar" || esperaEmbalajeInterior(p) || pedidoEstaListo(p))
     .map((p) => ({ p, espejos: espejosDeLaFila(p, null, fecha) })).filter((x) => x.espejos.length);
-  const biselados = vueltas.filter((x) => pedidoProcesoTaller(x.p) === "biselados").length;
-  const pasoArmar = paso("armar", [
-    { id: "simples", titulo: vueltas.length ? "Simples" : "", filas: delDia.map((x) => filaDelPaso(x.p, "armado", x.espejos)) },
-    { id: "vueltas", titulo: !biselados ? "Volvieron de grabar" : biselados === vueltas.length ? "Biselados" : "Esmerilados y biselados", filas: vueltas.map((x) => filaDelPaso(x.p, "armado", x.espejos)) },
-  ]);
+  const conTitulo = vueltas.filter((x) => !esPedidoDeReclamo(x.p));
+  const biselados = conTitulo.filter((x) => pedidoProcesoTaller(x.p) === "biselados").length;
+  const pasoArmar = paso("armar", gruposConReclamosAlFinal([
+    { id: "simples", titulo: conTitulo.length ? "Simples" : "", filas: delDia.map((x) => filaDelPaso(x.p, "armado", x.espejos)) },
+    { id: "vueltas", titulo: !biselados ? "Volvieron de grabar" : biselados === conTitulo.length ? "Biselados" : "Esmerilados y biselados", filas: vueltas.map((x) => filaDelPaso(x.p, "armado", x.espejos)) },
+  ]));
 
   // Llevar a grabar: los jueves. Otro día, solo si quedó algo del jueves
   // pasado o si se llevaron algo hoy.
@@ -22910,7 +22930,7 @@ function pasosDelDiaTaller({ pedidos, hoyIso, orden, copia, materiales, demorado
   const fueHoy = (p) => pedidoListaFabrica(p) !== "mandar_grabar" && diaLocalDe(p.grabadoEnviadoFecha) === hoyIso;
   const aGrabar = aplicarOrdenGuardado(vigentes.filter((p) => pedidoListaFabrica(p) === "mandar_grabar" || fueHoy(p)).sort(ordenPorDefectoPlana), orden?.listas?.mandar_grabar);
   const hayGrabar = jueves === fecha || aGrabar.some((p) => fueHoy(p) || (diaLocalDe(p.produccionCortadoFecha) || String(p.fecha || "").slice(0, 10)) <= jueves);
-  const pasoGrabar = paso("grabar", [{ id: "grabar", titulo: "", filas: aGrabar.map((p) => filaDelPaso(p, "grabado", espejosDelPedido(p))) }]);
+  const pasoGrabar = paso("grabar", [{ id: "grabar", titulo: "", filas: reclamosAlFinal(aGrabar).map((p) => filaDelPaso(p, "grabado", espejosDelPedido(p))) }]);
 
   // Demorados: lo de un día que ya pasó y lo marcado a mano. Lo que hoy se sumó
   // a la lista, o ya se armó, queda a la vista como resuelto.
@@ -22949,7 +22969,7 @@ function pasosDelDiaTaller({ pedidos, hoyIso, orden, copia, materiales, demorado
     return { clave: id, pedido: p, era: dia, enLista, casillas, total: espejos.length, hechos: enLista ? espejos.length : armados, puedeSumar: !enLista && armados < espejos.length && puedeVolverAUnDia(p) };
   }).filter((f) => f.total)
     .sort((a, b) => (a.era || "9999").localeCompare(b.era || "9999") || ordenQuietoTaller(a.pedido, b.pedido));
-  const pasoDemorados = paso("demorados", [{ id: "demorados", titulo: "", filas: filasDemorados }]);
+  const pasoDemorados = paso("demorados", [{ id: "demorados", titulo: "", filas: reclamosAlFinal(filasDemorados) }]);
 
   const pasoInsumos = paso("insumos", [{ id: "insumos", titulo: "", filas: insumosDelDia(materiales, fecha).map((m) => {
     const conteo = (m.conteos || []).find((c) => c.f === hoyIso || c.f === fecha) || null;
@@ -22999,10 +23019,10 @@ function DetalleDelPaso({ fila: f, paso }) {
   // En un simple, lo escrito en «grabado» es una observación.
   const detalle = detalleFabrica(p);
   const esGrabado = pedidoProcesoTaller(p) !== "simples";
-  const chips = paso === "armar" ? [
+  const chips = [...(esPedidoDeReclamo(p) && pedidoProcesoTaller(p) === "esmerilados" && ["cortar", "armar"].includes(paso) ? ["Esmerilado"] : []), ...(paso === "armar" ? [
     ...(pedidoProcesoTaller(p) === "biselados" ? [biseladoPrearmado(p) ? "Biselado prearmado" : "Biselado"] : []),
     ...funcionesDetalladas(p).map((x) => x.t),
-  ] : paso === "cortar" && p.pulido === "Sí" ? ["Pulido"] : [];
+  ] : paso === "cortar" && p.pulido === "Sí" ? ["Pulido"] : [])];
   if (detalle && esGrabado && ["cortar", "armar", "grabar"].includes(paso)) chips.push(medidaGrabado({ grabado: detalle }));
   const avisos = paso === "demorados" ? [] : [
     ...(pedidoEstaListo(p) ? [] : cambiosParaElTaller(p)).map((t) => ({ t: `Cambió: ${t}`, cambio: true })),
@@ -23033,7 +23053,7 @@ function FilaDelPaso({ fila: f, paso, esHoy, canEdit, abierta, onAbrir, onMarcar
   const cant = (f.casillas ? f.casillas[0] : f).indices.length;
   const quien = (
     <button type="button" className="dg-fpaso-quien" onClick={onAbrir} aria-expanded={abierta} disabled={f.anulado}>
-      <small>#{p.orden}{!deReclamo && <EtiquetaPrioridad pedido={p} />}</small>{p.cliente || "Sin nombre"}
+      <small>#{p.orden}{!deReclamo && <EtiquetaPrioridad pedido={p} />}{f.sale && <span className="dg-pedido-flag">{f.sale.toUpperCase()}</span>}</small>{p.cliente || "Sin nombre"}
     </button>
   );
   const que = <DetalleDelPaso fila={f} paso={paso} />;
@@ -23545,6 +23565,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
   // Urgentes / reclamos primero (sort estable: mantiene el orden entre los del mismo nivel).
   // (En demorados manda cuánto hace que está frenado.)
   if (filtroEstado !== "demorados" && filtroEstado !== "historial" && !(filtroEstado === "activos" && lista !== "simples")) visibles = [...visibles].sort((a, b) => (esUrgente(b) ? 1 : 0) - (esUrgente(a) ? 1 : 0));
+  if (filtroEstado !== "historial") visibles = reclamosAlFinal(visibles);
 
   // En qué día de Pedidos Simples se sumó cada espejo de otra lista (hoy o después).
   const enDiaSumado = new Map();
@@ -23570,11 +23591,13 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     const idsDem = new Set(demorados.map((p) => p.id));
     const ids = lista_.map((p) => p.id);
     const nDem = lista_.filter((p) => idsDem.has(p.id)).length;
+    const hayReclamos = lista_.some(esPedidoDeReclamo);
+    const cambiaDeTanda = (p, otro) => !otro || esPedidoDeReclamo(p) !== esPedidoDeReclamo(otro);
     return [
       lista_.length > 0 && (
         <div className="dg-plana-aviso" key="plana-aviso">
           <AlertTriangle size={14} aria-hidden="true" />
-          <span>Están todos juntos{nDem ? `, también los ${nDem} demorado${nDem === 1 ? "" : "s"}` : ""}. <b>Prioridad de arriba para abajo: los más viejos van primero.</b>{puedeOrdenar && !busqueda.trim() ? " Con las flechas cambiás el orden." : ""}</span>
+          <span>Están todos juntos{nDem ? `, también los ${nDem} demorado${nDem === 1 ? "" : "s"}` : ""}. <b>Prioridad de arriba para abajo: los más viejos van primero{hayReclamos ? " y los reclamos, al final" : ""}.</b>{puedeOrdenar && !busqueda.trim() ? " Con las flechas cambiás el orden." : ""}</span>
         </div>
       ),
       ...lista_.map((p, i) => (
@@ -23596,8 +23619,8 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
             )}
             {puedeOrdenar && !busqueda.trim() && (
               <span className="dg-plana-flechas">
-                <button type="button" className="dg-icon-btn" disabled={i === 0} onClick={() => moverEnLista(ids, p.id, -1)} aria-label="Subir"><ChevronUp size={15} /></button>
-                <button type="button" className="dg-icon-btn" disabled={i === lista_.length - 1} onClick={() => moverEnLista(ids, p.id, 1)} aria-label="Bajar"><ChevronDown size={15} /></button>
+                <button type="button" className="dg-icon-btn" disabled={cambiaDeTanda(p, lista_[i - 1])} onClick={() => moverEnLista(ids, p.id, -1)} aria-label="Subir"><ChevronUp size={15} /></button>
+                <button type="button" className="dg-icon-btn" disabled={cambiaDeTanda(p, lista_[i + 1])} onClick={() => moverEnLista(ids, p.id, 1)} aria-label="Bajar"><ChevronDown size={15} /></button>
               </span>
             )}
           </div>
@@ -24049,8 +24072,12 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     );
   };
 
-  // Las tarjetas de los demorados, divididas por tipo de entrega.
-  const tarjetasDemoradas = (lista) => demoradosPorEntrega(lista).map((g) => (
+  // Las tarjetas de los demorados, divididas por tipo de entrega, y los
+  // reclamos al final.
+  const tarjetasDemoradas = (lista) => [
+    ...demoradosPorEntrega(lista.filter((p) => !esPedidoDeReclamo(p))),
+    { id: "reclamos", label: "Reclamos", items: lista.filter(esPedidoDeReclamo) },
+  ].filter((g) => g.items.length).map((g) => (
     <div className={`dg-demorados-entrega dg-demorados-${g.id}`} key={`dem-${g.id}`}>
       <div className="dg-demorados-entrega-tit">
         <span>{g.label}</span>
@@ -24263,7 +24290,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
 
   const hojaDeHoy = (id) => {
     const d = diaDeHoyDelPlan(planTaller(pedidos, hoyTaller, id));
-    return <HojaListaDelDia items={d?.items || []} fecha={d?.fecha || primerDiaTaller(hoyTaller)} />;
+    return <HojaListaDelDia items={reclamosAlFinal(d?.items)} fecha={d?.fecha || primerDiaTaller(hoyTaller)} />;
   };
   return (
     <div className={`dg-page ${enPasos || filtroEstado !== "fotos" ? "dg-pagina-fabrica" : ""}`}>
@@ -24467,10 +24494,10 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                   .map((s) => ({ ...s, pedido: pedidos.find((p) => p.id === s.id) }))
                   .filter((s) => s.pedido && s.pedido.estado !== "Cancelado" && !yaEnFilas.has(s.pedido.id) && coincide(s.pedido))
                   .map((s) => ({ pedido: s.pedido, desde: s.desde, unidades: Math.max(1, Number(s.pedido.cant) || 1), estadoQuieto: pedidoEstaListo(s.pedido) ? "hecho" : "" }));
-                const gruposTabla = [
+                const gruposTabla = gruposConReclamosAlFinal([
                   ...GRUPOS_TABLA_DIA.map((g) => ({ ...g, filas: filas.filter((x) => grupoListaArmar(x.pedido) === g.id) })),
                   ...LISTAS_PARA_SUMAR.map((desde) => ({ id: `sum-${desde}`, label: TITULO_SUMADOS[desde] || desde, filas: sumadosHoy.filter((x) => x.desde === desde) })),
-                ];
+                ]);
                 const todasLasFilas = [...filas, ...sumadosHoy];
                 if (todasLasFilas.length === 0) return null;
                 const indicesDeFila = (x) => {
@@ -24615,6 +24642,71 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                 // a uno trabado tampoco (ni sacarle lo suyo).
                 const arrastrable = puedeArrastrar && !dia.pasado && !dia.trabada;
                 const traba = trabasTaller?.[claveTraba(lista, dia.fecha)];
+                // De un día que ya pasó, lo armado que falta embalar. Los que
+                // además tienen espejos por hacer no se repiten: desde esa
+                // misma tarjeta se embalan.
+                const conTarjeta = new Set(items.map((x) => x.pedido.id));
+                const sueltos = quieta ? [] : dia.porEmbalar.filter((x) => coincide(x.pedido) && !conTarjeta.has(x.pedido.id) && !idsDemorados.has(x.pedido.id));
+                const tarjetaPorEmbalar = (x) => (
+                  <div className={`dg-dia-item dg-dia-item-embalar ${tarjetaMarcada === x.pedido.id ? "dg-tarjeta-marcada" : ""}`} id={`taller-${dia.fecha}-${x.pedido.id}`} key={x.pedido.id}>
+                    <div className="dg-dia-item-bar">
+                      <span className="dg-dia-item-tipo">Ya armado · solo falta embalarlo{x.unidades > 1 ? ` · ${x.unidades} u.` : ""}</span>
+                    </div>
+                    {cartas({ ...x, desde: 0, total: Math.max(1, Number(x.pedido.cant) || 1) }, dia.fecha)}
+                  </div>
+                );
+                const tarjetaDelDia = (x) => (
+                  <div
+                    className={`dg-dia-item ${x.clase === "simple" ? "dg-dia-item-simple" : "dg-dia-item-especial"} ${tarjetaMarcada === x.pedido.id ? "dg-tarjeta-marcada" : ""} ${x.estadoQuieto === "hecho" ? "dg-dia-item-hecho" : ""}`}
+                    id={`taller-${dia.fecha}-${x.pedido.id}`}
+                    key={x.pedido.id}
+                    draggable={arrastrable}
+                    onDragStart={arrastrable ? (e) => { e.dataTransfer.setData("text/plain", x.pedido.id); e.dataTransfer.effectAllowed = "move"; } : undefined}
+                    onDragEnd={arrastrable ? () => setDiaDestino(null) : undefined}
+                  >
+                    <div className="dg-dia-item-bar">
+                      {arrastrable && <span className="dg-dia-item-agarre" title="Arrastralo a otro día" aria-hidden="true">⠿</span>}
+                      {x.estadoQuieto === "hecho" && <span className="dg-dia-item-quieto"><Check size={11} /> {etiquetaQuietaTaller(x.pedido)}</span>}
+                      {x.estadoQuieto === "embalar" && <span className="dg-dia-item-quieto"><Package size={11} /> Armado · falta embalar</span>}
+                      <span className="dg-dia-item-tipo">{x.clase === "simple" ? "Simple" : grupoListaArmar(x.pedido) === "esmerilados_armar" ? "Esmerilado · volvió del grabado" : pedidoProcesoTaller(x.pedido) === "esmerilados" ? "Esmerilado" : "Biselado"}{x.partes > 1 ? ` · ${x.unidades} de ${x.total} u.` : x.unidades > 1 ? ` · ${x.unidades} u.` : ""}</span>
+                      {x.partes > 1 && <span className="dg-dia-item-parte">parte {x.parte} de {x.partes}{x.sigue ? ` · sigue ${nombreDiaTaller(x.sigue, hoyTaller)}` : " · última"}</span>}
+                      {x.extra
+                        ? <span className="dg-dia-item-extra" title={x.pedido.diaTallerPor ? `Lo sumó ${x.pedido.diaTallerPor}` : "Sumado a mano, arriba del cupo"}>EXTRA</span>
+                        : x.fijadoAca && <span className="dg-dia-item-fijo" title={x.pedido.diaTallerPor ? `Lo fijó ${x.pedido.diaTallerPor}` : "Fijado a mano"}>fijado</span>}
+                      {canEdit && onChangeOrdenFabrica && x.estadoQuieto === "hecho" && (
+                        <button type="button" className="dg-btn-ghost dg-mini-btn dg-dia-item-terminado" onClick={() => marcarTerminadoEnLista(dia.fecha, x.pedido)} title="Sacarlo de esta lista">
+                          <Check size={13} /> Terminado
+                        </button>
+                      )}
+                      {canEdit && !dia.trabada && (!x.estadoQuieto || x.estadoQuieto === "pendiente") && (
+                        <select className="dg-dia-item-mover" value="" onChange={(e) => { const v = e.target.value; if (v && v !== "auto" && dia.pasado) traerDemorado(x.pedido.id, v); else if (v) moverADia(x.pedido.id, v === "auto" ? "" : v); }} aria-label="Pasar a otro día">
+                          <option value="">Pasar a otro día…</option>
+                          {opcionesDias.filter((d) => d !== dia.fecha && (!estaTrabado(d) || (dia.pasado && d === primerDiaTaller(hoyTaller)))).map((d) => (<option key={d} value={d}>{nombreDiaTaller(d, hoyTaller)}</option>))}
+                          {x.pedido.diaTaller && <option value="auto">Que lo reparta la app</option>}
+                        </select>
+                      )}
+                    </div>
+                    {cartas(x, dia.fecha)}
+                  </div>
+                );
+                const tarjetaSumada = (x) => (
+                  <div className="dg-dia-item dg-dia-item-sumado" key={`sum-${x.desde}-${x.id}`}>
+                    <div className="dg-dia-item-bar">
+                      <span className="dg-dia-item-tipo">{x.desde === "esm_armar" ? (grupoListaArmar(x.pedido) === "biselados_armar" ? "Biselado · para armar" : "Esmerilado · para armar") : infoPestana(x.desde)?.label}</span>
+                      {canEdit && (pedidoEstaListo(x.pedido) || pestanaTaller(x.pedido) !== x.desde) && (
+                        <button type="button" className="dg-btn-ghost dg-mini-btn dg-dia-item-terminado" onClick={() => terminadoSumado(dia.fecha, x)} title="Sacarlo de esta lista">
+                          <Check size={13} /> Terminado
+                        </button>
+                      )}
+                      {puedeOrdenar && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => sacarSumado(dia.fecha, x.id)}>Sacar de este día</button>}
+                    </div>
+                    {tarjetasDe(x.pedido)}
+                  </div>
+                );
+                // Los reclamos de cualquiera de las listas del día, abajo de todo.
+                const deReclamo = (x) => esPedidoDeReclamo(x.pedido);
+                const delDia = quieta || items;
+                const reclamosDia = [...sueltos, ...delDia, ...sumados].filter(deReclamo).reduce((t, x) => t + (x.unidades || Math.max(1, Number(x.pedido.cant) || 1)), 0);
                 return (
                   <Fragment key={dia.fecha}>
                     {separador}
@@ -24662,61 +24754,14 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                               </div>
                             );
                           })()}
-                          {!quieta && dia.porEmbalar.length > 0 && (() => {
-                            // Los que ya tienen su tarjeta acá abajo (porque
-                            // además les faltan espejos por hacer) no se
-                            // repiten: desde esa misma tarjeta se embalan.
-                            const conTarjeta = new Set(items.map((x) => x.pedido.id));
-                            const sueltos = dia.porEmbalar.filter((x) => coincide(x.pedido) && !conTarjeta.has(x.pedido.id) && !idsDemorados.has(x.pedido.id));
-                            return (
-                              <div className="dg-embalar">
-                                <div className="dg-embalar-tit"><Package size={14} /> Falta embalar {dia.porEmbalarU} espejo{dia.porEmbalarU === 1 ? "" : "s"}</div>
-                                {sueltos.length === 0 && <div className="dg-embalar-nota">Están en las tarjetas de acá abajo.</div>}
-                                {sueltos.map((x) => (
-                                  <div className={`dg-dia-item dg-dia-item-embalar ${tarjetaMarcada === x.pedido.id ? "dg-tarjeta-marcada" : ""}`} id={`taller-${dia.fecha}-${x.pedido.id}`} key={x.pedido.id}>
-                                    <div className="dg-dia-item-bar">
-                                      <span className="dg-dia-item-tipo">Ya armado · solo falta embalarlo{x.unidades > 1 ? ` · ${x.unidades} u.` : ""}</span>
-                                    </div>
-                                    {cartas({ ...x, desde: 0, total: Math.max(1, Number(x.pedido.cant) || 1) }, dia.fecha)}
-                                  </div>
-                                ))}
-                              </div>
-                            );
-                          })()}
-                          {(quieta || items).map((x) => (
-                            <div
-                              className={`dg-dia-item ${x.clase === "simple" ? "dg-dia-item-simple" : "dg-dia-item-especial"} ${tarjetaMarcada === x.pedido.id ? "dg-tarjeta-marcada" : ""} ${x.estadoQuieto === "hecho" ? "dg-dia-item-hecho" : ""}`}
-                              id={`taller-${dia.fecha}-${x.pedido.id}`}
-                              key={x.pedido.id}
-                              draggable={arrastrable}
-                              onDragStart={arrastrable ? (e) => { e.dataTransfer.setData("text/plain", x.pedido.id); e.dataTransfer.effectAllowed = "move"; } : undefined}
-                              onDragEnd={arrastrable ? () => setDiaDestino(null) : undefined}
-                            >
-                              <div className="dg-dia-item-bar">
-                                {arrastrable && <span className="dg-dia-item-agarre" title="Arrastralo a otro día" aria-hidden="true">⠿</span>}
-                                {x.estadoQuieto === "hecho" && <span className="dg-dia-item-quieto"><Check size={11} /> {etiquetaQuietaTaller(x.pedido)}</span>}
-                                {x.estadoQuieto === "embalar" && <span className="dg-dia-item-quieto"><Package size={11} /> Armado · falta embalar</span>}
-                                <span className="dg-dia-item-tipo">{x.clase === "simple" ? "Simple" : grupoListaArmar(x.pedido) === "esmerilados_armar" ? "Esmerilado · volvió del grabado" : pedidoProcesoTaller(x.pedido) === "esmerilados" ? "Esmerilado" : "Biselado"}{x.partes > 1 ? ` · ${x.unidades} de ${x.total} u.` : x.unidades > 1 ? ` · ${x.unidades} u.` : ""}</span>
-                                {x.partes > 1 && <span className="dg-dia-item-parte">parte {x.parte} de {x.partes}{x.sigue ? ` · sigue ${nombreDiaTaller(x.sigue, hoyTaller)}` : " · última"}</span>}
-                                {x.extra
-                                  ? <span className="dg-dia-item-extra" title={x.pedido.diaTallerPor ? `Lo sumó ${x.pedido.diaTallerPor}` : "Sumado a mano, arriba del cupo"}>EXTRA</span>
-                                  : x.fijadoAca && <span className="dg-dia-item-fijo" title={x.pedido.diaTallerPor ? `Lo fijó ${x.pedido.diaTallerPor}` : "Fijado a mano"}>fijado</span>}
-                                {canEdit && onChangeOrdenFabrica && x.estadoQuieto === "hecho" && (
-                                  <button type="button" className="dg-btn-ghost dg-mini-btn dg-dia-item-terminado" onClick={() => marcarTerminadoEnLista(dia.fecha, x.pedido)} title="Sacarlo de esta lista">
-                                    <Check size={13} /> Terminado
-                                  </button>
-                                )}
-                                {canEdit && !dia.trabada && (!x.estadoQuieto || x.estadoQuieto === "pendiente") && (
-                                  <select className="dg-dia-item-mover" value="" onChange={(e) => { const v = e.target.value; if (v && v !== "auto" && dia.pasado) traerDemorado(x.pedido.id, v); else if (v) moverADia(x.pedido.id, v === "auto" ? "" : v); }} aria-label="Pasar a otro día">
-                                    <option value="">Pasar a otro día…</option>
-                                    {opcionesDias.filter((d) => d !== dia.fecha && (!estaTrabado(d) || (dia.pasado && d === primerDiaTaller(hoyTaller)))).map((d) => (<option key={d} value={d}>{nombreDiaTaller(d, hoyTaller)}</option>))}
-                                    {x.pedido.diaTaller && <option value="auto">Que lo reparta la app</option>}
-                                  </select>
-                                )}
-                              </div>
-                              {cartas(x, dia.fecha)}
+                          {!quieta && dia.porEmbalar.length > 0 && (
+                            <div className="dg-embalar">
+                              <div className="dg-embalar-tit"><Package size={14} /> Falta embalar {dia.porEmbalarU} espejo{dia.porEmbalarU === 1 ? "" : "s"}</div>
+                              {sueltos.every(deReclamo) && <div className="dg-embalar-nota">Están en las tarjetas de acá abajo.</div>}
+                              {sueltos.filter((x) => !deReclamo(x)).map(tarjetaPorEmbalar)}
                             </div>
-                          ))}
+                          )}
+                          {delDia.filter((x) => !deReclamo(x)).map(tarjetaDelDia)}
                           {puedeOrdenar && !dia.pasado && (() => {
                             const ya = new Set(sumados.map((x) => x.id));
                             const grupos = LISTAS_PARA_SUMAR.map((tab) => ({ tab, items: activos.filter((p) => pestanaTaller(p) === tab && !ya.has(p.id)).sort(ordenPorDefectoPlana) }))
@@ -24736,28 +24781,23 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                             );
                           })()}
                           {LISTAS_PARA_SUMAR.map((tab) => {
-                            const delTab = sumados.filter((x) => x.desde === tab);
+                            const delTab = sumados.filter((x) => x.desde === tab && !deReclamo(x));
                             if (!delTab.length) return null;
                             return (
                               <div className="dg-sumados" key={`sum-${tab}`} style={{ "--pc": infoPestana(tab)?.color }}>
                                 <div className="dg-sumados-tit">{TITULO_SUMADOS[tab]} <small>{delTab.length} {delTab.length === 1 ? "espejo" : "espejos"} · también siguen en su pestaña</small></div>
-                                {delTab.map((x) => (
-                                  <div className="dg-dia-item dg-dia-item-sumado" key={`sum-${tab}-${x.id}`}>
-                                    <div className="dg-dia-item-bar">
-                                      <span className="dg-dia-item-tipo">{tab === "esm_armar" ? (grupoListaArmar(x.pedido) === "biselados_armar" ? "Biselado · para armar" : "Esmerilado · para armar") : infoPestana(tab)?.label}</span>
-                                      {canEdit && (pedidoEstaListo(x.pedido) || pestanaTaller(x.pedido) !== x.desde) && (
-                                        <button type="button" className="dg-btn-ghost dg-mini-btn dg-dia-item-terminado" onClick={() => terminadoSumado(dia.fecha, x)} title="Sacarlo de esta lista">
-                                          <Check size={13} /> Terminado
-                                        </button>
-                                      )}
-                                      {puedeOrdenar && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => sacarSumado(dia.fecha, x.id)}>Sacar de este día</button>}
-                                    </div>
-                                    {tarjetasDe(x.pedido)}
-                                  </div>
-                                ))}
+                                {delTab.map(tarjetaSumada)}
                               </div>
                             );
                           })}
+                          {reclamosDia > 0 && (
+                            <div className="dg-dia-reclamos">
+                              <div className="dg-sumados-tit">Reclamos <small>{reclamosDia} {reclamosDia === 1 ? "espejo" : "espejos"}</small></div>
+                              {sueltos.filter(deReclamo).map(tarjetaPorEmbalar)}
+                              {delDia.filter(deReclamo).map(tarjetaDelDia)}
+                              {sumados.filter(deReclamo).map(tarjetaSumada)}
+                            </div>
+                          )}
                           {sacadosDia.length > 0 && (
                             <details className="dg-dia-hechos dg-dia-sacados">
                               <summary><Check size={13} /> Terminados, sacados de la lista ({sacadosDia.length})</summary>
@@ -30447,6 +30487,7 @@ function Style() {
       .dg-dia-taller-sumados-chip { padding:1px 8px; border-radius:999px; font-size:11px; font-weight:700; background:color-mix(in srgb, var(--dg-interior) 20%, transparent); color:var(--dg-text); }
       .dg-sumados { margin:14px 0 6px; padding:10px 10px 4px; border-radius:var(--dg-r-tarjeta); border:1px solid color-mix(in srgb, var(--pc) 45%, transparent); background:color-mix(in srgb, var(--pc) 8%, transparent); }
       .dg-sumados-tit { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; margin-bottom:8px; font-size:13px; font-weight:800; letter-spacing:.3px; text-transform:uppercase; color:color-mix(in srgb, var(--pc) 65%, var(--dg-text)); }
+      .dg-dia-reclamos { --pc:var(--dg-text); margin:14px 0 6px; padding-top:12px; border-top:1px solid rgba(var(--dg-line-rgb),.16); }
       .dg-sumados-tit small { text-transform:none; letter-spacing:0; font-weight:500; color:var(--dg-text-dim); }
       .dg-sumar-otra select { border-color:color-mix(in srgb, var(--dg-interior) 50%, transparent); }
       .dg-dia-item-hecho { opacity:.72; }
