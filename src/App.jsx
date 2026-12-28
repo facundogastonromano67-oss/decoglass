@@ -1288,12 +1288,12 @@ const SECTOR_SUBPAGES = {
     { id: "vendedores", label: "Ventas por vendedor" },
     { id: "fletes", label: "Fletes" },
     { id: "sueldos", label: "Sueldos" },
+    { id: "numeros", label: "Números" },
   ],
   fabrica: [
     { id: "pedidos", label: "Pedidos de fábrica" },
     { id: "corte", label: "Optimizador de corte" },
     { id: "registro", label: "Registro del día", soloAdmin: true },
-    { id: "numeros", label: "Números", soloAdmin: true },
     { id: "materiales", label: "Stock de materiales" },
     { id: "stock", label: "Stock de espejos" },
   ],
@@ -1304,7 +1304,6 @@ const SECTOR_SUBPAGES = {
     { id: "retiros", label: "Retiros en el local" },
     { id: "meli", label: "Mercado Libre" },
     { id: "historial", label: "Historial de envíos" },
-    { id: "numeros", label: "Números" },
     { id: "facturas", label: "Facturas pendientes" },
     { id: "guia", label: "Guía y tareas" },
   ],
@@ -9925,144 +9924,141 @@ function produccionSemanalTaller(pedidos, hoyIso, cuantas = 8) {
 }
 
 /* ===========================================================================
-   NÚMEROS DE FÁBRICA
-   Solo lectura. No guarda nada nuevo: lee las fechas que la app viene
-   anotando desde hace meses en cada paso de producción y que hasta ahora no
-   se miraban en ningún lado.
-   OJO: un pedido puede traer varios espejos (cant), así que TODO se cuenta en
-   espejos, no en renglones.
+   NÚMEROS (28/12/2026)
+   Una sola pantalla, en Administración, para el taller y PostVenta. Facundo:
+   «no lo miro porque no es claro, tienen que estar divididos por mes y semana,
+   no me puede mandar todo junto» y «la app no distingue un pedido de reclamo
+   de un pedido normal». Un renglón por mes o por semana y los reclamos en sus
+   columnas, nunca sumados a los pedidos normales. El detalle se abre al tocar
+   el renglón. Solo lee: no guarda nada.
+   OJO: un pedido puede traer varios espejos (cant); se cuentan los espejos.
    =========================================================================== */
-// Los saltos entre etapas, para ver dónde se queda parado el espejo.
-const ETAPAS_FABRICA = [
-  { de: "pedidoVerificadoFecha", a: "produccionCortadoFecha", label: "Verificado → Cortado" },
-  { de: "produccionCortadoFecha", a: "grabadoEnviadoFecha", label: "Cortado → Mandado a grabar" },
-  { de: "grabadoEnviadoFecha", a: "grabadoRegresoFecha", label: "En el grabador", afuera: true },
-  { de: "produccionCortadoFecha", a: "biseladoPedidoFecha", label: "Cortado → Pedido el biselado" },
-  { de: "biseladoPedidoFecha", a: "biseladoRegresoFecha", label: "En la biseladora", afuera: true },
-  { de: "grabadoRegresoFecha", a: "produccionArmadoFecha", label: "Volvió del grabador → Armado" },
-  { de: "biseladoRegresoFecha", a: "produccionArmadoFecha", label: "Volvió de la biseladora → Armado" },
-  // Este salto SOLO para los espejos que nunca salieron del taller. Si no, se
-  // comería adentro los días que el espejo estuvo en el grabador o en la
-  // biseladora, y taparía justo el lugar donde se traba.
-  { de: "produccionCortadoFecha", a: "produccionArmadoFecha", label: "Cortado → Armado", soloSinSalir: true },
-  { de: "produccionArmadoFecha", a: "produccionEmbaladoFecha", label: "Armado → Embalado" },
-  { de: "produccionEmbaladoFecha", a: "entregadoFecha", label: "Embalado → Entregado" },
-];
-
-// Días entre dos fechas, redondeando a días enteros. Aguanta las dos formas
-// que conviven en la base: "2026-09-10" y la marca de tiempo completa.
+// El día, con las dos formas que conviven en la base: «2026-09-10» y la marca
+// completa. El día solo no pasa por new Date: acá daría el día anterior.
+function diaDeFecha(f) {
+  const t = String(f || "");
+  const d = t.length > 10 ? diaLocalDe(t) : t;
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : "";
+}
+// Días entre dos fechas; null si falta una o están al revés.
 function diasEntreDias(desde, hasta) {
-  const a = diaLocalDe(desde) || String(desde || "").slice(0, 10);
-  const b = diaLocalDe(hasta) || String(hasta || "").slice(0, 10);
-  const bien = (x) => /^\d{4}-\d{2}-\d{2}$/.test(x);
-  if (!bien(a) || !bien(b)) return null;
+  const a = diaDeFecha(desde), b = diaDeFecha(hasta);
+  if (!a || !b) return null;
   const d = Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000);
   return d >= 0 ? d : null;
 }
-const promedioDeDias = (lista) => (lista.length ? Math.round((lista.reduce((t, x) => t + x, 0) / lista.length) * 10) / 10 : null);
+// «Lo normal»: la mitad tardó eso o menos. Con el promedio, un solo pedido de
+// 119 días hacía parecer que todos tardaban el doble.
+const loNormal = (dias) => (dias.length ? [...dias].sort((a, b) => a - b)[Math.ceil(dias.length / 2) - 1] : null);
+// El día en que quedó hecho cada espejo del pedido. Si lo dio por listo Ventas,
+// cuenta cuando el taller lo había empezado; uno importado o de stock, no.
+function diasDeHecho(p) {
+  const cuantos = Math.max(1, Number(p?.cant) || 1), unidades = unidadesDePedido(p);
+  const suyos = (esPedidoMultiUnidad(p)
+    ? unidades.filter((u) => u.etapa === "embalado").map((u) => diaDeFecha(u.produccionEmbaladoFecha))
+    : Array(cuantos).fill(diaDeFecha(p?.produccionEmbaladoFecha))).filter(Boolean);
+  if (suyos.length === cuantos || !pedidoEstaListo(p)) return suyos;
+  const empezado = suyos.length > 0 || [p, ...unidades].some((x) => x.produccionCortadoFecha || x.produccionArmadoFecha);
+  const listo = empezado ? diaDeFecha(p.produccionListaFecha || p.produccionEmbaladoFecha) : "";
+  return listo ? [...suyos, ...Array(cuantos - suyos.length).fill(listo)] : suyos;
+}
+// El que se despacha al interior sale ese día.
+const diaDeEntrega = (p) => diaDeFecha(p?.entregadoFecha) || diaDeFecha(p?.despachadoFecha);
 
-function numerosFabrica(pedidos, desde, hasta) {
-  const dentro = (iso) => {
-    const d = diaLocalDe(iso) || String(iso || "").slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= desde && d <= hasta;
+// Un período se nombra «2026-12» (el mes) o con el lunes de la semana.
+const claveDePeriodo = (dia, tipo) => (tipo === "mes" ? dia.slice(0, 7) : lunesDeLaSemana(dia));
+function rangoDelPeriodo(clave, tipo) {
+  const desde = tipo === "mes" ? `${clave}-01` : clave;
+  const [y, m, d] = desde.split("-").map(Number);
+  return { desde, hasta: isoLocal(tipo === "mes" ? new Date(y, m, 0) : new Date(y, m - 1, d + 6)) };
+}
+function periodoPrevio(clave, tipo) {
+  const [y, m, d] = rangoDelPeriodo(clave, tipo).desde.split("-").map(Number);
+  return claveDePeriodo(isoLocal(new Date(y, m - 1, d - 1)), tipo);
+}
+const CUENTAS_EN_CERO = { vendidos: 0, hechos: 0, entregados: 0, nuevos: 0, rehechos: 0 };
+// Los cinco números de cada renglón: clave → cuentas.
+function cuentasPorPeriodo(pedidos, reclamos, tipo) {
+  const por = new Map();
+  const sumar = (dia, campo, n = 1) => {
+    if (!dia) return;
+    const k = claveDePeriodo(dia, tipo);
+    if (!por.has(k)) por.set(k, { ...CUENTAS_EN_CERO });
+    por.get(k)[campo] += n;
   };
-  const vivos = (pedidos || []).filter((p) => p && p.estado !== "Cancelado");
-  const cuantos = (p) => Math.max(1, Number(p.cant) || 1);
-
-  let terminados = 0, entregados = 0, rehechos = 0;
-  const diasFabrica = [], diasTotales = [];
-  const motivos = new Map();
-  const personas = new Map();
-  const saltos = ETAPAS_FABRICA.map(() => []);
-  // Se agrupa sin mirar mayusculas: en la base conviven "Facundo" y
-  // "facundo", y si no, la misma persona aparece dos veces partida al medio.
-  // Se muestra con la forma mas linda que se haya escrito (la que tiene mayuscula).
-  const sumarPersona = (nombre, campo, n) => {
-    const quien = String(nombre || "").trim();
-    if (!quien) return;
-    const clave = quien.toLowerCase();
-    if (!personas.has(clave)) personas.set(clave, { nombre: quien, armados: 0, embalados: 0 });
-    const fila = personas.get(clave);
-    if (quien[0] === quien[0].toUpperCase() && fila.nombre[0] !== fila.nombre[0].toUpperCase()) fila.nombre = quien;
-    fila[campo] += n;
-  };
-  const sumarMotivo = (texto, n) => {
-    const m = String(texto || "").trim() || "Sin motivo anotado";
-    motivos.set(m, (motivos.get(m) || 0) + n);
-  };
-
-  vivos.forEach((p) => {
-    const n = cuantos(p);
-    const termino = p.produccionListaFecha || p.produccionEmbaladoFecha;
-
-    if (termino && dentro(termino)) {
-      terminados += n;
-      const d = diasEntreDias(p.pedidoVerificadoFecha || p.fecha, termino);
-      if (d !== null) diasFabrica.push(d);
-      sumarPersona(p.produccionArmadoPor, "armados", n);
-      sumarPersona(p.produccionEmbaladoPor, "embalados", n);
-
-      // Los rehechos no tienen fecha propia: se cuentan con el espejo que los
-      // sufrió, en el período en que ese espejo salió terminado.
-      const aNivelPedido = Number(p.cantidadReprocesos) || 0;
-      if (aNivelPedido > 0) { rehechos += aNivelPedido; sumarMotivo(p.motivoReproceso, aNivelPedido); }
-      if (Array.isArray(p.unidades)) {
-        p.unidades.forEach((u) => {
-          const k = Number(u?.reprocesos) || 0;
-          if (k > 0) { rehechos += k; sumarMotivo(u.motivoReproceso, k); }
-        });
-      }
-    }
-
-    if (p.entregadoFecha && dentro(p.entregadoFecha)) {
-      entregados += n;
-      const d = diasEntreDias(p.fecha, p.entregadoFecha);
-      if (d !== null) diasTotales.push(d);
-    }
-
-    ETAPAS_FABRICA.forEach((et, i) => {
-      if (et.soloSinSalir && (p.grabadoEnviadoFecha || p.biseladoPedidoFecha)) return;
-      if (!dentro(p[et.a])) return;
-      const d = diasEntreDias(p[et.de], p[et.a]);
-      if (d !== null) saltos[i].push(d);
-    });
+  (pedidos || []).forEach((p) => {
+    if (!p || p.estado === "Cancelado") return;
+    const n = Math.max(1, Number(p.cant) || 1), deReclamo = esPedidoDeReclamo(p);
+    if (!deReclamo) { sumar(diaDeFecha(p.fecha), "vendidos", n); sumar(diaDeEntrega(p), "entregados", n); }
+    diasDeHecho(p).forEach((d) => sumar(d, deReclamo ? "rehechos" : "hechos"));
   });
-
-  return {
-    desde, hasta, terminados, entregados, rehechos,
-    scrap: terminados > 0 ? Math.round((rehechos / terminados) * 1000) / 10 : null,
-    diasFabrica: { promedio: promedioDeDias(diasFabrica), peor: diasFabrica.length ? Math.max(...diasFabrica) : null, n: diasFabrica.length },
-    diasTotales: { promedio: promedioDeDias(diasTotales), peor: diasTotales.length ? Math.max(...diasTotales) : null, n: diasTotales.length },
-    motivos: [...motivos.entries()].map(([motivo, n]) => ({ motivo, n })).sort((a, b) => b.n - a.n),
-    personas: [...personas.values()].sort((a, b) => (b.armados + b.embalados) - (a.armados + a.embalados)),
-    etapas: ETAPAS_FABRICA.map((et, i) => ({ label: et.label, afuera: !!et.afuera, promedio: promedioDeDias(saltos[i]), n: saltos[i].length }))
-      .filter((x) => x.n > 0).sort((a, b) => (b.promedio || 0) - (a.promedio || 0)),
-  };
+  (reclamos || []).forEach((r) => sumar(diaDeFecha(r?.fecha), "nuevos"));
+  return por;
 }
-
-// Los períodos que se pueden elegir, y el período anterior para comparar.
-const PERIODOS_FABRICA = [
-  { id: "mes", label: "Este mes" },
-  { id: "mes_pasado", label: "Mes pasado" },
-  { id: "90", label: "Últimos 90 días" },
-  { id: "anio", label: "Este año" },
-];
-function rangoPeriodo(id, hoyIso) {
-  const [y, m, d] = hoyIso.split("-").map(Number);
-  const arma = (yy, mm, dd) => `${yy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
-  if (id === "mes_pasado") {
-    const mm = m === 1 ? 12 : m - 1, yy = m === 1 ? y - 1 : y;
-    return { desde: arma(yy, mm, 1), hasta: arma(yy, mm, new Date(yy, mm, 0).getDate()) };
+// Del de hoy para atrás, hasta el primero con trabajo. Un hueco largo corta:
+// una fecha mal cargada de otro año no estira la tabla.
+function periodosConNumeros(cuentas, tipo, hoyIso) {
+  const hubo = (k) => { const c = cuentas.get(k); return !!c && (c.hechos > 0 || c.entregados > 0 || c.rehechos > 0); };
+  const lista = [claveDePeriodo(hoyIso, tipo)];
+  for (let vacios = 0; vacios < 6;) {
+    const k = periodoPrevio(lista[lista.length - 1], tipo);
+    vacios = hubo(k) ? 0 : vacios + 1;
+    lista.push(k);
   }
-  if (id === "90") return { desde: isoLocal(new Date(y, m - 1, d - 89)), hasta: hoyIso };
-  if (id === "anio") return { desde: arma(y, 1, 1), hasta: hoyIso };
-  return { desde: arma(y, m, 1), hasta: hoyIso };
+  while (lista.length > 1 && !hubo(lista[lista.length - 1])) lista.pop();
+  return lista;
 }
-function periodoAnterior(rango) {
-  const largo = (diasEntreDias(rango.desde, rango.hasta) || 0) + 1;
-  const fin = new Date(new Date(rango.desde + "T12:00:00").getTime() - 86400000);
-  const ini = new Date(fin.getTime() - (largo - 1) * 86400000);
-  return { desde: isoLocal(ini), hasta: isoLocal(fin) };
+// Qué espera cada espejo, en el orden en que pasa. El tramo de armar no se come
+// los días de afuera: arranca cuando volvió del grabador o de la biseladora.
+const ESPERAS_DEL_ESPEJO = [
+  { id: "cortar", label: "Que lo corten", de: (p) => p.pedidoVerificadoFecha, a: (p) => p.produccionCortadoFecha },
+  { id: "mandar", label: "Que lo manden a grabar o biselar", de: (p) => p.produccionCortadoFecha, a: (p) => p.grabadoEnviadoFecha || p.biseladoPedidoFecha },
+  { id: "grabador", label: "Que vuelva del grabador", afuera: true, de: (p) => p.grabadoEnviadoFecha, a: (p) => p.grabadoRegresoFecha },
+  { id: "biseladora", label: "Que vuelva de la biseladora", afuera: true, de: (p) => p.biseladoPedidoFecha, a: (p) => p.biseladoRegresoFecha },
+  { id: "armar", label: "Que lo armen", de: (p) => (p.grabadoEnviadoFecha ? p.grabadoRegresoFecha : p.biseladoPedidoFecha ? p.biseladoRegresoFecha : p.produccionCortadoFecha), a: (p) => p.produccionArmadoFecha },
+  { id: "embalar", label: "Que lo embalen", de: (p) => p.produccionArmadoFecha, a: (p) => p.produccionEmbaladoFecha },
+  { id: "avisar", label: "Que le avisen al cliente", de: (p) => p.produccionListaFecha || p.produccionEmbaladoFecha, a: (p) => p.clienteAvisadoFecha },
+  { id: "entregar", label: "Que lo entreguen", de: (p) => p.clienteAvisadoFecha, a: (p) => p.entregadoFecha || p.despachadoFecha },
+];
+// Lo que se ve al abrir un renglón. Los tiempos son de pedidos normales: el de
+// reclamo pasa adelante de todos y daría una idea que no es.
+function detalleDelPeriodo(pedidos, reclamos, desde, hasta) {
+  const dentro = (d) => !!d && d >= desde && d <= hasta;
+  const tipos = TALLER_MODELOS.map((m) => ({ id: m.id, label: m.label, hechos: 0, hacer: [], cliente: [] }));
+  const esperas = ESPERAS_DEL_ESPEJO.map(() => []), porDia = {}, rehechos = [], deNuevo = [];
+  let lento = null;
+  (pedidos || []).forEach((p) => {
+    if (!p || p.estado === "Cancelado") return;
+    const dias = diasDeHecho(p), enEste = dias.filter(dentro);
+    // Un pedido de varios espejos está hecho cuando sale el último.
+    const hecho = dias.length === Math.max(1, Number(p.cant) || 1) ? dias.reduce((a, b) => (a > b ? a : b)) : "";
+    if (dentro(hecho)) {
+      [[p.cantidadReprocesos, p.motivoReproceso], ...(p.unidades || []).map((u) => [u?.reprocesos, u?.motivoReproceso])].forEach(([n, motivo]) => {
+        for (let i = 0; i < (Number(n) || 0); i++) deNuevo.push(String(motivo || "").trim() || "sin motivo anotado");
+      });
+    }
+    if (esPedidoDeReclamo(p)) { if (enEste.length) rehechos.push(p.orden); return; }
+    const t = tipos.find((x) => x.id === pedidoProcesoTaller(p));
+    t.hechos += enEste.length;
+    enEste.forEach((d) => { porDia[d] = (porDia[d] || 0) + 1; });
+    if (dentro(hecho)) t.hacer.push(diasEntreDias(p.pedidoVerificadoFecha || p.fecha, hecho));
+    if (dentro(diaDeEntrega(p))) {
+      const n = diasEntreDias(p.fecha, diaDeEntrega(p));
+      t.cliente.push(n);
+      if (n !== null && (!lento || n > lento.dias)) lento = { orden: p.orden, cliente: p.cliente || "", dias: n };
+    }
+    ESPERAS_DEL_ESPEJO.forEach((e, i) => { if (dentro(diaDeFecha(e.a(p)))) esperas[i].push(diasEntreDias(e.de(p), e.a(p))); });
+  });
+  const normal = (lista) => loNormal(lista.filter((n) => n !== null));
+  const nuevos = (reclamos || []).filter((r) => dentro(diaDeFecha(r?.fecha))).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+  const cerrados = (reclamos || []).filter((r) => r && reclamoFinalizado(r) && dentro(diaDeFecha(r.finalizadoFecha)));
+  return {
+    porDia, lento, rehechos: [...new Set(rehechos)], deNuevo, nuevos, cerrados: cerrados.length,
+    tipos: tipos.map((t) => ({ id: t.id, label: t.label, hechos: t.hechos, hacer: normal(t.hacer), cliente: normal(t.cliente) })).filter((t) => t.hechos || t.hacer !== null || t.cliente !== null),
+    esperas: ESPERAS_DEL_ESPEJO.map((e, i) => ({ id: e.id, label: e.label, afuera: !!e.afuera, dias: normal(esperas[i]) })).filter((e) => e.dias !== null),
+    diasCierre: normal(cerrados.map((r) => diasEntreDias(r.fecha, r.finalizadoFecha))),
+    costo: nuevos.reduce((t, r) => t + costoDeReclamo(r, pedidos), 0),
+  };
 }
 
 /* ===========================================================================
@@ -18430,28 +18426,6 @@ function costoDeReclamo(r, pedidos) {
   const c = r?.costos || {};
   return COSTOS_RECLAMO.reduce((t, x) => t + Math.max(0, Number(c[x.id]) || 0), 0) + beneficioDeReclamo(r, pedidos);
 }
-// Los números de los reclamos de un período: por origen, por flete, por tipo
-// de espejo y cuánto costaron.
-function numerosDeReclamos(lista, pedidos) {
-  const contar = (fn) => {
-    const m = new Map();
-    lista.forEach((r) => { const k = fn(r); if (k) m.set(k, (m.get(k) || 0) + 1); });
-    return [...m.entries()].map(([label, n]) => ({ label, n })).sort((a, b) => b.n - a.n);
-  };
-  const porId = new Map((pedidos || []).map((p) => [p.id, p]));
-  return {
-    porOrigen: contar((r) => origenDeReclamo(r)?.label || "Sin origen cargado"),
-    porFlete: contar((r) => (r.origen === "transporte" ? (String(r.fleteOrigen || "").trim() || "Sin flete cargado") : "")),
-    porTipoEspejo: contar((r) => {
-      const p = porId.get(r.pedidoOrigenId);
-      if (!p) return "";
-      return (TALLER_MODELOS.find((m) => m.id === pedidoProcesoTaller(p)) || {}).label || "";
-    }),
-    costo: lista.reduce((t, r) => t + costoDeReclamo(r, pedidos), 0),
-    conCosto: lista.filter((r) => costoDeReclamo(r, pedidos) > 0).length,
-  };
-}
-
 // Los flujos que necesitan la dirección del cliente.
 function reclamoNecesitaDireccion(r) {
   return ["taller_retiro", "domicilio"].includes(flujoDeReclamo(r));
@@ -20335,27 +20309,6 @@ function MultiPasoControl({ max, pasado, onMarcar }) {
   );
 }
 
-// Una caja con un número grande y, abajo, cuánto cambió contra el período
-// anterior. Para los días y el scrap, bajar es mejor.
-function CajaNumero({ titulo, valor, unidad, pie, antes, mejorSiBaja }) {
-  const hayComparacion = valor !== null && valor !== undefined && antes !== null && antes !== undefined && antes !== 0;
-  const delta = hayComparacion ? Math.round(((valor - antes) / antes) * 100) : null;
-  const bueno = delta === null || delta === 0 ? null : (mejorSiBaja ? delta < 0 : delta > 0);
-  const Flecha = !delta ? null : (delta > 0 ? TrendingUp : TrendingDown);
-  return (
-    <div className="dg-num-caja">
-      <span className="dg-num-tit">{titulo}</span>
-      <strong>{valor === null || valor === undefined ? "—" : valor}{unidad ? <small>{unidad}</small> : null}</strong>
-      <div className="dg-num-pie">
-        {Flecha && <span className={bueno ? "dg-num-bien" : "dg-num-mal"}><Flecha size={12} /> {Math.abs(delta)}%</span>}
-        {pie ? <span>{pie}</span> : null}
-      </div>
-    </div>
-  );
-}
-
-// Los números de fábrica. Esta pantalla SOLO MIRA: no guarda ni cambia nada.
-// Todo sale de fechas que la app ya venía anotando en cada paso.
 /* ===========================================================================
    OPTIMIZADOR DE CORTE — la pantalla (rehecha el 26/12/2026)
    Una tarjeta por hoja: el dibujo con las tiras numeradas en el orden en que
@@ -21003,95 +20956,6 @@ function OptimizadorCortePanel({ pedidos, onChange, session, onRegistrar, ordenF
       )}
     </div>
   );
-}
-
-/* ===========================================================================
-   LOS NÚMEROS DE POSTVENTA
-   Los tres números que pide el manual (pedidos cargados, reclamos nuevos y
-   saldo sin cobrar) más lo que el sector no tenía medido: cuánto tarda un
-   espejo desde que fábrica lo deja listo hasta que el cliente lo tiene, y en
-   qué tramo de ese camino se pierde el tiempo.
-   =========================================================================== */
-// Los tramos del camino de un espejo terminado hasta la casa del cliente.
-const ETAPAS_POSTVENTA = [
-  { label: "De listo a avisarle al cliente", desde: "produccionListaFecha", hasta: "clienteAvisadoFecha" },
-  { label: "De avisarle a confirmar el envío", desde: "clienteAvisadoFecha", hasta: "envioConfirmadoFecha" },
-  { label: "De confirmar el envío a entregarlo", desde: "envioConfirmadoFecha", hasta: "entregadoFecha" },
-];
-
-function numerosPostventa(pedidos, reclamos, desde, hasta) {
-  const dentro = (iso) => {
-    const d = diaLocalDe(iso) || String(iso || "").slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= desde && d <= hasta;
-  };
-  const vivos = (pedidos || []).filter((p) => p && p.estado !== "Cancelado");
-  const cuantos = (p) => Math.max(1, Number(p.cant) || 1);
-
-  let entregados = 0, cargados = 0, sinFacturarDelPeriodo = 0;
-  const diasListoAEntregado = [];
-  const saltos = ETAPAS_POSTVENTA.map(() => []);
-
-  vivos.forEach((p) => {
-    const n = cuantos(p);
-    if (dentro(p.fecha)) cargados += n;
-    if (!p.entregadoFecha || !dentro(p.entregadoFecha)) return;
-    entregados += n;
-    if (!pedidoFacturadoOEfectivo(p)) sinFacturarDelPeriodo += n;
-    const total = diasEntreDias(p.produccionListaFecha, p.entregadoFecha);
-    if (total !== null) diasListoAEntregado.push(total);
-    ETAPAS_POSTVENTA.forEach((e, i) => {
-      const d = diasEntreDias(p[e.desde], p[e.hasta]);
-      if (d !== null) saltos[i].push(d);
-    });
-  });
-
-  // Los reclamos se cuentan por el día en que se cargaron.
-  const delPeriodo = (reclamos || []).filter((r) => dentro(r.fecha));
-  const cerradosEnElPeriodo = (reclamos || []).filter((r) => reclamoFinalizado(r) && dentro(r.finalizadoFecha));
-  const diasCierre = [];
-  cerradosEnElPeriodo.forEach((r) => {
-    const d = diasEntreDias(r.fecha, r.finalizadoFecha);
-    if (d !== null) diasCierre.push(d);
-  });
-  const porTipo = new Map();
-  delPeriodo.forEach((r) => {
-    const t = String(r.tipo || "").trim() || "Sin tipo";
-    porTipo.set(t, (porTipo.get(t) || 0) + 1);
-  });
-
-  return {
-    entregados, cargados,
-    sinFacturarDelPeriodo,
-    diasListoAEntregado: {
-      promedio: promedioDeDias(diasListoAEntregado),
-      peor: diasListoAEntregado.length ? Math.max(...diasListoAEntregado) : null,
-    },
-    etapas: ETAPAS_POSTVENTA.map((e, i) => ({ label: e.label, promedio: promedioDeDias(saltos[i]), n: saltos[i].length }))
-      .filter((e) => e.n > 0),
-    reclamosNuevos: delPeriodo.length,
-    reclamosCerrados: cerradosEnElPeriodo.length,
-    diasCierre: { promedio: promedioDeDias(diasCierre), peor: diasCierre.length ? Math.max(...diasCierre) : null },
-    // Cuántos reclamos por cada 100 espejos entregados. Es el número que dice
-    // si lo que sale del taller está saliendo bien.
-    tasaReclamo: entregados > 0 ? Math.round((delPeriodo.length / entregados) * 1000) / 10 : null,
-    tipos: [...porTipo.entries()].map(([tipo, n]) => ({ tipo, n })).sort((a, b) => b.n - a.n),
-    reclamos: numerosDeReclamos(delPeriodo, pedidos),
-  };
-}
-
-// Lo que está pasando AHORA, que no depende del período elegido.
-function pendientesPostventaHoy(pedidos, reclamos) {
-  const vivos = (pedidos || []).filter((p) => p && p.estado !== "Cancelado");
-  const conSaldo = vivos.filter((p) => pendienteDeCobrarPedido(p) > 0);
-  const entregadoSinFactura = vivos.filter((p) => (p.estado === "Entregado" || p.estado === "Despachado") && !pedidoFacturadoOEfectivo(p));
-  const abiertos = (reclamos || []).filter((r) => !reclamoFinalizado(r));
-  return {
-    saldoSinCobrar: conSaldo.reduce((t, p) => t + pendienteDeCobrarPedido(p), 0),
-    pedidosDebiendo: new Set(conSaldo.map((p) => p.grupoId || p.id)).size,
-    reclamosAbiertos: abiertos.length,
-    reclamosSinSolucion: abiertos.filter((r) => !solucionDeReclamo(r) && !String(r.solucion || "").trim()).length,
-    sinFacturar: entregadoSinFactura.length,
-  };
 }
 
 /* ===========================================================================
@@ -22284,239 +22148,137 @@ function TurnosPanel({ turnos, onChange, pasos, auditoria, session, isAdmin, sec
     </div>
   );
 }
-// Origen, flete, tipo de espejo y costo de los reclamos del período.
-function ReclamosEnNumeros({ r, antes }) {
-  const tabla = (titulo, Icono, filas, pista) => {
-    if (!filas.length) return null;
-    const max = filas[0].n || 1;
-    return (
-      <div className="dg-section-card">
-        <div className="dg-section-header"><Icono size={14} /> {titulo}</div>
-        <table className="dg-num-tabla">
+// ===== La pantalla de Números =====
+const enDias = (n) => (n === null || n === undefined ? "—" : n === 0 ? "en el día" : `${n} día${n === 1 ? "" : "s"}`);
+function nombreDelPeriodo(clave, tipo, hoyIso) {
+  const actual = clave === claveDePeriodo(hoyIso, tipo);
+  if (tipo === "mes") {
+    const [nombre, anio] = nombreMesLargo(clave).split(" ");
+    return { nombre, chico: actual ? "hasta hoy" : anio !== hoyIso.slice(0, 4) ? anio : "" };
+  }
+  const { desde, hasta } = rangoDelPeriodo(clave, tipo);
+  const mes = (iso) => ANOTADOR_MESES[Number(iso.slice(5, 7)) - 1];
+  return {
+    nombre: `${Number(desde.slice(8))} al ${Number(hasta.slice(8))}`,
+    chico: actual ? "esta semana" : mes(desde) === mes(hasta) ? `de ${mes(desde)}` : `${mes(desde).slice(0, 3)} – ${mes(hasta).slice(0, 3)}`,
+  };
+}
+function estadoCortoDeReclamo(r) {
+  if (reclamoFinalizado(r)) return "Cerrado";
+  if (solucionDeReclamo(r)) return pasoActualReclamo(r).paso?.nombre || "En curso";
+  return String(r.solucion || "").trim() ? "En curso" : "Falta la solución";
+}
+function NumerosPanel({ pedidos, reclamos }) {
+  const hoy = isoLocal(new Date());
+  const [tipo, setTipo] = useState("mes");
+  const [abierto, setAbierto] = useState("");
+  const [tope, setTope] = useState(8);
+  const cuentas = useMemo(() => cuentasPorPeriodo(pedidos, reclamos, tipo), [pedidos, reclamos, tipo]);
+  const periodos = useMemo(() => periodosConNumeros(cuentas, tipo, hoy), [cuentas, tipo, hoy]);
+  const visibles = periodos.slice(0, tope);
+  const de = (k) => cuentas.get(k) || CUENTAS_EN_CERO;
+  const mayor = Math.max(1, ...visibles.flatMap((k) => [de(k).vendidos, de(k).hechos, de(k).entregados]));
+  const elegir = (t) => { setTipo(t); setAbierto(""); setTope(8); };
+  return (
+    <div className="dg-page dg-nu">
+      <div className="dg-periodo-toggle dg-nu-elegir" role="group" aria-label="Cómo dividirlos">
+        <button type="button" aria-pressed={tipo === "mes"} className={tipo === "mes" ? "dg-periodo-on" : ""} onClick={() => elegir("mes")}>Por mes</button>
+        <button type="button" aria-pressed={tipo === "semana"} className={tipo === "semana" ? "dg-periodo-on" : ""} onClick={() => elegir("semana")}>Por semana</button>
+      </div>
+      <div className="dg-section-card dg-nu-caja">
+        <table className="dg-nu-tabla">
+          <thead>
+            <tr><td /><th colSpan={3} scope="colgroup" className="dg-nu-grupo">Espejos de pedidos normales</th><th colSpan={2} scope="colgroup" className="dg-nu-grupo dg-nu-reclamos-tit">Reclamos</th></tr>
+            <tr><th scope="col">{tipo === "mes" ? "Mes" : "Semana"}</th><th scope="col">Vendidos</th><th scope="col">Hechos</th><th scope="col">Entregados</th><th scope="col" className="dg-nu-reclamos">Nuevos</th><th scope="col" className="dg-nu-reclamos">Rehechos</th></tr>
+          </thead>
           <tbody>
-            {filas.map((f) => (
-              <tr key={f.label}>
-                <td className="dg-num-etapa">{f.label}</td>
-                <td className="dg-num-barra"><span style={{ width: `${Math.round((f.n / max) * 100)}%` }} /></td>
-                <td className="dg-num-dias">{f.n}</td>
-              </tr>
-            ))}
+            {visibles.map((k) => {
+              const c = de(k), { nombre, chico } = nombreDelPeriodo(k, tipo, hoy), on = abierto === k;
+              return (
+                <Fragment key={k}>
+                  <tr className={`dg-nu-fila ${on ? "dg-nu-on" : ""}`} onClick={() => setAbierto(on ? "" : k)}>
+                    <th scope="row"><button type="button" aria-expanded={on}><ChevronRight size={17} /><span><b>{nombre}</b>{chico && <small>{chico}</small>}</span></button></th>
+                    {["vendidos", "hechos", "entregados"].map((x) => (
+                      <td key={x}><div className={`dg-nu-n ${c[x] ? "" : "dg-nu-cero"}`}><b>{c[x]}</b><span><i style={{ width: `${(c[x] / mayor) * 100}%` }} /></span></div></td>
+                    ))}
+                    {["nuevos", "rehechos"].map((x) => <td key={x} className="dg-nu-reclamos"><b className={c[x] ? "" : "dg-nu-cero"}>{c[x]}</b></td>)}
+                  </tr>
+                  {on && <tr className="dg-nu-abierta"><td colSpan={6}><DetalleDeNumeros pedidos={pedidos} reclamos={reclamos} clave={k} tipo={tipo} hoy={hoy} /></td></tr>}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
-        {pista && <p className="dg-hint" style={{ marginTop: 10 }}>{pista}</p>}
       </div>
-    );
-  };
-  const dif = r.costo - (antes?.costo || 0);
-  return (
-    <>
-      <div className="dg-section-card dg-pv-ahora">
-        <div className="dg-section-header"><CircleDollarSign size={14} /> Lo que costaron los reclamos</div>
-        <div className="dg-pv-ahora-grid">
-          <div className={r.costo > 0 ? "dg-pv-dato dg-pv-dato-ojo" : "dg-pv-dato"}>
-            <strong>{money(r.costo)}</strong>
-            <span>{r.conCosto} reclamo{r.conCosto === 1 ? "" : "s"} con costo cargado</span>
-          </div>
-          <div className="dg-pv-dato">
-            <strong>{dif === 0 ? "igual" : `${dif > 0 ? "+" : "−"}${money(Math.abs(dif))}`}</strong>
-            <span>contra el período anterior ({money(antes?.costo || 0)})</span>
-          </div>
-        </div>
-        <p className="dg-hint" style={{ marginTop: 10 }}>Suma lo que se carga en cada reclamo (espejo, viajes, repuesto, otros) más el descuento o el envío que se le regaló.</p>
-      </div>
-      {tabla("De dónde vienen los problemas", AlertTriangle, r.porOrigen, "Se elige en cada reclamo, en «Origen y costo». Es lo que dice qué hay que arreglar: el embalaje, un flete, un proveedor o cómo se cargan las ventas.")}
-      {tabla("Roturas por flete", Truck, r.porFlete, null)}
-      {tabla("Por tipo de espejo", Package, r.porTipoEspejo, "Solo los reclamos atados a su pedido.")}
-    </>
-  );
-}
-
-function NumerosPostventaPanel({ pedidos, reclamos }) {
-  const hoy = isoLocal(new Date());
-  const [periodo, setPeriodo] = useState("mes");
-  const rango = rangoPeriodo(periodo, hoy);
-  const previo = periodoAnterior(rango);
-  const n = numerosPostventa(pedidos, reclamos, rango.desde, rango.hasta);
-  const antes = numerosPostventa(pedidos, reclamos, previo.desde, previo.hasta);
-  const ahora = pendientesPostventaHoy(pedidos, reclamos);
-  const corto = (iso) => { const p = iso.split("-"); return `${Number(p[2])}/${Number(p[1])}`; };
-  const masLargo = n.etapas.length ? Math.max(...n.etapas.map((e) => e.promedio || 0)) : 0;
-  const masReclamado = n.tipos.length ? n.tipos[0].n : 0;
-  const vacio = n.entregados === 0 && n.cargados === 0 && n.reclamosNuevos === 0;
-
-  return (
-    <div className="dg-page">
-      <div className="dg-crm-filters">
-        <Filter size={14} />
-        {PERIODOS_FABRICA.map((p) => (
-          <button key={p.id} type="button" className={periodo === p.id ? "dg-btn-primary" : "dg-btn-ghost"} onClick={() => setPeriodo(p.id)}>{p.label}</button>
-        ))}
-        <span className="dg-num-rango">{corto(rango.desde)} al {corto(rango.hasta)}</span>
-        <button className="dg-btn-ghost" style={{ marginLeft: "auto" }} onClick={() => window.print()}><Printer size={14} /> Imprimir</button>
-      </div>
-
-      {/* Esto no depende del período: es cómo está la cosa ahora mismo. */}
-      <div className="dg-section-card dg-pv-ahora">
-        <div className="dg-section-header"><AlertCircle size={14} /> Ahora mismo</div>
-        <div className="dg-pv-ahora-grid">
-          <div className={ahora.saldoSinCobrar > 0 ? "dg-pv-dato dg-pv-dato-ojo" : "dg-pv-dato"}>
-            <strong>{money(ahora.saldoSinCobrar)}</strong>
-            <span>sin cobrar{ahora.pedidosDebiendo > 0 ? ` · ${ahora.pedidosDebiendo} pedido${ahora.pedidosDebiendo === 1 ? "" : "s"}` : ""}</span>
-          </div>
-          <div className={ahora.reclamosSinSolucion > 0 ? "dg-pv-dato dg-pv-dato-ojo" : "dg-pv-dato"}>
-            <strong>{ahora.reclamosAbiertos}</strong>
-            <span>reclamos abiertos{ahora.reclamosSinSolucion > 0 ? ` · ${ahora.reclamosSinSolucion} sin solución` : ""}</span>
-          </div>
-          <div className={ahora.sinFacturar > 0 ? "dg-pv-dato dg-pv-dato-ojo" : "dg-pv-dato"}>
-            <strong>{ahora.sinFacturar}</strong>
-            <span>entregados sin factura</span>
-          </div>
-        </div>
-      </div>
-
-      {vacio ? <div className="dg-empty">No hay nada cargado ni entregado en este período.</div> : (
-        <>
-          <div className="dg-num-grid">
-            <CajaNumero titulo="Pedidos cargados" valor={n.cargados} antes={antes.cargados} pie={`antes ${antes.cargados}`} />
-            <CajaNumero titulo="Espejos entregados" valor={n.entregados} antes={antes.entregados} pie={`antes ${antes.entregados}`} />
-            <CajaNumero titulo="De listo a entregado" valor={n.diasListoAEntregado.promedio} unidad=" d" mejorSiBaja
-              antes={antes.diasListoAEntregado.promedio}
-              pie={n.diasListoAEntregado.peor !== null ? `el peor tardó ${n.diasListoAEntregado.peor}` : ""} />
-            <CajaNumero titulo="Reclamos nuevos" valor={n.reclamosNuevos} antes={antes.reclamosNuevos} mejorSiBaja
-              pie={n.tasaReclamo === null ? "" : `${n.tasaReclamo} cada 100 entregados`} />
-            <CajaNumero titulo="Días en cerrar un reclamo" valor={n.diasCierre.promedio} unidad=" d" mejorSiBaja
-              antes={antes.diasCierre.promedio}
-              pie={n.reclamosCerrados > 0 ? `${n.reclamosCerrados} cerrado${n.reclamosCerrados === 1 ? "" : "s"}` : "ninguno cerrado"} />
-          </div>
-
-          {n.etapas.length > 0 && (
-            <div className="dg-section-card">
-              <div className="dg-section-header"><CalendarClock size={14} /> Dónde se pierde el tiempo hasta la entrega</div>
-              <table className="dg-num-tabla">
-                <tbody>
-                  {n.etapas.map((e) => (
-                    <tr key={e.label}>
-                      <td className="dg-num-etapa">{e.label}</td>
-                      <td className="dg-num-barra"><span style={{ width: `${masLargo > 0 ? Math.round(((e.promedio || 0) / masLargo) * 100) : 0}%` }} /></td>
-                      <td className="dg-num-dias">{e.promedio} d</td>
-                      <td className="dg-num-n">{e.n} esp.</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {n.tipos.length > 0 && (
-            <div className="dg-section-card">
-              <div className="dg-section-header"><AlertTriangle size={14} /> Por qué reclaman</div>
-              <table className="dg-num-tabla">
-                <tbody>
-                  {n.tipos.map((t) => (
-                    <tr key={t.tipo}>
-                      <td className="dg-num-etapa">{t.tipo}</td>
-                      <td className="dg-num-barra"><span style={{ width: `${masReclamado > 0 ? Math.round((t.n / masReclamado) * 100) : 0}%` }} /></td>
-                      <td className="dg-num-dias">{t.n}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p className="dg-hint" style={{ marginTop: 10 }}>
-                Esto solo sirve si el tipo está bien elegido al cargar el reclamo. Si la mayoría dice «Otro», no se puede arreglar nada con este cuadro.
-              </p>
-            </div>
-          )}
-
-          {n.reclamosNuevos > 0 && <ReclamosEnNumeros r={n.reclamos} antes={antes.reclamos} />}
-        </>
-      )}
+      {periodos.length > tope && <button type="button" className="dg-btn-ghost dg-nu-mas" onClick={() => setTope(tope + 8)}>{tipo === "mes" ? "Ver meses anteriores" : "Ver semanas anteriores"}</button>}
     </div>
   );
 }
-
-function NumerosFabricaPanel({ pedidos }) {
-  const hoy = isoLocal(new Date());
-  const [periodo, setPeriodo] = useState("90");
-  const rango = rangoPeriodo(periodo, hoy);
-  const previo = periodoAnterior(rango);
-  const n = numerosFabrica(pedidos, rango.desde, rango.hasta);
-  const antes = numerosFabrica(pedidos, previo.desde, previo.hasta);
-  const corto = (iso) => { const p = iso.split("-"); return `${Number(p[2])}/${Number(p[1])}`; };
-  const masLargo = n.etapas.length ? Math.max(...n.etapas.map((e) => e.promedio || 0)) : 0;
-  const vacio = n.terminados === 0 && n.entregados === 0 && n.etapas.length === 0;
-
+function DetalleDeNumeros({ pedidos, reclamos, clave, tipo, hoy }) {
+  const [d, antes] = useMemo(() => [clave, periodoPrevio(clave, tipo)].map((k) => {
+    const { desde, hasta } = rangoDelPeriodo(k, tipo);
+    return detalleDelPeriodo(pedidos, reclamos, desde, hasta);
+  }), [pedidos, reclamos, clave, tipo]);
+  const [y, m, dd] = rangoDelPeriodo(clave, tipo).desde.split("-").map(Number);
+  const dias = tipo === "mes" ? [] : ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((nombre, i) => ({ nombre, iso: isoLocal(new Date(y, m - 1, dd + i)) }))
+    .filter((x, i) => i < 6 || d.porDia[x.iso]);
+  const larga = Math.max(1, ...d.esperas.map((e) => e.dias));
+  // La demora que depende de nosotros; lo que está afuera va en gris.
+  const nuestras = d.esperas.filter((e) => !e.afuera), masLarga = Math.max(0, ...nuestras.map((e) => e.dias));
+  const largas = nuestras.filter((e) => e.dias === masLarga), peor = masLarga > 1 && largas.length === 1 ? largas[0].id : "";
+  const tiempo = (t, campo) => {
+    const previo = antes.tipos.find((x) => x.id === t.id)?.[campo];
+    return <td><b>{enDias(t[campo])}</b>{t[campo] !== null && previo !== null && previo !== undefined && <small>antes {previo}</small>}</td>;
+  };
   return (
-    <div className="dg-page">
-      <div className="dg-crm-filters">
-        <Filter size={14} />
-        {PERIODOS_FABRICA.map((p) => (
-          <button key={p.id} type="button" className={periodo === p.id ? "dg-btn-primary" : "dg-btn-ghost"} onClick={() => setPeriodo(p.id)}>{p.label}</button>
-        ))}
-        <span className="dg-num-rango">{corto(rango.desde)} al {corto(rango.hasta)}</span>
-        <button className="dg-btn-ghost" style={{ marginLeft: "auto" }} onClick={() => window.print()}><Printer size={14} /> Imprimir</button>
-      </div>
-
-      {vacio ? <div className="dg-empty">No hay nada terminado ni entregado en este período.</div> : (
-        <>
-          <div className="dg-num-grid">
-            <CajaNumero titulo="Espejos terminados" valor={n.terminados} antes={antes.terminados} pie={`antes ${antes.terminados}`} />
-            <CajaNumero titulo="Espejos entregados" valor={n.entregados} antes={antes.entregados} pie={`antes ${antes.entregados}`} />
-            <CajaNumero titulo="Días en fábrica" valor={n.diasFabrica.promedio} unidad=" d" mejorSiBaja
-              antes={antes.diasFabrica.promedio} pie={n.diasFabrica.peor !== null ? `el peor tardó ${n.diasFabrica.peor}` : ""} />
-            <CajaNumero titulo="Días hasta el cliente" valor={n.diasTotales.promedio} unidad=" d" mejorSiBaja
-              antes={antes.diasTotales.promedio} pie={n.diasTotales.peor !== null ? `el peor tardó ${n.diasTotales.peor}` : ""} />
-            <CajaNumero titulo="Espejos rehechos" valor={n.rehechos} antes={antes.rehechos} mejorSiBaja
-              pie={n.scrap === null ? "" : `${n.scrap}% de lo terminado`} />
-          </div>
-
-          {n.etapas.length > 0 && (
-            <div className="dg-section-card">
-              <div className="dg-section-header"><CalendarClock size={14} /> Dónde se queda parado el espejo</div>
-              <table className="dg-num-tabla">
-                <tbody>
-                  {n.etapas.map((e) => (
-                    <tr key={e.label}>
-                      <td className="dg-num-etapa">{e.label}{e.afuera && <span className="dg-num-afuera">afuera del taller</span>}</td>
-                      <td className="dg-num-barra"><span style={{ width: `${masLargo > 0 ? Math.round(((e.promedio || 0) / masLargo) * 100) : 0}%` }} className={e.afuera ? "dg-num-barra-afuera" : ""} /></td>
-                      <td className="dg-num-dias">{e.promedio} d</td>
-                      <td className="dg-num-n">{e.n} esp.</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          <div className="dg-num-dos">
-            <div className="dg-section-card">
-              <div className="dg-section-header"><RotateCcw size={14} /> Por qué se rehacen</div>
-              {n.motivos.length === 0 ? <div className="dg-empty">Ninguno rehecho en este período.</div> : (
-                <table className="dg-num-tabla">
-                  <tbody>
-                    {n.motivos.map((m) => (
-                      <tr key={m.motivo}><td>{m.motivo}</td><td className="dg-num-dias">{m.n}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-
-            <div className="dg-section-card">
-              <div className="dg-section-header"><Users size={14} /> Quién los hizo</div>
-              {n.personas.length === 0 ? <div className="dg-empty">Sin responsables anotados.</div> : (
-                <table className="dg-num-tabla">
-                  <thead><tr><th>Persona</th><th className="dg-num-dias">Armó</th><th className="dg-num-dias">Embaló</th></tr></thead>
-                  <tbody>
-                    {n.personas.map((p) => (
-                      <tr key={p.nombre}><td>{p.nombre}</td><td className="dg-num-dias">{p.armados}</td><td className="dg-num-dias">{p.embalados}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
-        </>
+    <div className="dg-nu-detalle">
+      {dias.length > 0 && (
+        <div className="dg-nu-dias" aria-label="Hechos por día">
+          {dias.map((x) => <div key={x.iso} className={x.iso === hoy ? "dg-nu-hoy" : ""}><small>{x.nombre}</small><b className={d.porDia[x.iso] ? "" : "dg-nu-cero"}>{x.iso > hoy ? "—" : d.porDia[x.iso] || 0}</b></div>)}
+        </div>
       )}
+      <section className="dg-nu-bloque">
+        <h4>Cuánto tardan</h4>
+        {d.tipos.length === 0 ? <p className="dg-nu-nada">Nada hecho ni entregado.</p> : (
+          <table className="dg-nu-tiempos">
+            <thead><tr><td /><th scope="col">En hacerlo</th><th scope="col">Hasta el cliente</th></tr></thead>
+            <tbody>{d.tipos.map((t) => <tr key={t.id}><th scope="row">{t.label}<small>{t.hechos} hecho{t.hechos === 1 ? "" : "s"}</small></th>{tiempo(t, "hacer")}{tiempo(t, "cliente")}</tr>)}</tbody>
+          </table>
+        )}
+        {d.lento && d.lento.dias > 0 && <p className="dg-nu-nota">El que más tardó: <b>#{d.lento.orden}</b> {d.lento.cliente}, {enDias(d.lento.dias)}.</p>}
+        {d.deNuevo.length > 0 && <p className="dg-nu-nota">En el taller {d.deNuevo.length === 1 ? "se rehízo 1" : `se rehicieron ${d.deNuevo.length}`} antes de salir: {[...new Set(d.deNuevo)].join(" · ")}.</p>}
+        {d.esperas.length > 0 && (
+          <>
+            <h4>Qué esperan</h4>
+            <ul className="dg-nu-esperas">
+              {d.esperas.map((e) => (
+                <li key={e.id} className={e.afuera ? "dg-nu-afuera" : e.id === peor ? "dg-nu-peor" : ""}>
+                  <span>{e.label}{e.id === peor && <em>lo que más demora</em>}</span><i><i style={{ width: `${(e.dias / larga) * 100}%` }} /></i><b>{enDias(e.dias)}</b>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
+      <section className="dg-nu-bloque dg-nu-bloque-reclamos">
+        <h4>Reclamos</h4>
+        <p className="dg-nu-resumen">
+          <span><b>{d.nuevos.length}</b> nuevo{d.nuevos.length === 1 ? "" : "s"}</span>
+          <span><b>{d.cerrados}</b> cerrado{d.cerrados === 1 ? "" : "s"}{d.diasCierre !== null ? `, en ${enDias(d.diasCierre).replace(/^en /, "")}` : ""}</span>
+          {d.costo > 0 && <span>costaron <b>{money(d.costo)}</b></span>}
+        </p>
+        {d.nuevos.length > 0 && (
+          <ul className="dg-nu-lista">
+            {d.nuevos.map((r) => (
+              <li key={r.id}>
+                <span><b>{r.ordenOrigen ? `#${r.ordenOrigen} ` : ""}{r.cliente || "Sin nombre"}</b><small>{fechaDiaCorto(diaDeFecha(r.fecha))} · {etiquetaMotivoReclamo(r)}{origenDeReclamo(r) ? ` · ${origenDeReclamo(r).label}` : ""}</small></span>
+                <em className={reclamoFinalizado(r) ? "dg-nu-cerrado" : ""}>{estadoCortoDeReclamo(r)}</em>
+              </li>
+            ))}
+          </ul>
+        )}
+        {d.rehechos.length > 0 && <p className="dg-nu-nota">Espejos rehechos: {d.rehechos.map((o) => `#${o}`).join(", ")}.</p>}
+      </section>
     </div>
   );
 }
@@ -30400,12 +30162,6 @@ function SectorPage({
       )}
 
       {subpage === "registro" && sector.id === "fabrica" && isAdmin && <RegistroDelDiaPanel pedidos={pedidos} materiales={stockMateriales} orden={ordenFabrica} reclamos={reclamos} />}
-      {subpage === "numeros" && sector.id === "fabrica" && isAdmin && <NumerosFabricaPanel pedidos={pedidos} />}
-
-      {subpage === "numeros" && sector.id === "postventa" && (
-        canSeePedidos ? <NumerosPostventaPanel pedidos={pedidos} reclamos={reclamos} />
-          : <LockedPage label="Números" onLogin={onRequestLogin} />
-      )}
 
       {subpage === "materiales" && sector.id === "fabrica" && (
         canSeePedidos ? <StockMaterialesPanel stock={stockMateriales} onChange={onChangeStockMateriales} canEdit={canEditStock} puedeBorrar={puedeBorrar} session={session} />
@@ -30447,6 +30203,11 @@ function SectorPage({
       {subpage === "sueldos" && (
         isAdmin ? <SueldosPanel empleados={empleadosSueldo} onChangeEmpleados={onChangeEmpleadosSueldo} liquidaciones={liquidaciones} onChangeLiquidaciones={onChangeLiquidaciones} pedidos={pedidos} onRegistrar={onRegistrar} onIrAComisiones={() => setSubpage("comisiones")} />
           : <LockedPage label="Sueldos" onLogin={onRequestLogin} />
+      )}
+
+      {subpage === "numeros" && (
+        isAdmin ? <NumerosPanel pedidos={pedidos} reclamos={reclamos} />
+          : <LockedPage label="Números" onLogin={onRequestLogin} />
       )}
 
       {subpage === "envios" && sector.id === "postventa" && (
@@ -32371,8 +32132,6 @@ function Style() {
       .dg-guia-acciones .dg-guia-borrar { color:var(--dg-danger); border-color:rgba(var(--dg-danger-rgb),.3); }
       .dg-guia-acciones .dg-guia-borrar:hover { background:rgba(var(--dg-danger-rgb),.1); color:var(--dg-danger); }
       @media (max-width:640px) { .dg-guia-paso { padding:14px 14px; gap:11px; } }
-      /* Los números de PostVenta: lo de "ahora mismo" va aparte porque no
-         depende del período que estén mirando. */
       /* --- Mi turno (PostVenta) --- */
       /* El ícono redondo de la puerta (hoy solo la del link de seguimiento: la
          del turno se fue el 26/10, cuando el ingreso pasó a ser automático). */
@@ -32447,14 +32206,6 @@ function Style() {
       .dg-turno-parte { margin:6px 0 0; padding:11px 13px; border-radius:var(--dg-r-bloque); background:rgba(var(--dg-line-rgb),.05);
         font-family:'JetBrains Mono', monospace; font-size:11.5px; line-height:1.6; color:var(--dg-text-dim);
         white-space:pre-wrap; word-break:break-word; max-height:220px; overflow:auto; }
-      .dg-pv-ahora { margin-bottom:14px; }
-      .dg-pv-ahora-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:12px; }
-      .dg-pv-dato { display:flex; flex-direction:column; gap:2px; padding:11px 13px; border-radius:var(--dg-r-bloque);
-        background:rgba(var(--dg-line-rgb),.05); border:1px solid transparent; }
-      .dg-pv-dato strong { font-family:'Jost',sans-serif; font-size:22px; font-weight:700; color:var(--dg-text); font-variant-numeric:tabular-nums; }
-      .dg-pv-dato span { font-size:12px; color:var(--dg-text-dim); line-height:1.4; }
-      .dg-pv-dato-ojo { background:rgba(var(--dg-warning-rgb),.1); border-color:rgba(var(--dg-warning-rgb),.28); }
-      .dg-pv-dato-ojo strong { color:var(--dg-warning-2); }
       .dg-aviso-resumen { --ac:var(--dg-accent); --ac-rgb:var(--dg-accent-rgb); }
       .dg-aviso-numeros { list-style:none; margin:14px 0 4px; padding:0; display:flex; flex-direction:column; gap:9px; }
       .dg-aviso-numeros li { display:flex; align-items:center; gap:11px; padding:11px 13px; border-radius:var(--dg-r-tarjeta);
@@ -32579,29 +32330,104 @@ function Style() {
       .dg-cliente-opcion strong { font-size:14px; font-weight:600; }
       .dg-cliente-opcion small { font-size:12px; color:var(--dg-text-dim); }
       .dg-cliente-opcion span { font-size:11px; color:var(--dg-text-dim); }
-      .dg-num-rango { font-size:12px; color:var(--dg-text-dim); }
-      .dg-num-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(165px, 1fr)); gap:12px; margin-bottom:16px; }
-      .dg-num-caja { display:flex; flex-direction:column; gap:3px; padding:14px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); border:1px solid rgba(var(--dg-line-rgb),.1); }
-      .dg-num-tit { font-size:11px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; color:var(--dg-text-dim); }
-      .dg-num-caja strong { font-family:'Jost',sans-serif; font-size:30px; font-weight:700; color:var(--dg-text); line-height:1.05; }
-      .dg-num-caja strong small { font-size:15px; font-weight:600; color:var(--dg-text-dim); }
-      .dg-num-pie { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:11px; color:var(--dg-text-dim); }
-      .dg-num-pie span { display:inline-flex; align-items:center; gap:3px; }
-      .dg-num-bien { color:var(--dg-success); font-weight:700; }
-      .dg-num-mal { color:var(--dg-danger); font-weight:700; }
-      .dg-num-dos { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:14px; }
-      .dg-num-tabla { width:100%; border-collapse:collapse; font-size:13px; }
-      .dg-num-tabla th { text-align:left; font-size:11px; letter-spacing:.4px; text-transform:uppercase; color:var(--dg-text-faint); padding:0 0 6px; font-weight:700; }
-      .dg-num-tabla td { padding:7px 0; border-top:1px solid rgba(var(--dg-line-rgb),.08); color:var(--dg-text); }
-      .dg-num-tabla tr:first-child td { border-top:0; }
-      .dg-num-etapa { white-space:nowrap; padding-right:12px !important; }
-      .dg-num-afuera { margin-left:7px; padding:1px 6px; border-radius:999px; font-size:10px; font-weight:800; letter-spacing:.3px; color:var(--dg-on-interior); background:var(--dg-interior); }
-      .dg-num-barra { width:45%; }
-      .dg-num-barra span { display:block; height:8px; border-radius:999px; background:var(--dg-accent-2); min-width:3px; }
-      .dg-num-barra span.dg-num-barra-afuera { background:var(--dg-interior); }
-      .dg-num-dias { text-align:right; font-variant-numeric:tabular-nums; font-weight:700; white-space:nowrap; padding-left:12px !important; }
-      td.dg-num-n { text-align:right; font-variant-numeric:tabular-nums; color:var(--dg-text-dim); font-size:12px; white-space:nowrap; padding-left:10px !important; }
-      @media (max-width:640px) { .dg-num-barra { display:none; } .dg-num-etapa { white-space:normal; } }
+      /* --- Números (28/12/2026): un renglón por mes o por semana --- */
+      .dg-nu-elegir { width:max-content; margin-bottom:14px; }
+      .dg-nu-elegir button { min-height:38px; padding:6px 18px; font-size:14px; }
+      .dg-app .dg-nu-caja { padding:0; overflow:hidden; }
+      .dg-nu-tabla { width:100%; border-collapse:collapse; table-layout:fixed; font-variant-numeric:tabular-nums; }
+      .dg-nu-tabla > thead th { padding:8px 14px 9px; font-size:13px; font-weight:600; color:var(--dg-text-dim); text-align:left; }
+      .dg-nu-tabla > thead > tr:first-child > * { padding:0; border-bottom:0; }
+      .dg-nu-tabla > thead > tr:first-child > .dg-nu-grupo { padding:8px 14px 7px; font-family:'Jost',sans-serif; font-size:15px; font-weight:600; color:var(--dg-text); }
+      .dg-nu-tabla > thead > tr > .dg-nu-reclamos { text-align:center; }
+      .dg-nu-tabla > thead > tr:first-child > .dg-nu-reclamos-tit { background:var(--dg-reclamo); color:var(--dg-on-reclamo); text-align:center; }
+      .dg-nu-tabla > thead > tr > :first-child { width:25%; }
+      .dg-nu-tabla > thead > tr > .dg-nu-reclamos { width:11%; }
+      .dg-nu-reclamos { background:rgba(var(--dg-reclamo-rgb),.13); }
+      .dg-nu-fila { cursor:pointer; }
+      .dg-nu-fila > * { padding:0 14px; border-top:1px solid rgba(var(--dg-line-rgb),.14); }
+      .dg-nu-fila:hover > *, .dg-nu-on > * { background:rgba(var(--dg-accent-rgb),.08); }
+      .dg-nu-fila:hover > .dg-nu-reclamos, .dg-nu-on > .dg-nu-reclamos { background:rgba(var(--dg-reclamo-rgb),.22); }
+      .dg-nu-fila > th { padding:0; }
+      .dg-nu-fila > th button { display:flex; align-items:center; gap:9px; width:100%; min-height:56px; padding:6px 4px 6px 14px; border:0; background:none; color:var(--dg-text); font:inherit; text-align:left; cursor:pointer; }
+      .dg-nu-fila > th button:focus-visible { outline:2px solid var(--dg-accent); outline-offset:-3px; }
+      .dg-nu-fila > th svg { flex:none; color:var(--dg-text-dim); transition:transform .15s ease; }
+      .dg-nu-on > th svg { transform:rotate(90deg); }
+      .dg-nu-fila > th b { margin-right:7px; font-family:'Jost',sans-serif; font-size:17px; font-weight:600; white-space:nowrap; }
+      .dg-nu-fila > th small { font-size:13px; font-weight:400; color:var(--dg-text-dim); white-space:nowrap; }
+      .dg-nu-n { display:grid; grid-template-columns:36px minmax(0,1fr); align-items:center; gap:10px; }
+      .dg-nu-n b, .dg-nu-fila > .dg-nu-reclamos b { font-family:'Jost',sans-serif; font-size:19px; font-weight:600; }
+      .dg-nu-n span { display:block; height:8px; }
+      .dg-nu-n i { display:block; height:100%; border-radius:0 4px 4px 0; background:var(--dg-accent); }
+      .dg-nu-fila > .dg-nu-reclamos { text-align:center; }
+      .dg-nu-tabla .dg-nu-cero { font-weight:400; color:var(--dg-text-dim); }
+      .dg-nu-n.dg-nu-cero b { font-weight:400; }
+      .dg-nu-abierta > td { padding:0; }
+      .dg-nu-mas { width:100%; justify-content:center; }
+      .dg-nu-detalle { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:18px 34px; padding:16px 20px 22px 40px; border-bottom:2px solid rgba(var(--dg-line-rgb),.14); }
+      .dg-nu-detalle h4 { margin:0 0 8px; font-family:'Jost',sans-serif; font-size:16px; font-weight:600; color:var(--dg-text); }
+      .dg-nu-dias { grid-column:1 / -1; display:flex; gap:8px; }
+      .dg-nu-dias > div { flex:1 1 0; min-width:0; padding:6px 4px 7px; border:1px solid rgba(var(--dg-line-rgb),.16); border-radius:var(--dg-r-control); text-align:center; }
+      .dg-nu-dias small { display:block; font-size:12.5px; color:var(--dg-text-dim); }
+      .dg-nu-dias b { font-family:'Jost',sans-serif; font-size:18px; font-weight:600; }
+      .dg-nu-dias .dg-nu-hoy { border-color:var(--dg-accent); }
+      .dg-nu-tiempos { width:100%; border-collapse:collapse; }
+      .dg-nu-tiempos thead th { padding:0 8px 5px 0; font-size:13px; font-weight:500; color:var(--dg-text-dim); text-align:left; }
+      .dg-nu-tiempos tbody > tr > * { padding:7px 8px 7px 0; border-top:1px solid rgba(var(--dg-line-rgb),.12); text-align:left; vertical-align:top; }
+      .dg-nu-tiempos tbody th { font-size:15px; font-weight:500; color:var(--dg-text); }
+      .dg-nu-tiempos tbody b { font-size:16px; font-weight:600; white-space:nowrap; }
+      .dg-nu-tiempos small { display:block; margin-top:1px; font-size:12.5px; font-weight:400; color:var(--dg-text-dim); }
+      .dg-nu-nota { margin:8px 0 0; font-size:14px; line-height:1.45; color:var(--dg-text-dim); }
+      .dg-nu-nota b { font-weight:600; color:var(--dg-text); }
+      .dg-nu-nada { margin:0; font-size:14px; color:var(--dg-text-dim); }
+      .dg-nu-bloque ul { list-style:none; margin:0; padding:0; }
+      .dg-nu-esperas + h4, .dg-nu-bloque h4 + .dg-nu-esperas { margin-top:0; }
+      .dg-nu-bloque h4:not(:first-child) { margin-top:20px; }
+      .dg-nu-esperas li { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 76px; align-items:center; gap:12px; min-height:34px; font-size:15px; }
+      .dg-nu-esperas li > i { display:block; height:8px; }
+      .dg-nu-esperas li > i > i { display:block; height:100%; border-radius:0 4px 4px 0; background:var(--dg-accent); }
+      .dg-nu-esperas li > b { font-weight:600; font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap; }
+      .dg-nu-esperas em { display:block; font-size:12.5px; font-style:normal; color:var(--dg-warning); }
+      .dg-nu-esperas .dg-nu-peor > i > i { background:var(--dg-warning); }
+      .dg-nu-esperas .dg-nu-peor > b { color:var(--dg-warning); }
+      .dg-nu-esperas .dg-nu-afuera > i > i { background:var(--dg-text-dim); }
+      .dg-nu-bloque-reclamos { align-self:start; border:1.5px solid var(--dg-reclamo); border-radius:var(--dg-r-bloque); overflow:hidden; }
+      .dg-nu-detalle .dg-nu-bloque-reclamos h4 { margin:0; padding:7px 14px; background:var(--dg-reclamo); color:var(--dg-on-reclamo); }
+      .dg-nu-resumen { display:flex; flex-wrap:wrap; gap:4px 18px; margin:0; padding:11px 14px; font-size:15px; }
+      .dg-nu-resumen b { font-weight:600; font-variant-numeric:tabular-nums; }
+      .dg-nu-lista li { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 14px; border-top:1px solid rgba(var(--dg-line-rgb),.12); font-size:15px; }
+      .dg-nu-lista li > span { min-width:0; }
+      .dg-nu-lista b { display:block; font-weight:600; overflow-wrap:anywhere; }
+      .dg-nu-lista small { display:block; font-size:13px; line-height:1.4; color:var(--dg-text-dim); }
+      .dg-nu-lista em { flex:none; max-width:42%; font-size:13.5px; font-style:normal; font-weight:500; text-align:right; }
+      .dg-nu-lista .dg-nu-cerrado { color:var(--dg-success); }
+      .dg-nu-bloque-reclamos .dg-nu-nota { margin:0; padding:9px 14px 11px; border-top:1px solid rgba(var(--dg-line-rgb),.12); }
+      @media (max-width:760px) {
+        .dg-nu-elegir { display:flex; width:auto; }
+        .dg-nu-elegir button { flex:1; min-height:42px; }
+        /* En el celular el nombre va arriba de sus números: entra todo sin achicar la letra. */
+        .dg-nu-tabla, .dg-nu-tabla > thead, .dg-nu-tabla > tbody, .dg-nu-abierta, .dg-nu-abierta > td { display:block; }
+        .dg-nu-tabla > thead > tr, .dg-nu-fila { display:grid; grid-template-columns:minmax(0,1.12fr) minmax(0,.9fr) minmax(0,1.1fr) minmax(0,.9fr) minmax(0,1.02fr); }
+        .dg-nu-tabla > thead > tr > :first-child { display:none; }
+        .dg-nu-tabla > thead > tr > *, .dg-nu-tabla > thead > tr > .dg-nu-reclamos { width:auto; }
+        .dg-nu-tabla > thead th { padding:7px 0 8px; font-size:12.5px; }
+        .dg-nu-tabla > thead > tr:nth-child(2) > :nth-child(2) { padding-left:14px; }
+        .dg-nu-tabla > thead > tr:first-child > .dg-nu-grupo { grid-column:span 3; padding:7px 0 6px 14px; font-size:14px; }
+        .dg-nu-tabla > thead > tr:first-child > .dg-nu-reclamos-tit { grid-column:span 2; padding-left:0; }
+        .dg-nu-fila { border-top:1px solid rgba(var(--dg-line-rgb),.14); }
+        .dg-nu-fila > * { border-top:0; }
+        .dg-nu-fila > th { grid-column:1 / 4; grid-row:1; }
+        .dg-nu-fila > th button { gap:6px; min-height:34px; padding:9px 4px 1px 10px; }
+        .dg-nu-fila > td { grid-row:2; padding:0 0 11px; }
+        .dg-nu-fila > td:nth-child(2) { padding-left:14px; }
+        .dg-nu-fila > .dg-nu-reclamos { grid-row:1 / 3; display:grid; align-items:center; justify-items:center; padding:0; }
+        .dg-nu-n { grid-template-columns:minmax(0,1fr); gap:3px; }
+        .dg-nu-n b { font-size:18px; line-height:1.2; }
+        /* El mismo largo en las tres columnas: las barras se comparan entre sí. */
+        .dg-nu-n span { width:14vw; height:5px; }
+        .dg-nu-detalle { grid-template-columns:minmax(0,1fr); gap:20px; padding:14px 12px 18px; }
+        .dg-nu-dias { gap:5px; }
+        .dg-nu-esperas li { grid-template-columns:minmax(0,1fr) 62px 74px; gap:8px; }
+      }
       /* --- Optimizador de corte (rehecho el 26/12/2026) --- */
       .dg-corte-barra { display:flex; align-items:flex-end; gap:16px; flex-wrap:wrap; padding:12px 14px; margin-bottom:14px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); border:1px solid rgba(var(--dg-line-rgb),.1); }
       .dg-corte-hoja { display:flex; flex-direction:column; gap:5px; }
@@ -35451,7 +35277,7 @@ function Style() {
         color-scheme:dark;
       }
       .dg-app[data-theme="light"] .dg-brand-mark { background:#3A3468; }
-      .dg-app[data-theme="light"] :is(.dg-tabla, .dg-recorrido-tabla, .dg-flete-tabla, .dg-prod-tabla, .dg-envios-tabla, .dg-tdia-tabla, .dg-num-tabla) th {
+      .dg-app[data-theme="light"] :is(.dg-tabla, .dg-recorrido-tabla, .dg-flete-tabla, .dg-prod-tabla, .dg-envios-tabla, .dg-tdia-tabla) th {
         background:#221E3D; color:#F4EEE6;
       }
       .dg-app[data-theme="light"] :is(.dg-section-card, .dg-panel-card, .dg-chart-card, .dg-total-card, .dg-sector-workbar) {
