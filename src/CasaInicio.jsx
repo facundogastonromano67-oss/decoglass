@@ -102,7 +102,8 @@ const Bulto = ({ x, y, z = 0, w = 0.6, d = 0.6, h = 0.5 }) => (
 // Quien tiene el turno abierto aparece parado en su ambiente.
 const ROPA = ["#1F6FA8", "#C0563B", "#2F8A6C", "#8A5FC0", "#D29A2E"];
 const PELO = ["#3A2A22", "#6B4630", "#1E1A1C", "#8A5E34", "#4A3A34"];
-function Persona({ x, y, n = 0 }) {
+const RULOS = [[-8.2, -35.6], [8.2, -35.6], [-9.6, -40], [9.6, -40], [-9.2, -44.8], [9.2, -44.8], [-7.2, -49], [7.2, -49], [-3.8, -51.8], [3.8, -51.8], [0, -52.6], [-4.6, -47.4], [4.6, -47.4], [0, -48.4]];
+function Persona({ x, y, n = 0, con }) {
   const X = px(x, y), Y = py(x, y);
   return (
     <g>
@@ -110,7 +111,16 @@ function Persona({ x, y, n = 0 }) {
       <path d={`M${X - 6} ${Y - 1} v-14 h12 v14 h-5 v-9 h-2 v9 z`} fill="#2B2650" />
       <rect x={X - 9} y={Y - 36} width="18" height="23" rx="7" fill={ROPA[n % ROPA.length]} />
       <circle cx={X} cy={Y - 43} r="8" fill="#E8B892" />
-      <path d={`M${X - 8.4} ${Y - 43} a8.4 8.4 0 0 1 16.8 0 q-4 -4 -8.4 -3.4 q-5 .4 -8.4 3.4z`} fill={PELO[n % PELO.length]} />
+      {con === "rulos"
+        ? RULOS.map(([a, b]) => <circle key={`${a}${b}`} cx={X + a} cy={Y + b} r="3.5" fill="#6B4024" stroke="#472814" strokeWidth=".9" />)
+        : <path d={`M${X - 8.4} ${Y - 43} a8.4 8.4 0 0 1 16.8 0 q-4 -4 -8.4 -3.4 q-5 .4 -8.4 3.4z`} fill={PELO[n % PELO.length]} />}
+      {con === "corona" && (
+        <g fill="#F6C445" stroke="#A86F10" strokeWidth="1" strokeLinejoin="round">
+          <path d={`M${X - 8} ${Y - 49.4} l-1.6 -11 l5.2 4.6 l4.4 -7.4 l4.4 7.4 l5.2 -4.6 l-1.6 11 q-8 2.6 -16 0z`} />
+          {[[-9.6, -61], [0, -64], [9.6, -61]].map(([a, b]) => <circle key={a} cx={X + a} cy={Y + b} r="1.9" />)}
+          <circle cx={X} cy={Y - 52} r="1.7" fill="#D6455D" stroke="none" />
+        </g>
+      )}
     </g>
   );
 }
@@ -210,7 +220,9 @@ const AMBIENTES = [
     ),
   },
   {
-    id: "administracion", r: [9.5, 6, 14, 11], etiqueta: [12, 9.7], cel: [12.9, 10.4], gente: [[11.2, 9.2], [12.7, 9]],
+    id: "administracion", r: [9.5, 6, 14, 11], etiqueta: [12, 9.7], cel: [12.9, 10.4], gente: [[11.3, 8.8], [12.5, 7.3]],
+    // Acá no hay turnos: están siempre Facundo, con la corona, y la de rulos (28/12/2026).
+    siempre: ["corona", "rulos"],
     dibujo: () => (
       <>
         <Piso r={[9.5, 6, 14, 11]} c="var(--c-piso-admin)" />
@@ -334,7 +346,7 @@ export default function CasaInicio({ sectores, onAbrir, bloqueado, detalle, gent
               <g key={a.id} className={`dg-casa-amb${sobre === a.id ? " dg-casa-amb-on" : ""}${bloqueado(a.id) ? " dg-casa-amb-no" : ""}`}
                 onClick={() => onAbrir(a.id)} onMouseEnter={() => setSobre(a.id)} onMouseLeave={() => setSobre("")}>
                 {dibujos[a.id]}
-                {quienes.slice(0, a.gente.length).map((q, i) => <Persona key={q} x={a.gente[i][0]} y={a.gente[i][1]} n={i} />)}
+                {(a.siempre || quienes).slice(0, a.gente.length).map((q, i) => <Persona key={q} x={a.gente[i][0]} y={a.gente[i][1]} n={i} con={a.siempre && q} />)}
                 <polygon className="dg-casa-marco" points={pts([[a.r[0], a.r[1]], [a.r[2], a.r[1]], [a.r[2], a.r[3]], [a.r[0], a.r[3]]])} />
               </g>
             );

@@ -5437,103 +5437,6 @@ function PanelControlAdmin({ pedidos, incomes, purchases = [], reclamos, stockMa
         </Ayuda>
       )}
 
-      {(() => {
-        const hoyIso = isoLocal(new Date());
-        const semanas = produccionSemanalTaller(pedidos, hoyIso, 8);
-        const pctDe = (x) => (x.totalLista.tenian > 0 ? Math.round((x.totalLista.hechos / x.totalLista.tenian) * 100) : null);
-        const conDatos = semanas.filter((x) => x.totalLista.tenian > 0);
-        const anteriores = semanas.slice(1).filter((x) => x.totalLista.tenian > 0);
-        const promedio = anteriores.length ? Math.round(anteriores.reduce((t, x) => t + pctDe(x), 0) / anteriores.length) : null;
-        const esta = semanas[0];
-        const estaPct = pctDe(esta);
-        const estaFaltan = Math.max(0, esta.totalLista.tenian - esta.totalLista.hechos);
-        const corto = (iso) => { const [, m, d] = iso.split("-").map(Number); return `${d}/${m}`; };
-        return (
-          <div className="dg-section-card">
-            <div className="dg-section-header"><Factory size={14} /> Espejos que hizo el taller, semana por semana</div>
-            {conDatos.length === 0 ? (
-              <div className="dg-empty">Todavía no hay producción registrada.</div>
-            ) : (
-              <>
-                <div className="dg-prod-resumen">
-                  <div>
-                    <small>Esta semana tenían</small>
-                    <strong>{esta.totalLista.tenian}</strong>
-                    <span>
-                      {LISTAS_PRODUCCION.filter((l) => esta.porLista[l.id].tenian > 0)
-                        .map((l) => `${esta.porLista[l.id].tenian} ${l.label.toLowerCase()}`).join(" · ") || "espejos para hacer"}
-                    </span>
-                  </div>
-                  <div>
-                    <small>Terminaron</small>
-                    <strong style={{ color: "var(--dg-success)" }}>{esta.totalLista.hechos}</strong>
-                    <span>{estaPct !== null ? `el ${estaPct}% de lo que tenían` : "sin datos"}</span>
-                  </div>
-                  <div>
-                    <small>Quedaron sin hacer</small>
-                    <strong style={{ color: estaFaltan > 0 ? "var(--dg-danger)" : "var(--dg-text)" }}>{estaFaltan}</strong>
-                    <span>pasan a la semana que viene</span>
-                  </div>
-                  {promedio !== null && (
-                    <div>
-                      <small>Promedio de las anteriores</small>
-                      <strong>{promedio}%</strong>
-                      <span>de lo que tenían</span>
-                    </div>
-                  )}
-                </div>
-                <div className="dg-prod-scroll">
-                  <table className="dg-prod-tabla">
-                    <thead>
-                      <tr>
-                        <th>Semana</th>
-                        {LISTAS_PRODUCCION.map((l) => <th key={l.id} className="dg-num">{l.label}</th>)}
-                        <th className="dg-num">Total</th>
-                        <th className="dg-num">%</th>
-                        <th className="dg-num">Sin hacer</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {semanas.map((x) => {
-                        const pct = pctDe(x);
-                        return (
-                          <tr className={x.esActual ? "dg-prod-tr-actual" : ""} key={x.lunes}>
-                            <td>{x.esActual ? "Esta semana" : `${corto(x.lunes)} al ${corto(x.sabado)}`}</td>
-                            {LISTAS_PRODUCCION.map((l) => (
-                              <td className="dg-num" key={l.id}>
-                                {x.porLista[l.id].tenian > 0
-                                  ? <>{x.porLista[l.id].hechos}<em>/{x.porLista[l.id].tenian}</em></>
-                                  : <span className="dg-prod-vacio">—</span>}
-                              </td>
-                            ))}
-                            <td className="dg-num"><strong>{x.totalLista.hechos}<em>/{x.totalLista.tenian}</em></strong></td>
-                            <td className="dg-num">{pct !== null ? `${pct}%` : "—"}</td>
-                            <td className="dg-num">{Math.max(0, x.totalLista.tenian - x.totalLista.hechos) || <span className="dg-prod-vacio">—</span>}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-                <p className="dg-prod-nota">Cada casilla dice <strong>hechos / que tenían</strong>. Un esmerilado cuenta en «p/cortar» hasta que se corta, y después en «p/armar» cuando vuelve del grabado.</p>
-                <div className="dg-prod-dias">
-                  {esta.porDia.map((d) => {
-                    const [, , dd] = d.dia.split("-").map(Number);
-                    const nombre = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"][esta.porDia.indexOf(d)];
-                    return (
-                      <div className={`dg-prod-dia ${d.dia === hoyIso ? "dg-prod-dia-hoy" : ""} ${d.dia > hoyIso ? "dg-prod-dia-futuro" : ""}`} key={d.dia}>
-                        <small>{nombre} {dd}</small>
-                        <strong>{d.dia > hoyIso ? "—" : d.terminados}</strong>
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </div>
-        );
-      })()}
-
       <div className="dg-section-card">
         <div className="dg-section-header"><Bell size={14} /> Alertas activas {totalAlertas > 0 && <span className="dg-badge" style={{ "--bc": "var(--dg-danger)" }}>{totalAlertas}</span>}</div>
         {resumenAlertas === undefined && <div className="dg-loading" style={{ minHeight: 80 }}><Loader2 className="dg-spin" size={20} /></div>}
@@ -30799,11 +30702,6 @@ function Style() {
 
 
       .dg-panel-control { max-width:960px; }
-      .dg-prod-resumen { display:flex; flex-wrap:wrap; gap:10px 28px; margin-bottom:14px; }
-      .dg-prod-resumen > div { display:flex; flex-direction:column; gap:1px; }
-      .dg-prod-resumen small { font-size:11px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--dg-text-dim); }
-      .dg-prod-resumen strong { font-family:'JetBrains Mono', monospace; font-size:24px; line-height:1.1; color:var(--dg-text); }
-      .dg-prod-resumen span { font-size:12px; color:var(--dg-text-dim); }
       /* Los dos contadores grandes de Fábrica. */
       .dg-semana-contadores { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:12px; margin-bottom:16px; }
       .dg-semana-caja { --c:var(--dg-text); display:flex; flex-direction:column; align-items:center; gap:2px; padding:18px 14px; border:2px solid var(--c); border-radius:var(--dg-r-tarjeta); text-align:center; }
@@ -30817,25 +30715,6 @@ function Style() {
         .dg-semana-caja { padding:13px 9px; border-radius:var(--dg-r-tarjeta); }
         .dg-semana-caja strong { font-size:40px; }
         .dg-semana-tit { font-size:11px; }
-      }
-      .dg-prod-scroll { overflow-x:auto; }
-      .dg-prod-tabla { width:100%; min-width:520px; border-collapse:collapse; font-size:13px; }
-      .dg-prod-tabla th { padding:7px 9px; text-align:left; font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--dg-text-dim); background:rgba(var(--dg-line-rgb),.05); white-space:nowrap; }
-      .dg-prod-tabla td { padding:8px 9px; border-top:1px solid rgba(var(--dg-line-rgb),.08); color:var(--dg-text); white-space:nowrap; }
-      .dg-prod-tabla .dg-num { text-align:right; font-family:'JetBrains Mono', monospace; font-variant-numeric:tabular-nums; }
-      .dg-prod-tabla em { font-style:normal; color:var(--dg-text-dim); }
-      .dg-prod-tr-actual td { background:rgba(var(--dg-accent-rgb),.08); font-weight:600; }
-      .dg-prod-vacio { color:var(--dg-text-faint); }
-      .dg-prod-nota { margin:9px 0 0; font-size:11px; line-height:1.45; color:var(--dg-text-dim); }
-      .dg-prod-nota strong { color:var(--dg-text); font-weight:700; }
-      .dg-prod-dias { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:6px; margin-top:14px; padding-top:12px; border-top:1px solid rgba(var(--dg-line-rgb),.1); }
-      .dg-prod-dia { display:flex; flex-direction:column; align-items:center; gap:2px; padding:7px 4px; border:1px solid rgba(var(--dg-line-rgb),.1); border-radius:var(--dg-r-bloque); }
-      .dg-prod-dia small { font-size:11px; color:var(--dg-text-dim); }
-      .dg-prod-dia strong { font-family:'JetBrains Mono', monospace; font-size:17px; color:var(--dg-text); }
-      .dg-prod-dia-hoy { border-color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),.08); }
-      .dg-prod-dia-futuro strong { color:var(--dg-text-faint); }
-      @media (max-width:680px) {
-        .dg-prod-dias { grid-template-columns:repeat(3, minmax(0,1fr)); }
       }
       .dg-panel-grid { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:12px; margin:18px 0 22px; }
       .dg-panel-card { background:var(--dg-surface-2); border:1px solid rgba(var(--dg-line-rgb),0.1); border-radius:var(--dg-r-tarjeta); padding:16px; }
@@ -35277,7 +35156,7 @@ function Style() {
         color-scheme:dark;
       }
       .dg-app[data-theme="light"] .dg-brand-mark { background:#3A3468; }
-      .dg-app[data-theme="light"] :is(.dg-tabla, .dg-recorrido-tabla, .dg-flete-tabla, .dg-prod-tabla, .dg-envios-tabla, .dg-tdia-tabla) th {
+      .dg-app[data-theme="light"] :is(.dg-tabla, .dg-recorrido-tabla, .dg-flete-tabla, .dg-envios-tabla, .dg-tdia-tabla) th {
         background:#221E3D; color:#F4EEE6;
       }
       .dg-app[data-theme="light"] :is(.dg-section-card, .dg-panel-card, .dg-chart-card, .dg-total-card, .dg-sector-workbar) {
