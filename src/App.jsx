@@ -10,7 +10,7 @@ import {
   Instagram, MessageCircle, UserPlus, Users, Filter, ExternalLink, BarChart3,
   Wrench, Package, CheckCircle2, XCircle, CircleDollarSign, ArrowLeft, Download, PackagePlus, ChevronRight, CalendarDays, MoreVertical, Sun, Moon, Phone, MapPin, Bell, BellOff, Bluetooth, AlertCircle, Camera, Search, Send, MessageSquare,
   Mic, NotebookPen, CalendarClock, Clock, Undo2, Scissors, Ruler, ImageDown,
-  Landmark, Receipt, PiggyBank, CalendarRange, LayoutList, ChevronUp, ChevronDown, ChevronLeft, GripVertical, Eye, WifiOff, ListChecks, AlarmClock, Lightbulb
+  Landmark, Receipt, PiggyBank, CalendarRange, LayoutList, ChevronUp, ChevronDown, ChevronLeft, GripVertical, Eye, WifiOff, ListChecks, AlarmClock, Lightbulb, RectangleVertical, FlaskConical
 } from "lucide-react";
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid,
@@ -280,7 +280,7 @@ const GUIA_POR_DEFECTO = {
     { id: "v1", titulo: "Contestar en el momento",
       detalle: "Si hay mensajes esperando, eso es lo primero. El cliente puede estar en una obra, con el teléfono en la mano, comparando proveedores. No sabe que estamos ocupados: solo sabe que no le contestamos. Los mensajes que entran por el link de seguimiento te llegan a «Consultas», arriba de todo, con el pedido ya enganchado. Los de WhatsApp e Instagram se contestan desde ahí. Bandeja limpia = clientes atendidos. Nunca «son pocos, después los hago»." },
     { id: "v2", titulo: "Antes de responder: nombre, consulta y stock",
-      detalle: "Tres cosas en diez segundos. ¿Cómo se llama? ¿Qué me preguntó exactamente? ¿Tengo algo que le resuelva la compra hoy? El stock está en Fábrica › Stock de espejos y los precios en Ventas › Catálogos y precios. Si el nombre está a la vista en WhatsApp o Kommo, usalo en el saludo y en el cierre — no en cada mensaje." },
+      detalle: "Tres cosas en diez segundos. ¿Cómo se llama? ¿Qué me preguntó exactamente? ¿Tengo algo que le resuelva la compra hoy? El stock está en Ventas › Stock de espejos y los precios en Ventas › Catálogos y precios. Si el nombre está a la vista en WhatsApp o Kommo, usalo en el saludo y en el cierre — no en cada mensaje." },
     { id: "v3", titulo: "Primero se vende lo que ya está hecho",
       detalle: "Antes de mandar a fabricar, pensá qué hay disponible: el producto exacto, uno parecido que le sirva igual o mejor, o una alternativa de entrega rápida. Recién si nada sirve, fabricación especial. Stock = cierre hoy. Ejemplo: «El de 70×90 lo podemos fabricar. Igual, antes de hacerlo a pedido tengo un 70×100 disponible para entrega rápida, ¿tenés espacio para esos 10 cm?»" },
     { id: "v4", titulo: "Si ya sabe lo que quiere, no lo demores",
@@ -1280,6 +1280,7 @@ const SECTOR_SUBPAGES = {
     { id: "clientes", label: "Clientes" },
     { id: "meli", label: "Mercado Libre" },
     { id: "recursos", label: "Catálogos y precios" },
+    { id: "stock", label: "Stock de espejos" },
     { id: "guia", label: "Guía y tareas" },
   ],
   administracion: [
@@ -2287,7 +2288,7 @@ const CLAVES_DEL_ARRANQUE = [
   "sectors", "last-reset-date", "payments", "incomes", "quote-config", "quotes", "leads", "vendedores",
   "proveedores", "gastos-fijos-plantillas", "deudas-v2", "deudas",
   "anotador-notas", "recursos-venta", "guias-trabajo", "misiones", "tareas-sector", "turnos-postventa",
-  "facturas-manuales", "envios-logistica", "trabas-taller", "orden-salidas", "accesos-sectores", "orden-fabrica",
+  "facturas-manuales", "envios-logistica", "trabas-taller", "orden-salidas", "accesos-sectores", "orden-fabrica", "stock-taller",
   "empleados-sueldo", "liquidaciones-sueldo", "auditoria", "admins", "integraciones",
 ];
 
@@ -2317,7 +2318,7 @@ const SHARED_SYNC_KEYS = [
   "empleados-sueldo", "liquidaciones-sueldo",
   "auditoria", "admins", "integraciones", "proveedores", "gastos-fijos-plantillas",
   "deudas-v2", "anotador-notas", "misiones",
-  "tareas-sector", "trabas-taller", "orden-salidas", "orden-fabrica", "accesos-sectores",
+  "tareas-sector", "trabas-taller", "orden-salidas", "orden-fabrica", "accesos-sectores", "stock-taller",
 ];
 
 function App() {
@@ -2361,6 +2362,9 @@ function App() {
   // El orden que eligió PostVenta para las salidas de cada día (05/11/2026).
   const [ordenSalidas, setOrdenSalidas] = useState(null);
   const [ordenFabrica, setOrdenFabrica] = useState(null);
+  // Los modelos que ve el taller en su stock, en orden: undefined es que todavía
+  // no se leyó y null que Facundo no eligió ninguno (28/12/2026).
+  const [stockTaller, setStockTaller] = useState(undefined);
   const [accesosSectores, setAccesosSectores] = useState({});
   fijarTrabasTaller(trabasTaller);
   const [reclamos, setReclamos] = useState(null);
@@ -2676,6 +2680,7 @@ function App() {
       "envios-logistica": setEnviosLogistica,
       "trabas-taller": (v) => setTrabasTaller(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
       "orden-salidas": (v) => setOrdenSalidas(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
+      "stock-taller": (v) => setStockTaller(Array.isArray(v) ? v : null),
       "accesos-sectores": (v) => setAccesosSectores(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
       "orden-fabrica": (v) => { marcarOrdenFabricaLeido(); setOrdenFabrica(v && typeof v === "object" && !Array.isArray(v) ? v : {}); },
       "empleados-sueldo": setEmpleadosSueldo,
@@ -3211,6 +3216,11 @@ function App() {
       setOrdenSalidas(leido && typeof leido === "object" && !Array.isArray(leido) ? leido : {});
     } catch (e) { setOrdenSalidas({}); }
     try {
+      const st = await storage.get("stock-taller", true);
+      const elegidos = st ? JSON.parse(st.value) : null;
+      setStockTaller(Array.isArray(elegidos) ? elegidos : null);
+    } catch (e) { /* no se pudo leer: nadie puede elegir, para no pisar lo que haya */ }
+    try {
       const ac = await storage.get("accesos-sectores", true);
       const accLeidos = ac ? JSON.parse(ac.value) : {};
       setAccesosSectores(accLeidos && typeof accLeidos === "object" && !Array.isArray(accLeidos) ? accLeidos : {});
@@ -3448,6 +3458,7 @@ function App() {
   async function persistTrabasTaller(next) { guardar("trabas-taller", next, () => setTrabasTaller(next)); }
   async function persistOrdenSalidas(next) { guardar("orden-salidas", next, () => setOrdenSalidas(next)); }
   async function persistOrdenFabrica(next) { guardar("orden-fabrica", next, () => setOrdenFabrica(next)); }
+  async function persistStockTaller(next) { guardar("stock-taller", next, () => setStockTaller(next)); }
   async function persistAccesosSectores(next) { guardar("accesos-sectores", next, () => setAccesosSectores(next)); }
   async function persistAdmins(next) { guardar("admins", next, () => setAdmins(next)); }
   async function persistIntegraciones(next) { guardar("integraciones", next, () => setIntegraciones(next)); }
@@ -3791,6 +3802,7 @@ function App() {
             enviosLogistica={enviosLogistica} onChangeEnviosLogistica={persistSalidasAnotado}
             reclamos={reclamos} onChangeReclamos={persistReclamosAnotado}
             stockEspejos={stockEspejos} onChangeStockEspejos={persistStockEspejosAnotado}
+            stockTaller={stockTaller} onChangeStockTaller={persistStockTaller}
             stockMateriales={stockMateriales} onChangeStockMateriales={persistStockMaterialesAnotado}
             empleadosSueldo={empleadosSueldo} onChangeEmpleadosSueldo={persistEmpleadosSueldo}
             liquidaciones={liquidaciones} onChangeLiquidaciones={persistLiquidaciones}
@@ -19734,6 +19746,11 @@ function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra
   );
 }
 
+// Cada grupo de materiales con su color y su dibujo (28/12/2026).
+const GRUPOS_DE_MATERIAL = {
+  "Vidrio": ["vidrio", RectangleVertical], "Perfilería": ["perfileria", Ruler], "Iluminación": ["iluminacion", Lightbulb],
+  "Electrónica": ["electronica", Zap], "Químicos": ["quimicos", FlaskConical], "Embalaje": ["embalaje", Package], "Ferretería": ["ferreteria", Wrench],
+};
 function StockMaterialesPanel({ stock, onChange, canEdit, puedeBorrar = true, session }) {
   const [nombre, setNombre] = useState("");
   const [categoria, setCategoria] = useState(MATERIAL_CATEGORIAS[0]);
@@ -19767,10 +19784,10 @@ function StockMaterialesPanel({ stock, onChange, canEdit, puedeBorrar = true, se
   const visibles = filtroCat === "todas" ? stock : stock.filter((s) => s.categoria === filtroCat);
   const porCategoria = cats
     .filter((c) => filtroCat === "todas" || c === filtroCat)
-    .map((c) => ({ categoria: c, items: visibles.filter((s) => s.categoria === c) }));
+    .map((c) => { const [clase, Icono] = GRUPOS_DE_MATERIAL[c] || ["otro", Package]; return { categoria: c, clase, Icono, items: visibles.filter((s) => s.categoria === c) }; });
 
   return (
-    <div className="dg-page">
+    <div className="dg-page dg-stock-pagina">
       {bajos.length > 0 && (
         <div className="dg-comision-banner" style={{ background: "rgba(var(--dg-danger-rgb),0.08)", borderColor: "rgba(var(--dg-danger-rgb),0.3)", color: "var(--dg-danger)" }}>
           <span><AlertTriangle size={14} style={{ verticalAlign: "-2px", marginRight: 6 }} />{bajos.length} material(es) en el mínimo o por debajo — hay que reponer.</span>
@@ -19822,15 +19839,15 @@ function StockMaterialesPanel({ stock, onChange, canEdit, puedeBorrar = true, se
       {stock.length === 0 && <div className="dg-empty">No hay materiales cargados todavía.</div>}
 
       {porCategoria.map((g) => g.items.length > 0 && (
-        <div className="dg-section-card" key={g.categoria}>
-          <div className="dg-section-header"><Package size={14} /> {g.categoria}</div>
+        <div className={`dg-section-card dg-mat-grupo dg-mat-g-${g.clase}`} key={g.categoria}>
+          <div className="dg-section-header dg-mat-cab"><i><g.Icono size={17} /></i> {g.categoria}</div>
           <div className="dg-task-list dg-mat-lista" style={{ marginBottom: 0 }}>
             {g.items.map((s) => {
               const cant = Number(s.cantidad) || 0;
               const bajo = cant <= Number(s.minimo);
               const abierto = editando === s.id;
               return (
-                <div className={`dg-mat-fila ${bajo ? "dg-mat-fila-baja" : ""} ${abierto ? "dg-mat-fila-abierta" : ""}`} key={s.id}>
+                <div className={`dg-mat-fila ${bajo ? "dg-mat-fila-baja" : "dg-mat-fila-bien"} ${abierto ? "dg-mat-fila-abierta" : ""}`} key={s.id}>
                   <div className="dg-mat-info">
                     <span className="dg-mat-nombre">{s.nombre}</span>
                     <span className="dg-mat-min">
@@ -19943,6 +19960,271 @@ function grupoStockEspejo(s) {
 }
 const ORDEN_TIPO_STOCK = ["Simple", "Esm.", "Biselado"];
 
+// ===== EL STOCK DE ESPEJOS DEL TALLER (28/12/2026) ==========================
+// Facundo: «sacarle los precios, priorizar las cantidades para que en el taller
+// solo anoten cantidades y medidas». Es el mismo stock que se ve en Ventas: acá
+// van solo los modelos que él elige y en su orden («stock-taller», una lista de
+// ids). El orden no se guarda en cada espejo para no pisar una cantidad que el
+// taller esté anotando en ese momento.
+
+// La medida por un lado y el nombre por otro. Los cargados a mano traen todo
+// junto en la descripción: «60x80 - Esmerilado vertical», «70Øcm - Simple».
+function fichaDeStock(s) {
+  const texto = String(s?.descripcion || "").trim();
+  const m = texto.match(/^(\d+(?:[.,]\d+)?)\s*(?:[x×]\s*(\d+(?:[.,]\d+)?)|(Ø))\s*(?:cm\b)?\s*-?\s*(.*)$/i);
+  const num = (v) => Number(String(v ?? "").replace(",", ".")) || 0;
+  const ancho = num(s?.ancho) || num(m?.[1]), otro = num(s?.alto) || num(m?.[2]);
+  const forma = textoComparable(s?.forma || texto);
+  const circular = (!!m?.[3] || /circular|redondo/.test(forma)) && (!otro || otro === ancho);
+  const alto = otro || (circular ? ancho : 0);
+  const suyo = (m ? m[4] : texto) || s?.forma || "";
+  const base = (circular && !/circular|redondo/i.test(suyo) ? `Circular · ${suyo}` : suyo).replace("P. Curvas", "Puntas curvas");
+  const extras = extrasFichaEspejo(s || {}).replace("Esm.", "Esmerilado").split(" · ").filter((x) => x && !textoComparable(base).includes(textoComparable(x)));
+  const nombre = [base, ...extras].filter(Boolean).join(" · ") || (s?.modelo ? `#${s.modelo}` : "Sin nombre");
+  const medida = !ancho || !alto ? "" : circular ? `${ancho} cm` : `${ancho}×${alto}`;
+  return {
+    titulo: medida || nombre, bajada: medida ? nombre : "", ancho, alto,
+    proceso: /bisel/i.test(nombre) ? "bisel" : /esm/i.test(nombre) ? "esm" : "simple",
+    dibujo: { forma: circular ? "circular" : forma, ancho: ancho || 3, alto: alto || 4 },
+  };
+}
+const porMedida = (a, b) => {
+  const x = fichaDeStock(a), y = fichaDeStock(b);
+  return x.ancho - y.ancho || x.alto - y.alto || x.bajada.localeCompare(y.bajada);
+};
+// Los cargados a mano no tienen la forma: se saca de la descripción.
+function grupoPorNombre(s) {
+  if (s?.forma) return grupoStockEspejo(s);
+  const f = fichaDeStock(s), palabra = textoComparable(f.bajada).split(" ")[0];
+  const g = GRUPOS_STOCK_ESPEJOS.find((x) => x.id !== "otros" && x.es(palabra));
+  return g ? g.id : f.ancho ? "rectangulares" : "otros";
+}
+// Lo que ve el taller: los elegidos en su orden y, al final, los que sumó el
+// taller. Mientras Facundo no elija (null), van los que tienen cantidad.
+function espejosDelTaller(stock, elegidos) {
+  const por = new Map((stock || []).map((s) => [s.id, s])), eligio = Array.isArray(elegidos);
+  const suyos = [...new Set(eligio ? elegidos : [])].map((id) => por.get(id)).filter(Boolean);
+  const resto = (stock || []).filter((s) => !suyos.includes(s) && (s.delTaller || (!eligio && Number(s.cantidad) > 0)));
+  return [...suyos, ...resto.sort(porMedida)];
+}
+// Los que ya están cargados con esa forma, ese tipo y esa medida. Primero los
+// que están igual y después los girados (80×60 y 60×80 no son el mismo esmerilado).
+function espejosIguales(stock, n) {
+  const grupo = grupoPorNombre(n), { proceso } = fichaDeStock(n), girado = (s) => (fichaDeStock(s).ancho === n.ancho ? 0 : 1);
+  return (stock || []).filter((s) => {
+    const f = fichaDeStock(s);
+    return f.proceso === proceso && grupoPorNombre(s) === grupo
+      && ((f.ancho === n.ancho && f.alto === n.alto) || (f.ancho === n.alto && f.alto === n.ancho));
+  }).sort((a, b) => girado(a) - girado(b) || porMedida(a, b));
+}
+function llevarA(ids, id, sobre, despues) {
+  const sin = ids.filter((x) => x !== id);
+  sin.splice(sin.indexOf(sobre) + (despues ? 1 : 0), 0, id);
+  return sin;
+}
+// Llevar un renglón a otro lugar con el dedo o con el mouse: `asa(id)` va en la
+// manija y cada renglón lleva data-modelo con su id.
+function useLlevarRenglon(alSoltar) {
+  const [arrastre, setArrastre] = useState(null);
+  const va = useRef(null);
+  const poner = (a) => { va.current = a; setArrastre(a); };
+  const asa = (id) => ({
+    onPointerDown: (e) => { e.preventDefault(); try { e.currentTarget.setPointerCapture(e.pointerId); } catch (x) {} poner({ id, sobre: "", despues: false }); },
+    onPointerMove: (e) => {
+      const a = va.current;
+      if (!a) return;
+      // Cerca del borde de la pantalla, se corre sola.
+      if (e.clientY < 70) window.scrollBy(0, -14); else if (e.clientY > window.innerHeight - 70) window.scrollBy(0, 14);
+      const el = document.elementFromPoint(e.clientX, e.clientY), li = el && el.closest ? el.closest("[data-modelo]") : null;
+      const r = li && li.getBoundingClientRect();
+      const n = { id: a.id, sobre: li ? li.dataset.modelo : "", despues: !!r && e.clientY > r.top + r.height / 2 };
+      if (n.sobre !== a.sobre || n.despues !== a.despues) poner(n);
+    },
+    onPointerUp: () => { const a = va.current; poner(null); if (a && a.sobre && a.sobre !== a.id) alSoltar(a.id, a.sobre, a.despues); },
+    onPointerCancel: () => poner(null),
+  });
+  return { arrastre, asa };
+}
+// El número escrito se guarda una sola vez, al terminar, y no letra por letra
+// (296 no pasa por 2 y por 29). Si lo dejan vacío, queda el que estaba.
+function useNumeroAnotado(valor, onGuardar) {
+  const [texto, setTexto] = useState(null);
+  const falta = useRef(false), guardar = useRef(null);
+  guardar.current = () => {
+    if (falta.current && texto && Number(texto) !== valor) onGuardar(Number(texto));
+    falta.current = false;
+  };
+  useEffect(() => {
+    if (texto === null) return undefined;
+    const t = setTimeout(() => guardar.current(), 1200);
+    return () => clearTimeout(t);
+  }, [texto]);
+  useEffect(() => () => guardar.current(), []); // si cambian de pantalla con el número recién escrito
+  return {
+    campo: {
+      type: "text", inputMode: "numeric", autoComplete: "off", value: texto ?? valor,
+      onFocus: (e) => e.target.select(),
+      onChange: (e) => { falta.current = true; setTexto(e.target.value.replace(/\D/g, "").slice(0, 5)); },
+      onBlur: () => { guardar.current(); setTexto(null); },
+      onKeyDown: (e) => { if (e.key === "Enter") e.currentTarget.blur(); },
+    },
+    sumar: (n) => { const base = texto ? Number(texto) : valor; falta.current = false; setTexto(null); onGuardar(Math.max(0, base + n)); },
+  };
+}
+function CampoDeStock({ valor, onGuardar, ...resto }) {
+  return <input {...useNumeroAnotado(valor, onGuardar).campo} {...resto} />;
+}
+function CantidadDeStock({ cantidad, que, onGuardar }) {
+  const { campo, sumar } = useNumeroAnotado(cantidad, onGuardar);
+  return (
+    <span className="dg-stk-cant">
+      <button type="button" aria-label={`Uno menos de ${que}`} disabled={campo.value < 1} onClick={() => sumar(-1)}>−</button>
+      <input {...campo} className={cantidad ? "" : "dg-stk-cero"} aria-label={`Cuántos hay de ${que}`} />
+      <button type="button" aria-label={`Uno más de ${que}`} onClick={() => sumar(1)}>+</button>
+    </span>
+  );
+}
+function QueEspejo({ f }) {
+  return (
+    <>
+      <span className={`dg-stk-dibujo dg-stk-${f.proceso}`}><FormaDibujo pedido={f.dibujo} /></span>
+      <span className="dg-stk-que"><strong>{f.titulo}</strong>{f.bajada && <small>{f.bajada}</small>}</span>
+    </>
+  );
+}
+function StockTallerPanel({ stock, onChange, canEdit, elegidos, onElegir }) {
+  const [modo, setModo] = useState("");
+  const lista = useMemo(() => espejosDelTaller(stock, elegidos), [stock, elegidos]);
+  const ids = lista.map((s) => s.id);
+  const { arrastre, asa } = useLlevarRenglon((id, sobre, despues) => onElegir(llevarA(ids, id, sobre, despues)));
+  const mover = (id, paso) => { const nuevo = moverEnOrden(ids, id, paso); if (nuevo) onElegir(nuevo); };
+  // El que no eligió Facundo queda marcado: si llega a cero no desaparece.
+  const conCantidad = (s, n) => ({ ...s, cantidad: n, ...((elegidos || []).includes(s.id) ? {} : { delTaller: true }) });
+  const anotar = (id, n) => onChange(stock.map((s) => (s.id === id ? conCantidad(s, n) : s)));
+  function tildar(s) {
+    const estaba = ids.includes(s.id);
+    onElegir(estaba ? ids.filter((x) => x !== s.id) : [...ids, s.id]);
+    if (estaba && s.delTaller) onChange(stock.map((x) => (x.id === s.id ? { ...x, delTaller: false } : x)));
+  }
+  const listo = <button type="button" className="dg-btn-primary dg-stk-listo" onClick={() => setModo("")}><Check size={16} /> Listo</button>;
+  if (modo === "elegir") return <div className="dg-page dg-stk">{listo}<ElegirStockTaller stock={stock} ids={ids} onTildar={tildar} />{listo}</div>;
+  return (
+    <div className="dg-page dg-stk">
+      {onElegir && (modo ? listo : (
+        <div className="dg-stk-barra">
+          <button type="button" className="dg-btn-ghost" onClick={() => setModo("elegir")}><ListChecks size={17} /> Elegir modelos</button>
+          <button type="button" className="dg-btn-ghost" disabled={lista.length < 2} onClick={() => setModo("ordenar")}><GripVertical size={17} /> Ordenar</button>
+        </div>
+      ))}
+      {lista.length === 0 && <div className="dg-empty">No hay espejos en la lista.</div>}
+      {lista.length > 0 && (
+        <ul className="dg-stk-lista">
+          {lista.map((s, i) => {
+            const f = fichaDeStock(s), que = [f.titulo, f.bajada].filter(Boolean).join(" "), cantidad = Number(s.cantidad) || 0;
+            if (!modo) return <li key={s.id} className="dg-stk-fila"><QueEspejo f={f} />{canEdit ? <CantidadDeStock cantidad={cantidad} que={que} onGuardar={(n) => anotar(s.id, n)} /> : <b className="dg-stk-solo">{cantidad}</b>}</li>;
+            const sobre = arrastre && arrastre.sobre === s.id && arrastre.id !== s.id;
+            return (
+              <li key={s.id} data-modelo={s.id} className={`dg-stk-fila dg-stk-ordena ${arrastre?.id === s.id ? "dg-stk-llevada" : sobre ? (arrastre.despues ? "dg-stk-despues" : "dg-stk-antes") : ""}`}>
+                <span className="dg-stk-asa" title="Arrastrar" {...asa(s.id)}><GripVertical size={22} /></span>
+                <QueEspejo f={f} />
+                <span className="dg-stk-flechas">
+                  <button type="button" disabled={i === 0} aria-label={`Subir ${que}`} onClick={() => mover(s.id, -1)}><ChevronUp size={20} /></button>
+                  <button type="button" disabled={i === lista.length - 1} aria-label={`Bajar ${que}`} onClick={() => mover(s.id, 1)}><ChevronDown size={20} /></button>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {modo && listo}
+      {canEdit && !modo && <OtraMedida stock={stock} onAnotar={anotar} onAgregar={(s) => onChange([...stock, conCantidad(s, s.cantidad)])} />}
+    </div>
+  );
+}
+// Todos los modelos para tildar cuáles ve el taller. Solo lo usa Facundo.
+function ElegirStockTaller({ stock, ids, onTildar }) {
+  const [busqueda, setBusqueda] = useState("");
+  const [abierto, setAbierto] = useState("");
+  const liso = (t) => textoComparable(t).replace(/(\d)\s*[x×]\s*(\d)/g, "$1x$2");
+  const palabras = liso(busqueda).split(/\s+/).filter(Boolean);
+  const visibles = !palabras.length ? stock : stock.filter((s) => {
+    const f = fichaDeStock(s), t = liso(`${f.titulo} ${f.bajada} #${s.modelo || ""}`);
+    return palabras.every((p) => t.includes(p));
+  });
+  return (
+    <>
+      <input className="dg-pedido-search dg-stk-buscar" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Buscar por medida, forma o código" aria-label="Buscar un modelo" />
+      {visibles.length === 0 && <div className="dg-empty">Ningún modelo coincide con la búsqueda.</div>}
+      {GRUPOS_STOCK_ESPEJOS.map((g) => {
+        const items = visibles.filter((s) => grupoPorNombre(s) === g.id).sort(porMedida);
+        if (!items.length) return null;
+        const elegidos = items.filter((s) => ids.includes(s.id)).length, on = !!palabras.length || abierto === g.id;
+        return (
+          <div className="dg-stk-lista" key={g.id}>
+            <button type="button" className="dg-stk-grupo" aria-expanded={on} disabled={!!palabras.length} onClick={() => setAbierto(on ? "" : g.id)}>
+              <strong>{g.label}</strong><small className={elegidos ? "dg-stk-hay" : ""}>{elegidos} de {items.length}</small><ChevronRight size={18} className={on ? "dg-stk-abierto" : ""} />
+            </button>
+            {on && items.map((s) => {
+              const si = ids.includes(s.id);
+              return (
+                <label key={s.id} className={`dg-stk-fila dg-stk-tilde ${si ? "dg-stk-si" : ""}`}>
+                  <input type="checkbox" checked={si} onChange={() => onTildar(s)} />
+                  <QueEspejo f={fichaDeStock(s)} />
+                  <span className="dg-stk-dato">{Number(s.cantidad) > 0 && <b>hay {s.cantidad}</b>}{s.modelo && <small>#{s.modelo}</small>}</span>
+                </label>
+              );
+            })}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+const FORMAS_DEL_TALLER = [["Rectangular", "Rectangular"], ["Circular", "Circular"], ["Pastilla", "Pastilla"], ["Orgánico", "Orgánico"], ["Capilla Arriba", "Capilla"], ["P. Curvas", "Puntas curvas"], ["Ovalado", "Ovalado"]];
+const TIPOS_DEL_TALLER = [["Simple", "Simple"], ["Esm.", "Esmerilado"], ["Biselado", "Biselado"]];
+// El espejo que anotó el taller, como uno más del stock. El tipo va también en
+// la descripción, que es lo que se lee en Ventas y al cargar un pedido.
+function espejoDelTaller({ forma, tipo, ancho, alto }) {
+  const cual = tipo === "Simple" ? "" : ` ${(TIPOS_DEL_TALLER.find(([v]) => v === tipo) || ["", tipo])[1].toLowerCase()}`;
+  return { ...emptyStockEspejo(), ancho, alto, forma, tipo, descripcion: descripcionCatalogo({ f: forma, a: ancho, h: alto }) + cual };
+}
+// Uno que no está en la lista: la medida, cuántos hay y qué espejo es. Si ya
+// está cargado se elige de ahí, para no tenerlo dos veces.
+function OtraMedida({ stock, onAnotar, onAgregar }) {
+  const [d, setD] = useState(null);
+  if (!d) return <button type="button" className="dg-btn-ghost dg-stk-otra" onClick={() => setD({ ancho: "", alto: "", cuantos: "", forma: "", tipo: "", cual: "" })}><Plus size={18} /> Otra medida</button>;
+  const circular = d.forma === "Circular";
+  const ancho = Number(d.ancho) || 0, alto = circular ? ancho : Number(d.alto) || 0;
+  const armado = ancho >= 10 && alto >= 10 && d.forma && d.tipo;
+  const iguales = armado ? espejosIguales(stock, espejoDelTaller({ ...d, ancho, alto })) : [];
+  const cual = iguales.find((s) => s.id === d.cual);
+  const completo = armado && d.cuantos !== "" && (!iguales.length || cual || d.cual === "otro");
+  const numero = (campo, etiqueta) => (
+    <label>{etiqueta}<input type="text" inputMode="numeric" autoComplete="off" value={d[campo]} onChange={(e) => setD({ ...d, ...(campo === "cuantos" ? {} : { cual: "" }), [campo]: e.target.value.replace(/\D/g, "").slice(0, campo === "cuantos" ? 5 : 3) })} /></label>
+  );
+  const opciones = (campo, lista) => (
+    <div className="dg-stk-opciones">{lista.map(([v, t]) => <button type="button" key={v} aria-pressed={d[campo] === v} className={d[campo] === v ? "dg-stk-on" : ""} onClick={() => setD({ ...d, cual: "", [campo]: v })}>{t}</button>)}</div>
+  );
+  function guardar() {
+    if (!completo) return;
+    if (cual) onAnotar(cual.id, Number(d.cuantos)); else onAgregar({ ...espejoDelTaller({ ...d, ancho, alto }), cantidad: Number(d.cuantos) });
+    setD(null);
+  }
+  return (
+    <div className="dg-stk-nueva">
+      <EnterFlow className="dg-stk-campos" onSubmit={guardar}>
+        {circular ? numero("ancho", "Diámetro") : <>{numero("ancho", "Ancho")}<i>×</i>{numero("alto", "Alto")}</>}
+        {numero("cuantos", "Cuántos hay")}
+      </EnterFlow>
+      <h4>Forma</h4>{opciones("forma", FORMAS_DEL_TALLER)}
+      <h4>Tipo</h4>{opciones("tipo", TIPOS_DEL_TALLER)}
+      {iguales.length > 0 && <><h4>¿Es uno de estos?</h4>{opciones("cual", [...iguales.map((s) => { const f = fichaDeStock(s); return [s.id, `${f.titulo} ${f.bajada}${Number(s.cantidad) > 0 ? ` (hay ${s.cantidad})` : ""}`]; }), ["otro", "Es otro"]])}</>}
+      <div className="dg-stk-pie"><button type="button" className="dg-btn-ghost" onClick={() => setD(null)}>Cancelar</button><button type="button" className="dg-btn-primary" disabled={!completo} onClick={guardar}><Check size={16} /> Anotar</button></div>
+    </div>
+  );
+}
+// ===== FIN DEL STOCK DE ESPEJOS DEL TALLER ==================================
+
 // Campos de precio: los mismos en el alta y en la edición.
 function PreciosStockFields({ v, set }) {
   return (
@@ -19982,7 +20264,7 @@ function StockEspejosPanel({ stock, onChange, canEdit }) {
     setNuevo(emptyStockEspejo());
     setAgregando(false);
   }
-  function updateCantidad(id, val) { onChange(stock.map((s) => (s.id === id ? { ...s, cantidad: Number(val) || 0 } : s))); }
+  function updateCantidad(id, cantidad) { onChange(stock.map((s) => (s.id === id ? { ...s, cantidad } : s))); }
   function removeItem(id) { onChange(stock.filter((s) => s.id !== id)); }
   function guardarEdit() {
     onChange(stock.map((s) => (s.id === editando.id ? { ...editando, cantidad: Number(editando.cantidad) || 0 } : s)));
@@ -20020,7 +20302,7 @@ function StockEspejosPanel({ stock, onChange, canEdit }) {
     : stock;
 
   return (
-    <div className="dg-page">
+    <div className="dg-page dg-stock-pagina">
       {canEdit && faltantes.length > 0 && (
         <button className="dg-btn-ghost dg-suggest-btn" onClick={cargarLista}>
           <Sparkles size={14} /> Cargar la lista de precios — {faltantes.length} {faltantes.length === 1 ? "modelo" : "modelos"}{stock.length ? " que faltan" : ""}
@@ -20121,7 +20403,7 @@ function StockEspejosPanel({ stock, onChange, canEdit }) {
                 </span>
               </div>
               {canEdit && <button className="dg-icon-btn" onClick={() => setEditando({ ...emptyStockEspejo(), ...s })} title="Editar ficha"><Pencil size={14} /></button>}
-              <input type="number" className="dg-stock-cantidad" disabled={!canEdit} value={s.cantidad} onChange={(e) => updateCantidad(s.id, e.target.value)} />
+              <CampoDeStock className="dg-stock-cantidad" disabled={!canEdit} aria-label="Cuántos hay" valor={Number(s.cantidad) || 0} onGuardar={(n) => updateCantidad(s.id, n)} />
               {canEdit && <button className="dg-icon-btn dg-task-del" onClick={() => removeItem(s.id)} title="Borrar modelo"><Trash2 size={14} /></button>}
               {/* Los precios van abajo, a todo el ancho: en el teléfono no se amontonan. */}
               {Number(s.precio) > 0 && (
@@ -29900,7 +30182,7 @@ function SectorPage({
   purchases, onChangePurchases, quoteConfig, onChangeQuoteConfig, quotes, onChangeQuotes,
   leads, onChangeLeads, onCreateIncome, sectors, recursos, onChangeRecursos,
   facturas, onChangeFacturas, enviosLogistica, onChangeEnviosLogistica, reclamos, onChangeReclamos, stockEspejos, onChangeStockEspejos,
-  stockMateriales, onChangeStockMateriales,
+  stockMateriales, onChangeStockMateriales, stockTaller, onChangeStockTaller,
   empleadosSueldo, onChangeEmpleadosSueldo, liquidaciones, onChangeLiquidaciones, onCreatePurchase,
   admins, onChangeAdmins, auditoria, onRegistrar, kommoSubdominio, driveFacturasUrl, editorListas = "", linkResena = "",
   guias = {}, onChangeGuias, turnos = [], onChangeTurnos,
@@ -30072,6 +30354,11 @@ function SectorPage({
       )}
 
       {subpage === "stock" && sector.id === "fabrica" && (
+        canSeePedidos ? <StockTallerPanel stock={stockEspejos} onChange={onChangeStockEspejos} canEdit={canEditStock} elegidos={stockTaller} onElegir={isAdmin && stockTaller !== undefined ? onChangeStockTaller : null} />
+          : <LockedPage label="Stock de espejos" onLogin={onRequestLogin} />
+      )}
+
+      {subpage === "stock" && sector.id === "ventas" && (
         canSeePedidos ? <StockEspejosPanel stock={stockEspejos} onChange={onChangeStockEspejos} canEdit={canEditStock} />
           : <LockedPage label="Stock de espejos" onLogin={onRequestLogin} />
       )}
@@ -33503,6 +33790,99 @@ function Style() {
       .dg-mat-borrar:hover { border-color:var(--dg-danger); background:rgba(var(--dg-danger-rgb),0.1); }
       .dg-icon-btn-on { color:var(--dg-accent); background:color-mix(in srgb, var(--dg-accent) 14%, transparent); }
       .dg-stock-cantidad { width:64px; text-align:center; background:var(--dg-surface-2); border:1px solid rgba(var(--dg-line-rgb),0.1); border-radius:var(--dg-r-control); padding:6px 4px; color:var(--dg-accent); font-family:'JetBrains Mono', monospace; font-weight:700; font-size:13px; }
+      /* --- Stock de espejos del taller (28/12/2026): la medida y la cantidad, sin precios --- */
+      .dg-app .dg-page.dg-stk { width:100%; max-width:820px; margin-left:auto; margin-right:auto; }
+      .dg-stk-barra { display:flex; gap:10px; margin-bottom:14px; }
+      .dg-stk-barra button { flex:1; justify-content:center; min-height:46px; font-size:15px; }
+      .dg-stk-listo { width:100%; justify-content:center; min-height:48px; margin-bottom:14px; font-size:16px; }
+      .dg-stk-lista { list-style:none; margin:0 0 14px; padding:0; overflow:hidden; border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); }
+      .dg-stk-fila { display:grid; grid-template-columns:36px minmax(0,1fr) auto; align-items:center; gap:12px; min-height:66px; padding:9px 13px; }
+      .dg-stk-fila + .dg-stk-fila, .dg-stk-grupo + .dg-stk-fila { border-top:1px solid rgba(var(--dg-line-rgb),.12); }
+      .dg-stk-dibujo { display:flex; align-items:center; justify-content:center; }
+      .dg-stk-dibujo .dg-forma-dibujo { margin:0; color:var(--dg-accent); }
+      .dg-stk-esm .dg-forma-dibujo { color:var(--dg-warning); }
+      .dg-stk-bisel .dg-forma-dibujo { color:var(--dg-estado-bisel); }
+      .dg-stk-que { min-width:0; }
+      .dg-stk-que strong { display:block; font-family:'Jost',sans-serif; font-size:22px; font-weight:600; line-height:1.15; color:var(--dg-text); font-variant-numeric:tabular-nums; }
+      .dg-stk-que small { display:block; margin-top:1px; font-size:14px; line-height:1.25; color:var(--dg-text-dim); overflow-wrap:anywhere; }
+      .dg-stk-cant { display:flex; align-items:center; gap:6px; }
+      .dg-stk-cant button, .dg-stk-flechas button { flex:none; width:46px; height:46px; display:flex; align-items:center; justify-content:center; padding:0; border:1px solid rgba(var(--dg-line-rgb),.2); border-radius:var(--dg-r-control); background:rgba(var(--dg-line-rgb),.05); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:26px; font-weight:500; line-height:1; cursor:pointer; touch-action:manipulation; }
+      .dg-stk-cant button:active { background:var(--dg-accent); color:var(--dg-on-accent); }
+      .dg-stk-cant button:disabled, .dg-stk-flechas button:disabled { opacity:.35; cursor:default; }
+      .dg-app .dg-stk-lista .dg-stk-fila .dg-stk-cant input[type] { font-size:26px !important; }
+      .dg-app .dg-stk-cant input { width:78px; height:46px; padding:0 4px; text-align:center; border:1.5px solid rgba(var(--dg-success-rgb),.5); border-radius:var(--dg-r-control); background:transparent; color:var(--dg-success); font-family:'Jost',sans-serif; font-weight:600; }
+      .dg-app .dg-stk-cant input.dg-stk-cero { border-color:rgba(var(--dg-line-rgb),.2); color:var(--dg-text-dim); font-weight:500; }
+      .dg-stk-solo { min-width:60px; text-align:right; font-family:'Jost',sans-serif; font-size:25px; font-weight:600; }
+      .dg-stk-otra { width:100%; justify-content:center; min-height:50px; font-size:16px; }
+      .dg-stk-nueva { padding:14px 14px 16px; border:1.5px solid var(--dg-accent); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); }
+      .dg-stk-campos { display:flex; align-items:flex-end; gap:8px; }
+      .dg-stk-campos label { flex:1 1 0; min-width:0; font-size:14px; color:var(--dg-text-dim); }
+      .dg-stk-campos label:last-child { margin-left:10px; }
+      .dg-stk-campos i { padding-bottom:11px; font-style:normal; font-size:20px; color:var(--dg-text-dim); }
+      .dg-app .dg-stk-campos input { display:block; width:100%; height:48px; margin-top:4px; padding:0 6px; text-align:center; background:var(--dg-bg, transparent); border:1.5px solid rgba(var(--dg-line-rgb),.3); border-radius:var(--dg-r-control); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:22px !important; font-weight:600; }
+      .dg-app .dg-stk-campos input:focus { outline:none; border-color:var(--dg-accent); }
+      .dg-stk-nueva h4 { margin:16px 0 8px; font-family:'Jost',sans-serif; font-size:15px; font-weight:600; color:var(--dg-text); }
+      .dg-stk-opciones { display:flex; flex-wrap:wrap; gap:8px; }
+      .dg-stk-opciones button { min-height:44px; padding:6px 14px; border:1px solid rgba(var(--dg-line-rgb),.22); border-radius:var(--dg-r-control); background:transparent; color:var(--dg-text); font-family:'Jost',sans-serif; font-size:15px; cursor:pointer; }
+      .dg-stk-opciones .dg-stk-on { border-color:var(--dg-accent); background:var(--dg-accent); color:var(--dg-on-accent); font-weight:600; }
+      .dg-stk-pie { display:flex; gap:10px; margin-top:18px; }
+      .dg-stk-pie button { flex:1; justify-content:center; min-height:48px; font-size:16px; }
+      .dg-stk-ordena { grid-template-columns:34px 36px minmax(0,1fr) auto; }
+      .dg-stk-asa { display:flex; align-items:center; justify-content:center; width:40px; height:48px; margin-left:-6px; color:var(--dg-text-dim); cursor:grab; touch-action:none; }
+      .dg-stk-flechas { display:flex; gap:6px; }
+      .dg-stk-flechas button { width:42px; height:42px; }
+      .dg-stk-llevada { opacity:.45; }
+      .dg-stk-antes { box-shadow:inset 0 4px 0 var(--dg-accent); }
+      .dg-stk-despues { box-shadow:inset 0 -4px 0 var(--dg-accent); }
+      .dg-app .dg-stk-buscar { width:100%; min-height:46px; margin-bottom:12px; font-size:16px; }
+      .dg-stk-grupo { display:grid; grid-template-columns:minmax(0,1fr) auto 18px; align-items:center; gap:12px; width:100%; min-height:54px; padding:8px 14px; border:0; background:transparent; color:var(--dg-text); font-family:'Jost',sans-serif; text-align:left; cursor:pointer; }
+      .dg-stk-grupo:disabled { cursor:default; }
+      .dg-stk-grupo strong { font-size:17px; font-weight:600; }
+      .dg-stk-grupo small { font-size:14px; color:var(--dg-text-dim); }
+      .dg-stk-grupo .dg-stk-hay { color:var(--dg-success); font-weight:600; }
+      .dg-stk-grupo svg { color:var(--dg-text-dim); transition:transform .15s ease; }
+      .dg-stk-abierto { transform:rotate(90deg); }
+      .dg-stk-tilde { grid-template-columns:26px 36px minmax(0,1fr) auto; min-height:58px; cursor:pointer; }
+      .dg-stk-tilde input { width:22px; height:22px; margin:0; accent-color:var(--dg-accent); }
+      .dg-stk-tilde .dg-stk-que strong { font-size:18px; }
+      .dg-stk-si { background:rgba(var(--dg-accent-rgb),.1); }
+      .dg-stk-dato { display:flex; flex-direction:column; align-items:flex-end; gap:1px; font-size:14px; }
+      .dg-stk-dato b { font-weight:600; color:var(--dg-success); white-space:nowrap; }
+      .dg-stk-dato small { font-size:12px; color:var(--dg-text-dim); }
+      @media (max-width:430px) {
+        .dg-stk-fila { gap:9px; padding:9px 10px; }
+        .dg-stk-cant { gap:4px; }
+        .dg-stk-cant button { width:44px; }
+        .dg-app .dg-stk-cant input { width:66px; }
+        .dg-stk-tilde { grid-template-columns:24px 34px minmax(0,1fr) auto; }
+        .dg-stk-ordena { grid-template-columns:30px 34px minmax(0,1fr) auto; }
+      }
+      /* --- Stock de materiales: cada grupo con su color --- */
+      .dg-mat-grupo { --mc:var(--dg-text-dim); --mc-rgb:var(--dg-line-rgb); }
+      .dg-app .dg-mat-grupo { padding:0; overflow:hidden; }
+      .dg-mat-g-vidrio { --mc:#4FC3F7; --mc-rgb:79,195,247; }
+      .dg-mat-g-perfileria { --mc:#A9BACF; --mc-rgb:169,186,207; }
+      .dg-mat-g-iluminacion { --mc:#FFD54A; --mc-rgb:255,213,74; }
+      .dg-mat-g-electronica { --mc:#B79CFF; --mc-rgb:183,156,255; }
+      .dg-mat-g-quimicos { --mc:#FF8FC7; --mc-rgb:255,143,199; }
+      .dg-mat-g-embalaje { --mc:#FFA45C; --mc-rgb:255,164,92; }
+      .dg-mat-g-ferreteria { --mc:#7FA0FF; --mc-rgb:127,160,255; }
+      .dg-app[data-theme="light"] .dg-mat-g-vidrio { --mc:#1F6FA8; --mc-rgb:31,111,168; }
+      .dg-app[data-theme="light"] .dg-mat-g-perfileria { --mc:#4A5A70; --mc-rgb:74,90,112; }
+      .dg-app[data-theme="light"] .dg-mat-g-iluminacion { --mc:#8A6100; --mc-rgb:214,158,10; }
+      .dg-app[data-theme="light"] .dg-mat-g-electronica { --mc:#6440C0; --mc-rgb:100,64,192; }
+      .dg-app[data-theme="light"] .dg-mat-g-quimicos { --mc:#B02A74; --mc-rgb:176,42,116; }
+      .dg-app[data-theme="light"] .dg-mat-g-embalaje { --mc:#A64F0C; --mc-rgb:206,98,18; }
+      .dg-app[data-theme="light"] .dg-mat-g-ferreteria { --mc:#2F52C4; --mc-rgb:47,82,196; }
+      .dg-app .dg-mat-cab { gap:10px; margin:0; padding:9px 13px; background:rgba(var(--mc-rgb),.2); color:var(--dg-text); font-size:15px; }
+      .dg-mat-cab i { display:flex; align-items:center; justify-content:center; width:30px; height:30px; border-radius:var(--dg-r-control); background:var(--mc); color:#10151A; }
+      .dg-app[data-theme="light"] .dg-mat-cab i { color:#FFFFFF; }
+      .dg-app .dg-mat-grupo .dg-mat-lista { margin:0; border:0; border-radius:0; background:transparent; box-shadow:none; }
+      .dg-mat-grupo .dg-mat-btn { background:rgba(var(--mc-rgb),.14); border-color:rgba(var(--mc-rgb),.4); }
+      .dg-mat-fila-bien .dg-mat-cant, .dg-mat-fila-bien .dg-mat-cant-ro { color:var(--dg-success); }
+      .dg-mat-fila-bien .dg-mat-cant { border-color:rgba(var(--dg-success-rgb),.45); }
+      .dg-stock-pagina > .dg-suggest-btn { margin:0 0 12px; }
+      .dg-app .dg-aumento-fila input { height:40px; padding:0 10px; text-align:center; background:var(--dg-surface-2); border:1px solid rgba(var(--dg-line-rgb),.2); border-radius:var(--dg-r-control); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:16px; }
 
       .dg-quickviews { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px; }
 
