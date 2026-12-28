@@ -1303,6 +1303,7 @@ const SECTOR_SUBPAGES = {
     { id: "envios", label: "Envíos" },
     { id: "interior", label: "Envíos al interior" },
     { id: "retiros", label: "Retiros en el local" },
+    { id: "registro", label: "Registro del día", soloAdmin: true },
     { id: "meli", label: "Mercado Libre" },
     { id: "historial", label: "Historial de envíos" },
     { id: "facturas", label: "Facturas pendientes" },
@@ -24362,6 +24363,40 @@ function resultadosDelRegistro(r) {
     interior: r.interior.total ? parte(r.interior) : nada("No tenían"),
   };
 }
+// El encabezado de los registros del día (Fábrica y PostVenta): qué día se está
+// mirando, la semana y un botón por día con lo que se hizo. `deDia(f)` dice
+// { hechos, total } de ese día, o nada si no hay.
+function CabezaDelRegistro({ fecha, onFecha, hoyIso, desde, ultimo, semana, deDia }) {
+  const lunes = lunesDeLaSemana(fecha);
+  function moverSemana(n) {
+    const f = isoLocal(sumarDias(new Date(`${fecha}T12:00:00`), n * 7));
+    onFecha(f > ultimo ? ultimo : f < desde ? desde : f);
+  }
+  return (
+    <>
+      <div className="dg-camino-cab">
+        <h3>{nombreDiaTaller(fecha, hoyIso).replace(/^(Hoy|Mañana) · /, "")}{fecha === hoyIso && <span className="dg-reg-hoy">Hoy</span>}</h3>
+        <div className="dg-reg-semana">
+          <button type="button" className="dg-icon-btn" onClick={() => moverSemana(-1)} disabled={lunes <= desde} aria-label="Semana anterior"><ChevronLeft size={18} /></button>
+          <span>Semana del {diaCortoTaller(lunes).split(" ")[1]}</span>
+          <button type="button" className="dg-icon-btn" onClick={() => moverSemana(1)} disabled={lunes >= lunesDeLaSemana(ultimo)} aria-label="Semana siguiente"><ChevronRight size={18} /></button>
+        </div>
+      </div>
+      <div className="dg-impr-semana dg-reg-dias" role="group" aria-label="Días" style={semana.length === 6 ? undefined : { gridTemplateColumns: `repeat(${semana.length}, 1fr)` }}>
+        {semana.map((f) => {
+          const l = deDia(f);
+          return (
+            <button key={f} type="button" aria-pressed={f === fecha} disabled={f < desde || f > ultimo} className={f === fecha ? "dg-impr-modo-on" : ""} onClick={() => onFecha(f)}
+              aria-label={`${diaCortoTaller(f)}${l?.total ? `: ${l.hechos} de ${l.total}` : ""}`}>
+              <small>{diaCortoTaller(f).slice(0, 3)}</small>{Number(f.slice(8, 10))}
+              <span className={`dg-reg-barra ${l?.total ? "" : "dg-reg-barra-nada"}`}><i style={{ width: `${l?.total ? Math.round((l.hechos / l.total) * 100) : 0}%` }} /></span>
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
 // Fábrica › Registro del día. Lo ve solo el administrador.
 function RegistroDelDiaPanel({ pedidos, materiales, orden, reclamos }) {
   const ahora = new Date();
@@ -24405,10 +24440,6 @@ function RegistroDelDiaPanel({ pedidos, materiales, orden, reclamos }) {
     .map((f) => [f, registroDelDia({ pedidos, fecha: f, hoyIso, foto: fotos[f], orden, materiales, ahora })])),
   [pedidos, materiales, orden, fotos, lunes, hoyIso, cerrado]); // eslint-disable-line react-hooks/exhaustive-deps
   const r = dias[fecha];
-  function moverSemana(n) {
-    const f = isoLocal(sumarDias(new Date(`${fecha}T12:00:00`), n * 7));
-    setFecha(f > ultimo ? ultimo : f < REGISTRO_DESDE ? REGISTRO_DESDE : f);
-  }
   const irA = (id) => cuerpo.current?.querySelector(`.dg-reg-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   const espejos = (n) => `${n} espejo${n === 1 ? "" : "s"}`;
   const dicho = (texto, malo, abajo) => <p className={`dg-reg-dicho ${malo ? "dg-reg-dicho-mal" : ""}`}>{texto}{abajo && <small>{abajo}</small>}</p>;
@@ -24417,26 +24448,7 @@ function RegistroDelDiaPanel({ pedidos, materiales, orden, reclamos }) {
   return (
     <div className="dg-page dg-reg">
       <section className="dg-camino">
-        <div className="dg-camino-cab">
-          <h3>{nombreDiaTaller(fecha, hoyIso).replace(/^(Hoy|Mañana) · /, "")}{fecha === hoyIso && <span className="dg-reg-hoy">Hoy</span>}</h3>
-          <div className="dg-reg-semana">
-            <button type="button" className="dg-icon-btn" onClick={() => moverSemana(-1)} disabled={semana[0] <= REGISTRO_DESDE} aria-label="Semana anterior"><ChevronLeft size={18} /></button>
-            <span>Semana del {diaCortoTaller(lunes).split(" ")[1]}</span>
-            <button type="button" className="dg-icon-btn" onClick={() => moverSemana(1)} disabled={semana[5] >= ultimo} aria-label="Semana siguiente"><ChevronRight size={18} /></button>
-          </div>
-        </div>
-        <div className="dg-impr-semana dg-reg-dias" role="group" aria-label="Días">
-          {semana.map((f) => {
-            const l = dias[f]?.lista;
-            return (
-              <button key={f} type="button" aria-pressed={f === fecha} disabled={!sePuede(f)} className={f === fecha ? "dg-impr-modo-on" : ""} onClick={() => setFecha(f)}
-                aria-label={`${diaCortoTaller(f)}${l?.total ? `: ${l.hechos} de ${l.total}` : ""}`}>
-                <small>{diaCortoTaller(f).slice(0, 3)}</small>{Number(f.slice(8, 10))}
-                <span className={`dg-reg-barra ${l?.total ? "" : "dg-reg-barra-nada"}`}><i style={{ width: `${l?.total ? Math.round((l.hechos / l.total) * 100) : 0}%` }} /></span>
-              </button>
-            );
-          })}
-        </div>
+        <CabezaDelRegistro fecha={fecha} onFecha={setFecha} hoyIso={hoyIso} desde={REGISTRO_DESDE} ultimo={ultimo} semana={semana} deDia={(f) => dias[f]?.lista} />
         {!r && !error && <div className="dg-loading" style={{ padding: 30 }}><Loader2 className="dg-spin" size={20} /><span>Buscando el día…</span></div>}
         {!r && error && <div className="dg-empty">No se pudo leer. Revisá la conexión. <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setIntento(intento + 1)}>Probar de nuevo</button></div>}
         {r && (
@@ -24491,6 +24503,231 @@ function RegistroDelDiaPanel({ pedidos, materiales, orden, reclamos }) {
   );
 }
 // ===== FIN REGISTRO DEL DÍA ==================================================
+// ===== REGISTRO DEL DÍA DE POSTVENTA (28/12/2026) ============================
+// En lugar de «Mi turno». Facundo eligió: «se arma solo: entregas hechas,
+// retiros, reclamos movidos, plata cobrada y lo que quedó pendiente». Nadie
+// anota nada: sale de las fechas que ya guardan los pedidos, los reclamos y las
+// salidas, así que tampoco baja nada nuevo de la base.
+const REGISTRO_PV_DESDE = "2026-11-02"; // desde ahí están anotados los pagos
+const salioYa = (p) => ["Entregado", "Despachado"].includes(p?.estado);
+function diaQueSalio(p) {
+  if (!salioYa(p)) return "";
+  return p.metodo === "Interior" ? diaDeFecha(p.despachadoFecha) || diaDeFecha(p.entregadoFecha) : diaDeFecha(p.entregadoFecha);
+}
+function horaQueSalio(p) {
+  const f = p.metodo === "Interior" ? p.despachadoFecha || p.entregadoFecha : p.entregadoFecha;
+  return String(f || "").length > 10 ? horaCorta(f) : "";
+}
+// Los pedidos por venta: el de varios espejos es un solo renglón.
+function pedidosPorVenta(pedidos) {
+  const m = new Map();
+  (pedidos || []).forEach((p) => {
+    if (!p || p.estado === "Cancelado") return;
+    const clave = p.grupoId || p.id;
+    if (!m.has(clave)) m.set(clave, []);
+    m.get(clave).push(p);
+  });
+  return [...m.entries()].map(([clave, items]) => ({ clave, items: items.sort((a, b) => (a.orden || 0) - (b.orden || 0)) }));
+}
+function datosDeLaVenta(items) {
+  const p = items[0];
+  return {
+    cliente: p.cliente || "Sin nombre", ordenes: [...new Set(items.map((x) => x.orden).filter(Boolean))].map((o) => `#${o}`).join(", "),
+    metodo: p.metodo, donde: p.metodo === "Interior" ? [p.localidad, p.provincia].filter(Boolean).join(", ") : p.metodo === "Retira" ? "" : p.barrio || "",
+    espejos: items.map((x) => `${cantU(x)}${medidaEspejo(x) || "espejo"}`).join(", "), cambio: items.some(esPedidoDeReclamo),
+  };
+}
+// El reclamo tal como estaba al terminar ese día: cada paso guarda su fecha.
+function reclamoComoEstaba(r, dia) {
+  const abierto = { ...r, finalizado: false, finalizadoFecha: "", estado: "Pendiente" };
+  if (!solucionDeReclamo(r)) return abierto;
+  const dados = pasoActualReclamo(r).pasos.filter((p) => { const d = diaDeFecha(r.pasosFechas?.[p.id]); return d && d <= dia; });
+  return dados.length ? { ...abierto, paso: dados[dados.length - 1].id } : { ...abierto, solucionId: "", paso: "" };
+}
+function movimientosDelReclamo(r, dia) {
+  const out = [];
+  const nuevo = diaDeFecha(r.fecha) === dia;
+  if (nuevo && r.desdeLink) out.push("lo cargó el cliente desde su link");
+  const sol = solucionDeReclamo(r);
+  if (sol) pasoActualReclamo(r).pasos.forEach((p, i) => { if (!p.fin && diaDeFecha(r.pasosFechas?.[p.id]) === dia) out.push(i === 0 ? `se eligió «${sol.label}»` : `pasó a «${p.nombre}»`); });
+  if (diaDeFecha(r.visitaHecha) === dia) out.push("fueron al domicilio");
+  const cerrado = reclamoFinalizado(r) && diaDeFecha(r.finalizadoFecha) === dia;
+  const tardo = cerrado ? diasEntreDias(r.fecha, r.finalizadoFecha) : null;
+  return {
+    tipo: cerrado ? "cerrado" : nuevo ? "nuevo" : out.length ? "avanzo" : "",
+    textos: cerrado ? [sol?.label || "", tardo ? `tardó ${tardo} día${tardo === 1 ? "" : "s"}` : ""].filter(Boolean) : out,
+  };
+}
+function registroDePostventa({ pedidos, reclamos, salidas, fecha, hoyIso, ahora }) {
+  const esHoy = fecha === hoyIso;
+  const cerrado = !esHoy || ahora.getHours() >= HORA_CIERRE_AUTOMATICO;
+  const entregas = [], retiros = [], cobros = [], pend = { salidas: [], avisar: [], reclamos: [] };
+  const dia = (f) => diaCortoTaller(f);
+  // Cómo sigue algo que ese día quedó pendiente.
+  const despues = (f, hecho, falta) => (f ? { tono: "nada", texto: `${hecho} el ${dia(f)}` } : { tono: "mal", texto: falta });
+  pedidosPorVenta(pedidos).forEach(({ clave, items }) => {
+    const deEse = items.filter((p) => diaQueSalio(p) === fecha);
+    if (deEse.length) {
+      const d = datosDeLaVenta(deEse), saldo = deEse.reduce((t, p) => t + Math.max(0, pedidoSaldo(p)), 0);
+      (d.metodo === "Retira" ? retiros : entregas).push({ clave, ...d, hora: deEse.map(horaQueSalio).filter(Boolean).sort().pop() || "" });
+      if (saldo > 0) cobros.push({ clave: `s|${clave}`, ...d, que: d.metodo === "Retira" ? "Saldo, al retirar" : d.metodo === "Interior" ? "Saldo, al despachar" : "Saldo, al entregar", monto: saldo });
+    }
+    pagosDeLaVenta(items).filter((p) => diaDeFecha(p.fecha) === fecha && Number(p.monto) > 0).forEach((p) => {
+      cobros.push({ clave: `p|${p.id}`, ...datosDeLaVenta(items), que: `Pago anotado${MEDIOS_PAGO[p.medio] ? `, ${MEDIOS_PAGO[p.medio].toLowerCase()}` : ""}`, monto: Number(p.monto) });
+    });
+    // Lo que a esa altura no había salido. Un entregado viejo sin fecha no cuenta.
+    const quedaban = items.filter((p) => (salioYa(p) ? diaQueSalio(p) > fecha : true));
+    if (!quedaban.length) return;
+    const d = datosDeLaVenta(quedaban), salio = quedaban.every(salioYa) ? quedaban.map(diaQueSalio).sort().pop() : "";
+    const para = quedaban.filter((p) => METODOS_ENVIO_GENERAL.includes(p.metodo)).map((p) => diaDeFecha(p.fechaEnvio)).filter(Boolean).sort()[0] || "";
+    const listo = quedaban.map((p) => diaDeFecha(p.produccionListaFecha) || diaDeFecha(p.produccionEmbaladoFecha));
+    const aviso = quedaban.map((p) => (p.clienteAvisado || p.clienteAvisadoFecha ? diaDeFecha(p.clienteAvisadoFecha) || "0000-00-00" : "")).filter(Boolean).sort()[0] || "";
+    const desde = listo.every(Boolean) && (salio || quedaban.every(pedidoEstaListo)) ? listo.sort().pop() : "";
+    const sinAvisar = !!desde && desde <= fecha && (!aviso || aviso > fecha);
+    // Uno que no salió y encima no se avisó es un solo pendiente, no dos.
+    if (para && para <= fecha) {
+      pend.salidas.push({ clave: `e|${clave}`, ...d, desde: para,
+        sub: [ENTREGA_ESTILO[d.metodo]?.corto || d.metodo, d.donde, para < fecha ? `estaba para el ${dia(para)}` : "", esHoy && !quedaban.every(pedidoEstaListo) ? "sigue en fábrica" : sinAvisar ? "sin avisar al cliente" : ""].filter(Boolean).join(" · "),
+        chip: esHoy ? (para < fecha ? { tono: "mal", texto: "Atrasada" } : { tono: cerrado ? "mal" : "medio", texto: cerrado ? "No salió" : "Para hoy" }) : despues(salio, "Salió", "Sigue sin salir") });
+    } else if (sinAvisar) {
+      const hace = diasEntreDias(desde, fecha) || 0;
+      pend.avisar.push({ clave: `a|${clave}`, ...d, desde, sub: [d.espejos, esHoy ? "" : hace ? `listo hacía ${hace} día${hace === 1 ? "" : "s"}` : "quedó listo ese día"].filter(Boolean).join(" · "),
+        chip: esHoy ? { tono: hace >= 3 ? "mal" : "medio", texto: hace ? `Listo hace ${hace} día${hace === 1 ? "" : "s"}` : "Listo hoy" } : despues(aviso || salio, aviso ? "Le avisaron" : "Salió", "Sigue sin avisar") });
+    }
+  });
+  (salidas || []).forEach((m) => {
+    if (!m) return;
+    const hecha = m.hecho ? diaDeFecha(m.hechoFecha) : "", para = diaDeFecha(m.fecha), t = tipoDeSalida(m);
+    const d = { cliente: m.cliente || t.quien, ordenes: "", metodo: "", etiqueta: t.corto, donde: m.barrio || "", espejos: m.motivo || "" };
+    if (hecha === fecha) {
+      entregas.push({ clave: `m|${m.id}`, ...d, hora: "" });
+      if (Number(m.cobrar) > 0) cobros.push({ clave: `c|${m.id}`, ...d, que: `${t.label}, se cobró`, monto: Number(m.cobrar) });
+    } else if (para && para <= fecha && (!m.hecho || hecha > fecha)) {
+      pend.salidas.push({ clave: `m|${m.id}`, ...d, desde: para, sub: [t.label, d.donde, para < fecha ? `estaba para el ${dia(para)}` : ""].filter(Boolean).join(" · "),
+        chip: esHoy ? (para < fecha ? { tono: "mal", texto: "Atrasada" } : { tono: cerrado ? "mal" : "medio", texto: cerrado ? "No salió" : "Para hoy" }) : despues(hecha, "Se hizo", "Sigue sin hacerse") });
+    }
+  });
+  const movidos = [];
+  (reclamos || []).forEach((r) => {
+    if (!r) return;
+    const mov = movimientosDelReclamo(r, fecha), d = { clave: r.id, cliente: r.cliente || "Sin nombre", ordenes: r.ordenOrigen ? `#${r.ordenOrigen}` : "" };
+    if (mov.tipo) movidos.push({ ...d, sub: [etiquetaMotivoReclamo(r), ...mov.textos].join(" · "), chip: { cerrado: { tono: "bien", texto: "Cerrado" }, nuevo: { tono: "medio", texto: "Nuevo" }, avanzo: { tono: "nada", texto: "Avanzó" } }[mov.tipo] });
+    const fin = reclamoFinalizado(r), cierre = fin ? diaDeFecha(r.finalizadoFecha) : "", desde = diaDeFecha(r.fecha);
+    // Uno cerrado sin fecha es de los viejos: no se sabe hasta cuándo estuvo abierto.
+    if (!desde || desde > fecha || (fin && !(cierre > fecha))) return;
+    const antes = reclamoComoEstaba(r, fecha);
+    if (aQuienLeTocaElReclamo(antes, fecha, pedidos) !== "nosotros") return;
+    const hace = diasEntreDias(desde, fecha) || 0;
+    pend.reclamos.push({ ...d, desde, sub: [etiquetaMotivoReclamo(r), ahoraDeReclamo(antes, fecha, pedidos)].join(" · "),
+      chip: esHoy ? { tono: hace >= DIAS_RECLAMO_URGENTE ? "mal" : "medio", texto: hace ? `Hace ${hace} día${hace === 1 ? "" : "s"}` : "De hoy" } : fin ? { tono: "nada", texto: `Se cerró el ${dia(cierre)}` } : { tono: "medio", texto: "Sigue abierto" } });
+  });
+  const porHora = (a, b) => (a.hora || "99").localeCompare(b.hora || "99") || a.cliente.localeCompare(b.cliente);
+  Object.values(pend).forEach((l) => l.sort((a, b) => a.desde.localeCompare(b.desde) || a.cliente.localeCompare(b.cliente)));
+  return {
+    fecha, esHoy, cerrado, entregas: entregas.sort(porHora), retiros: retiros.sort(porHora), reclamos: movidos,
+    cobros: cobros.sort((a, b) => b.monto - a.monto), cobrado: cobros.reduce((t, c) => t + c.monto, 0),
+    pend, pendientes: pend.salidas.length + pend.avisar.length + pend.reclamos.length,
+    // Para la barra de cada día: lo que salió contra lo que tenía que salir.
+    dia: { hechos: entregas.length + retiros.length, total: entregas.length + retiros.length + pend.salidas.length },
+  };
+}
+function RenglonRegistroPV({ f, sub, children }) {
+  return (
+    <div className="dg-regpv-fila">
+      <div className="dg-regpv-quien"><b>{f.cliente}</b>{f.ordenes && <i>{f.ordenes}</i>}{f.cambio && <em>Reclamo</em>}{sub && <small>{sub}</small>}</div>
+      <div className="dg-regpv-der">{children}</div>
+    </div>
+  );
+}
+const ChipRegistro = ({ chip }) => <span className={`dg-reg-chip dg-reg-${chip.tono}`}>{chip.tono === "bien" && <Check size={15} />}{chip.texto}</span>;
+// PostVenta › Registro del día. Lo ve solo el administrador, como el de Fábrica.
+function RegistroPostventaPanel({ pedidos, reclamos, salidas }) {
+  const ahora = new Date();
+  const hoyIso = isoLocal(ahora);
+  const cuerpo = useRef(null);
+  const armar = (f) => registroDePostventa({ pedidos, reclamos, salidas, fecha: f, hoyIso, ahora });
+  // Un domingo no se trabaja: aparece solo si ese día se marcó algo.
+  const huboAlgo = (r) => r.entregas.length + r.retiros.length + r.reclamos.length + r.cobros.length > 0;
+  const [fecha, setFecha] = useState(() => (ahora.getDay() === 0 && !huboAlgo(armar(hoyIso)) ? isoLocal(sumarDias(ahora, -1)) : hoyIso));
+  const lunes = lunesDeLaSemana(fecha);
+  const cerrado = ahora.getHours() >= HORA_CIERRE_AUTOMATICO;
+  const dias = useMemo(() => Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((n) => isoLocal(sumarDias(new Date(`${lunes}T12:00:00`), n)))
+    .filter((f) => f >= REGISTRO_PV_DESDE && f <= hoyIso).map((f) => [f, armar(f)])),
+  [pedidos, reclamos, salidas, lunes, hoyIso, cerrado]); // eslint-disable-line react-hooks/exhaustive-deps
+  const semana = [0, 1, 2, 3, 4, 5, 6].map((n) => isoLocal(sumarDias(new Date(`${lunes}T12:00:00`), n))).filter((f, i) => i < 6 || f === fecha || (dias[f] && huboAlgo(dias[f])));
+  const r = dias[fecha];
+  const irA = (id) => cuerpo.current?.querySelector(`.dg-regpv-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const dicho = (texto, abajo) => <p className="dg-reg-dicho">{texto}{abajo && <small>{abajo}</small>}</p>;
+  const deEse = r.esHoy ? "Hoy" : "Ese día";
+  const cuantas = (n, nada) => ({ tono: n ? "" : "nada", texto: n ? String(n) : nada, lleno: n ? 100 : 0 });
+  const resultados = [
+    ["entregas", "Entregas", Truck, { ...cuantas(r.entregas.length, "Ninguna"), lleno: r.entregas.length ? Math.round((r.entregas.length / (r.entregas.length + r.pend.salidas.length)) * 100) : 0 }],
+    ["retiros", "Retiros", Package, cuantas(r.retiros.length, "Ninguno")],
+    ["reclamos", "Reclamos", AlertTriangle, cuantas(r.reclamos.length, "Ninguno")],
+    ["plata", "Plata cobrada", CircleDollarSign, r.cobrado ? { tono: "", texto: money(r.cobrado), lleno: 100 } : cuantas(0, "Nada")],
+    ["pend", r.cerrado ? "Quedó pendiente" : "Falta hacer", Clock, r.pendientes ? { tono: r.cerrado ? "rojo" : "", texto: String(r.pendientes), lleno: 0 } : { tono: "listo", texto: "Nada", lleno: 100 }],
+  ];
+  const grupoPend = (titulo, lista) => lista.length > 0 && (
+    <>
+      <div className="dg-plis-grupo">{titulo}</div>
+      {lista.map((f) => <RenglonRegistroPV key={f.clave} f={f} sub={f.sub}><ChipRegistro chip={f.chip} /></RenglonRegistroPV>)}
+    </>
+  );
+  return (
+    <div className="dg-page dg-reg dg-regpv">
+      <section className="dg-camino">
+        <CabezaDelRegistro fecha={fecha} onFecha={setFecha} hoyIso={hoyIso} desde={REGISTRO_PV_DESDE} ultimo={hoyIso} semana={semana} deDia={(f) => dias[f]?.dia} />
+        <div className="dg-camino-pasos dg-reg-res" style={{ "--n": 5, "--nc": 3 }}>
+          {resultados.map(([id, nombre, Icono, res]) => (
+            <button key={id} type="button" className={`dg-paso dg-reg-paso ${res.tono ? `dg-paso-${res.tono}` : ""}`} onClick={() => irA(id)}>
+              <span className="dg-paso-aro" style={{ "--p": res.lleno }}>{res.tono === "listo" ? <Check /> : <Icono />}</span>
+              <strong>{nombre}</strong>
+              <em>{res.texto}</em>
+            </button>
+          ))}
+        </div>
+      </section>
+      <div className="dg-reg-cuerpo" ref={cuerpo}>
+        <div className="dg-reg-col">
+          <section className="dg-camino dg-regpv-entregas">
+            <div className="dg-plis-cab"><h4>Entregas{r.entregas.length > 0 && <span>{r.entregas.length}</span>}</h4></div>
+            {r.entregas.map((f) => (
+              <RenglonRegistroPV key={f.clave} f={f} sub={[f.donde, f.espejos].filter(Boolean).join(" · ")}>
+                {f.metodo ? <EtiquetaEntrega metodo={f.metodo} chica /> : <span className="dg-reg-chip">{f.etiqueta}</span>}{f.hora && <small>{f.hora}</small>}
+              </RenglonRegistroPV>
+            ))}
+            {!r.entregas.length && dicho(r.esHoy && !r.cerrado ? "Todavía no se marcó ninguna entrega" : `${deEse} no hubo entregas`)}
+          </section>
+          <section className="dg-camino dg-regpv-retiros">
+            <div className="dg-plis-cab"><h4>Retiros en el local{r.retiros.length > 0 && <span>{r.retiros.length}</span>}</h4></div>
+            {r.retiros.map((f) => <RenglonRegistroPV key={f.clave} f={f} sub={f.espejos}>{f.hora && <small>{f.hora}</small>}</RenglonRegistroPV>)}
+            {!r.retiros.length && dicho(r.esHoy && !r.cerrado ? "Todavía no retiró nadie" : `${deEse} no retiró nadie`)}
+          </section>
+          <section className="dg-camino dg-regpv-reclamos">
+            <div className="dg-plis-cab"><h4>Reclamos movidos{r.reclamos.length > 0 && <span>{r.reclamos.length}</span>}</h4></div>
+            {r.reclamos.map((f) => <RenglonRegistroPV key={f.clave} f={f} sub={f.sub}><ChipRegistro chip={f.chip} /></RenglonRegistroPV>)}
+            {!r.reclamos.length && dicho(`${deEse} no se movió ningún reclamo`)}
+          </section>
+        </div>
+        <div className="dg-reg-col">
+          <section className={`dg-camino dg-regpv-pend ${r.cerrado && r.pendientes ? "dg-regpv-mal" : ""}`}>
+            <div className="dg-plis-cab"><h4>{r.cerrado ? "Quedó pendiente" : "Falta hacer"}{r.pendientes > 0 && <span>{r.pendientes}</span>}</h4></div>
+            {grupoPend(r.cerrado ? "No salieron" : "Falta que salgan", r.pend.salidas)}
+            {grupoPend("Listos sin avisar al cliente", r.pend.avisar)}
+            {grupoPend("Reclamos que nos tocan", r.pend.reclamos)}
+            {!r.pendientes && dicho(r.cerrado ? "No quedó nada pendiente" : "No falta nada")}
+          </section>
+          <section className="dg-camino dg-regpv-plata">
+            <div className="dg-plis-cab"><h4>Plata cobrada</h4>{r.cobrado > 0 && <b className="dg-regpv-total">{money(r.cobrado)}</b>}</div>
+            {r.cobros.map((f) => <RenglonRegistroPV key={f.clave} f={f} sub={f.que}><b>{money(f.monto)}</b></RenglonRegistroPV>)}
+            {!r.cobros.length && dicho(r.esHoy && !r.cerrado ? "Todavía no se cobró nada" : `${deEse} no se cobró nada`)}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
+// ===== FIN REGISTRO DE POSTVENTA =============================================
 // El papel que va al grabador sirve de remito: lo que se entrega, cuántas
 // piezas, qué día y las firmas de los dos.
 function RemitoGrabado({ pedidos, lineas }) {
@@ -30719,6 +30956,7 @@ function SectorPage({
       )}
 
       {subpage === "registro" && sector.id === "fabrica" && isAdmin && <RegistroDelDiaPanel pedidos={pedidos} materiales={stockMateriales} orden={ordenFabrica} reclamos={reclamos} />}
+      {subpage === "registro" && sector.id === "postventa" && isAdmin && <RegistroPostventaPanel pedidos={pedidos} reclamos={reclamos} salidas={enviosLogistica || []} />}
 
       {subpage === "materiales" && sector.id === "fabrica" && (
         canSeePedidos ? <StockMaterialesPanel stock={stockMateriales} onChange={onChangeStockMateriales} canEdit={canEditStock} puedeBorrar={puedeBorrar} session={session} />
@@ -33939,6 +34177,26 @@ function Style() {
         .dg-reg-insumo { grid-template-columns:minmax(0,1fr) auto; }
         .dg-reg-lista .dg-plis-cab h4 span { display:block; margin:2px 0 0; }
         .dg-reg-dicho { padding:15px 13px 17px; font-size:16px; }
+      }
+      /* PostVenta › Registro del día (28/12/2026) */
+      .dg-regpv .dg-reg-cuerpo { grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); }
+      .dg-regpv-fila { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 14px; min-height:56px; padding:8px 20px; border-top:1px solid rgba(var(--dg-line-rgb),.12); color:var(--dg-text); }
+      .dg-regpv-quien { min-width:0; font-size:16px; line-height:1.25; overflow-wrap:break-word; }
+      .dg-regpv-quien b { font-weight:600; }
+      .dg-regpv-quien i { margin-left:8px; font-family:'JetBrains Mono',monospace; font-size:12.5px; font-style:normal; font-weight:700; color:var(--dg-accent-2); }
+      .dg-regpv-quien em { margin-left:8px; font-size:13px; font-style:normal; font-weight:600; color:var(--dg-text-dim); }
+      .dg-regpv-quien small { display:block; margin-top:2px; font-size:14px; color:var(--dg-text-dim); }
+      .dg-regpv-der { display:flex; flex-direction:column; align-items:flex-end; gap:3px; font-size:16px; text-align:right; white-space:nowrap; }
+      .dg-regpv-der > b, .dg-regpv-total { font-weight:700; font-variant-numeric:tabular-nums; }
+      .dg-regpv-der small { font-size:14px; font-variant-numeric:tabular-nums; color:var(--dg-text-dim); }
+      .dg-regpv-total { font-size:19px; color:var(--dg-success); }
+      .dg-regpv .dg-reg-paso { --c:var(--dg-text); } .dg-regpv .dg-paso-listo { --c:var(--dg-success); } .dg-regpv .dg-paso-rojo { --c:var(--dg-danger); } .dg-regpv .dg-paso-nada { --c:var(--dg-text-faint); }
+      .dg-regpv-mal .dg-plis-cab { background:rgba(var(--dg-danger-rgb),.13); }
+      @media (max-width:1020px) { .dg-regpv-plata { order:1; } .dg-regpv-pend { order:2; } }
+      @media (max-width:760px) {
+        .dg-regpv-fila { min-height:52px; padding:8px 13px; column-gap:10px; }
+        .dg-regpv .dg-reg-res { grid-template-columns:repeat(6,minmax(0,1fr)); }
+        .dg-regpv .dg-reg-paso { grid-column:span 2; } .dg-regpv .dg-reg-paso:nth-child(4) { grid-column:2 / span 2; }
       }
       .dg-hist-tabs { display:inline-flex; gap:4px; }
       .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
