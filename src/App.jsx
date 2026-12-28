@@ -1305,7 +1305,6 @@ const SECTOR_SUBPAGES = {
     { id: "retiros", label: "Retiros en el local" },
     { id: "registro", label: "Registro del día", soloAdmin: true },
     { id: "meli", label: "Mercado Libre" },
-    { id: "historial", label: "Historial de envíos" },
     { id: "facturas", label: "Facturas pendientes" },
     { id: "guia", label: "Guía y tareas" },
   ],
@@ -16471,6 +16470,8 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
     setEditandoVenta(null);
   }
   const [busqueda, setBusqueda] = useState("");
+  // «Para entregar» o «Ya entregados»: siempre abre en lo que falta.
+  const [vista, setVista] = useState("faltan");
   // Los días que esconden tocando el título. No se guarda: al volver están todos.
   const [diasCerrados, setDiasCerrados] = useState(() => new Set());
   const [listadoDe, setListadoDe] = useState(null);
@@ -17007,11 +17008,38 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
     );
   }
 
+  // Buscó a alguien que ya no está acá: si está en «Ya entregados», se lo decimos.
+  const nadaPendiente = grupos.length === 0 && visitas.length === 0 && manualesPendientes.length === 0;
+  const yaSalieron = vista === "faltan" && nadaPendiente && palabrasDeBusqueda(busqueda).length
+    ? historialDeEnvios(pedidos, listaSalidas, reclamos).filter((f) => coincideHistorial(f, busqueda)).length : 0;
+  const elegirVista = (
+    <div className="dg-env-vista" role="group" aria-label="Qué envíos ver">
+      {[["faltan", "Para entregar"], ["hechos", "Ya entregados"]].map(([id, label]) => (
+        <button key={id} type="button" aria-pressed={vista === id} className={vista === id ? "dg-env-vista-on" : ""} onClick={() => setVista(id)}>{label}</button>
+      ))}
+    </div>
+  );
+  const buscador = (
+    <>
+      <Filter size={14} />
+      <input className="dg-pedido-search dg-buscar-ancho" placeholder={PISTA_BUSCAR_PEDIDO} value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+    </>
+  );
+  if (vista === "hechos") {
+    return (
+      <div className="dg-page">
+        <div className="dg-crm-filters">
+          {elegirVista}{buscador}
+        </div>
+        <HistorialEnviosPanel pedidos={pedidos} salidas={listaSalidas} reclamos={reclamos} busqueda={busqueda} />
+      </div>
+    );
+  }
+
   return (
     <div className="dg-page">
       <div className="dg-crm-filters">
-        <Filter size={14} />
-        <input className="dg-pedido-search dg-buscar-ancho" placeholder={PISTA_BUSCAR_PEDIDO} value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+        {elegirVista}{buscador}
         {puedeCargarSalidas && !formSalida && (
           <button type="button" className="dg-btn-primary dg-mini-btn dg-cargar-salida" onClick={() => setFormSalida(salidaManualVacia())}>
             <Plus size={14} /> Cargar salida
@@ -17424,7 +17452,12 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
         );
       })()}
 
-      {grupos.length === 0 && visitas.length === 0 && manualesPendientes.length === 0 && <div className="dg-empty">No hay salidas pendientes.</div>}
+      {nadaPendiente && (
+        <div className="dg-empty">
+          {yaSalieron > 0 ? "No está entre lo que falta entregar." : busqueda.trim() ? "Ninguna salida coincide con la búsqueda." : "No hay salidas pendientes."}
+          {yaSalieron > 0 && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setVista("hechos")}>{yaSalieron === 1 ? "Verlo en «Ya entregados»" : `Ver los ${yaSalieron} en «Ya entregados»`}</button>}
+        </div>
+      )}
 
       {editandoVenta && (
         <PedidoModal
@@ -17658,7 +17691,17 @@ function diaDelEnvio(p) {
   // Los entregados viejos que no tienen la fecha de entrega: el día que estaba agendado.
   return diaLocalDe(p?.entregadoFecha) || String(p?.fechaEnvio || "").slice(0, 10);
 }
-function historialDeEnvios(pedidos, salidas) {
+// Las salidas por un reclamo que ya se hicieron (ir a buscarlo, devolverlo o ir
+// al domicilio): fue el día en que el reclamo pasó al paso siguiente.
+const SALIDA_POR_RECLAMO = { "Colecta": { label: "Colecta por un reclamo", grupo: 3 }, "Devolución": { label: "Devolución por un reclamo", grupo: 4 }, "A domicilio": { label: "Visita por un reclamo", grupo: 2 } };
+function salidasHechasDeReclamo(r) {
+  if (!r) return [];
+  const pasos = solucionDeReclamo(r) ? pasosDeReclamo(r) : [];
+  const hechas = pasos.map((p, i) => ({ que: p.salida, dia: p.salida && pasos[i + 1] ? diaDeFecha(r.pasosFechas?.[pasos[i + 1].id]) : "" }));
+  hechas.push({ que: "A domicilio", dia: diaDeFecha(r.visitaHecha) });
+  return hechas.filter((h, i) => h.dia && hechas.findIndex((x) => x.que === h.que && x.dia === h.dia) === i);
+}
+function historialDeEnvios(pedidos, salidas, reclamos = []) {
   const porClave = new Map();
   (pedidos || []).forEach((p) => {
     if (!p || p.estado === "Cancelado") return;
@@ -17683,10 +17726,13 @@ function historialDeEnvios(pedidos, salidas) {
       donde: f.tipo === "interior"
         ? [[p.localidad, p.provincia].filter(Boolean).join(", "), entregaInteriorTexto(p)].filter(Boolean).join(" · ")
         : [p.barrio, direccion].filter(Boolean).join(" · "),
+      barrio: f.tipo === "interior" ? [p.localidad, p.provincia].filter(Boolean).join(", ") : p.barrio || "",
+      calle: f.tipo === "interior" ? String(entregaInteriorTexto(p) || "").replace(/, (\S+) (\S{1,3})$/, ", $1\u00a0$2") : calleYPiso(p.detalleEntrega, p.piso),
       espejos: totalUnidades(items),
       productos: items.map((x) => `${cantU(x)}${medidaEspejo(x) || "espejo"}`).join(", "),
       fletero: f.tipo === "interior" ? nombreTransporte(p) : (items.map((x) => String(x.fletero || "").trim()).find(Boolean) || ""),
       cobrado: cobro ? cobro.saldo + cobro.envioEnLaPuerta : 0,
+      saldo: cobro ? cobro.saldo : 0, cobroEnvio: cobro ? cobro.envioEnLaPuerta : 0,
       porTransferencia: !!cobro?.porTransferencia,
       rendicion: items.map((x) => x.rendicionFlete).find(Boolean) || null,
       guia: String(p.remitoNumeroGuia || "").trim(),
@@ -17710,61 +17756,103 @@ function historialDeEnvios(pedidos, salidas) {
       clave: `sal|${m.id}`, tipo: "salida", dia, items: [], ordenes: [],
       cliente: m.cliente || t.quien, celular: m.telefono || "",
       donde: [m.barrio, [m.direccion, m.piso].filter(Boolean).join(", ")].filter(Boolean).join(" · "),
+      barrio: m.barrio || "", calle: calleYPiso(m.direccion, m.piso),
       espejos: 0, productos: m.motivo || t.label,
       fletero: String(m.fletero || "").trim(),
       cobrado: Number(m.cobrar) || 0, porTransferencia: false, rendicion: null, guia: "", recibido: false,
       horario: "", salida: t, aMano: false, desde: "",
     });
   });
+  (reclamos || []).forEach((r) => salidasHechasDeReclamo(r).forEach((h) => filas.push({
+    clave: `rec|${r.id}|${h.que}|${h.dia}`, tipo: "salida", dia: h.dia, items: [], ordenes: [],
+    cliente: r.cliente || "Sin nombre", celular: r.celular || "",
+    donde: [r.barrio, r.detalleEntrega, r.piso].filter(Boolean).join(" · "),
+    barrio: r.barrio || "", calle: calleYPiso(r.detalleEntrega, r.piso),
+    espejos: 0, productos: `Reclamo: ${etiquetaMotivoReclamo(r)}`, fletero: "",
+    cobrado: 0, porTransferencia: false, rendicion: null, guia: "", recibido: false, horario: "",
+    salida: { corto: h.que, clase: "visita", ...(SALIDA_POR_RECLAMO[h.que] || SALIDA_POR_RECLAMO["A domicilio"]) }, porReclamo: true, aMano: false, desde: "",
+  })));
   return filas.sort((a, b) => b.dia.localeCompare(a.dia) || a.cliente.localeCompare(b.cliente));
 }
-// El color de cada envío: los mismos que usa la lista de Envíos.
-function colorDeEnvio(f) {
-  let k = "fucsia";
-  let nombre = "Envío";
-  if (f.tipo === "interior") { k = "interior"; nombre = "Interior"; }
-  else if (f.tipo === "salida") { k = (f.salida && f.salida.clase) || "fucsia"; nombre = (f.salida && f.salida.corto) || "Salida"; }
-  else if (f.metodo === "Envío flex") { k = "flex"; nombre = "Flex"; }
-  else if (f.metodo === "Colocación") { k = "naranja"; nombre = "Colocación"; }
-  return { color: `var(--dg-${k})`, rgb: `var(--dg-${k}-rgb)`, nombre };
-}
-// Lo que se busca: nombre, teléfono, dirección, número de pedido, qué llevó, guía.
+// Se busca igual que en «Para entregar»: nombre, teléfono, medida, función o
+// número de pedido. Y además lo propio de lo que ya salió: dirección, quién lo
+// llevó y la guía.
 function coincideHistorial(f, texto) {
-  const q = textoComparable(String(texto || "").trim());
-  if (!q) return true;
-  const enTexto = textoComparable([f.cliente, f.donde, f.productos, f.fletero, f.guia, f.ordenes.map((o) => `#${o} ${o}`).join(" ")].join(" "));
-  const digitos = String(texto).replace(/\D/g, "");
-  return enTexto.includes(q) || (digitos.length >= 4 && String(f.celular || "").replace(/\D/g, "").includes(digitos));
+  const palabras = palabrasDeBusqueda(texto);
+  if (!palabras.length) return true;
+  const enTexto = sinAcentos([f.cliente, f.donde, f.productos, f.fletero, f.salida?.label].filter(Boolean).join(" "));
+  return palabras.every((w) => {
+    if ((f.items || []).some((p) => coincidePedido(p, w)) || coincideTelefono(f.celular, w)) return true;
+    // Un número suelto: el del pedido, la guía o el de la calle. «80» no trae
+    // todas las direcciones que tienen un 80 en el medio.
+    if (/^\d+$/.test(w)) return f.ordenes.some((o) => String(o) === w) || (w.length >= MIN_CIFRAS_TELEFONO && String(f.guia || "").includes(w)) || enTexto.split(/[^0-9a-z]+/).includes(w);
+    return enTexto.includes(w);
+  });
 }
 
-function HistorialEnviosPanel({ pedidos, salidas = [] }) {
-  const mesActual = isoLocal(new Date()).slice(0, 7);
+// ===== YA ENTREGADOS (28/12/2026) ===========================================
+// El historial de envíos, adentro de Envíos y con el mismo aspecto que «Para
+// entregar»: un cuadro por día y una tarjeta por entrega, con el color de cómo
+// se entregó. Logística lo sigue teniendo en su pestaña, con su buscador.
+const FORMAS_ENTREGADAS = [
+  ["Envío", "Envío", "rgb(var(--dg-fucsia-rgb))"], ["Envío flex", "Flex", "rgb(var(--dg-flex-rgb))"], ["Colocación", "Colocación", "rgb(var(--dg-naranja-rgb))"],
+  ["Interior", "Interior", "rgb(var(--dg-interior-rgb))"], ["otras", "Otras salidas", "rgb(var(--dg-devolucion-rgb))"],
+];
+// Cuántos días vienen abiertos: los más nuevos.
+const DIAS_ENTREGADOS_ABIERTOS = 3;
+function formaEntregada(f) {
+  if (f.tipo === "salida") return f.salida?.clase ? "otras" : "Envío";
+  return f.tipo === "interior" ? "Interior" : f.metodo || "Envío";
+}
+function diasDeEntregados(filas) {
+  const m = new Map();
+  (filas || []).forEach((f) => { if (!m.has(f.dia)) m.set(f.dia, []); m.get(f.dia).push(f); });
+  return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([dia, lista]) => ({ dia, filas: lista }));
+}
+// «3 entregas · 1 retiro · 2 al interior · 7 espejos»
+function resumenDeEntregados(filas) {
+  const interior = filas.filter((f) => f.tipo === "interior").length;
+  const espejos = filas.reduce((t, f) => t + f.espejos, 0);
+  return [
+    resumenDeSalidas(filas.filter((f) => f.tipo !== "interior").map((f) => ({ grupo: f.salida?.grupo || 1 }))),
+    interior ? `${interior} al interior` : "",
+    espejos ? `${espejos} ${espejos === 1 ? "espejo" : "espejos"}` : "",
+  ].filter(Boolean).join(" · ");
+}
+function tituloDeEntregados(dia, hoy) {
+  const t = tituloDeCaja(dia, hoy);
+  return diasEntreDias(dia, hoy) === 1 ? { titulo: "Ayer", detalle: `${t.titulo.toLowerCase()} ${t.detalle}` } : t;
+}
+
+function HistorialEnviosPanel({ pedidos, salidas = [], reclamos = [], busqueda: busquedaDeEnvios }) {
+  const hoy = isoLocal(new Date());
+  const mesActual = hoy.slice(0, 7);
   const [mes, setMes] = useState(mesActual);
-  const [tipo, setTipo] = useState("todos");
+  const [forma, setForma] = useState("");
   const [flete, setFlete] = useState("");
-  const [busqueda, setBusqueda] = useState("");
+  const [propia, setPropia] = useState("");
   const [abierta, setAbierta] = useState(null);
-  const [soloAMano, setSoloAMano] = useState(false);
-  const todas = historialDeEnvios(pedidos, salidas);
+  const [tocados, setTocados] = useState({});
+  const suelta = busquedaDeEnvios === undefined;
+  const busqueda = suelta ? propia : busquedaDeEnvios;
+  const buscando = palabrasDeBusqueda(busqueda).length > 0;
+  const todas = useMemo(() => historialDeEnvios(pedidos, salidas, reclamos), [pedidos, salidas, reclamos]);
   const meses = [...new Set([mesActual, ...todas.map((f) => f.dia.slice(0, 7))])].sort().reverse();
   const fletes = [...new Set(todas.map((f) => f.fletero).filter(Boolean))].sort();
-  const buscando = busqueda.trim().length > 0;
-  const filas = todas.filter((f) => (buscando || f.dia.startsWith(mes))
-    && (tipo === "todos" || f.tipo === tipo)
-    && (!flete || f.fletero === flete)
-    && coincideHistorial(f, busqueda));
-  const dias = [];
-  const totalEspejos = filas.reduce((t, f) => t + f.espejos, 0);
-  const totalCobrado = filas.reduce((t, f) => t + f.cobrado, 0);
-  const cuantosAMano = filas.filter((f) => f.aMano).length;
-  const filasVista = soloAMano && cuantosAMano > 0 ? filas.filter((f) => f.aMano) : filas;
-  filasVista.forEach((f) => { const ult = dias[dias.length - 1]; if (ult && ult.dia === f.dia) ult.filas.push(f); else dias.push({ dia: f.dia, filas: [f] }); });
-  const cuenta = (t) => todas.filter((f) => (buscando || f.dia.startsWith(mes)) && (!flete || f.fletero === flete) && coincideHistorial(f, busqueda) && (t === "todos" || f.tipo === t)).length;
   const i = meses.indexOf(mes);
-  const nombreDia = (d) => { const t = fechaLargaCorta(d); return t.charAt(0).toUpperCase() + t.slice(1); };
+  // Buscando se mira todo, no solo el mes elegido.
+  const delMes = todas.filter((f) => (buscando ? coincideHistorial(f, busqueda) : f.dia.startsWith(mes)) && (!flete || f.fletero === flete));
+  const es = (f, id) => (id === "amano" ? f.aMano : !id || formaEntregada(f) === id);
+  const filas = delMes.filter((f) => es(f, forma));
+  const dias = diasDeEntregados(filas);
+  const cobrado = filas.reduce((t, f) => t + f.cobrado, 0);
+  const espejos = filas.reduce((t, f) => t + f.espejos, 0);
+  const opciones = [["", "Todo", "var(--dg-text-dim)"], ...FORMAS_ENTREGADAS, ["amano", "Marcados a mano", "var(--dg-warning)"]]
+    .map(([id, label, color]) => ({ id, label, color, n: delMes.filter((f) => es(f, id)).length }))
+    .filter((o) => !o.id || o.n > 0 || o.id === forma);
 
-  return (
-    <div className="dg-page dg-hist">
+  const cuerpo = (
+    <div className="dg-sdias dg-yae">
       <div className="dg-hist-filtros">
         <div className="dg-vxv-elegir">
           <button type="button" className="dg-icon-btn" aria-label="Mes anterior" disabled={buscando || i >= meses.length - 1} onClick={() => setMes(meses[i + 1])}><ChevronLeft size={16} /></button>
@@ -17773,125 +17861,126 @@ function HistorialEnviosPanel({ pedidos, salidas = [] }) {
           </select>
           <button type="button" className="dg-icon-btn" aria-label="Mes siguiente" disabled={buscando || i <= 0} onClick={() => setMes(meses[i - 1])}><ChevronRight size={16} /></button>
         </div>
-        <input className="dg-pedido-search dg-hist-buscar" placeholder="Buscar cliente, teléfono, dirección o #pedido" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} aria-label="Buscar en el historial" />
         {fletes.length > 1 && (
           <select value={flete} onChange={(e) => setFlete(e.target.value)} aria-label="Quién lo llevó" className="dg-hist-flete">
             <option value="">Lo llevó: todos</option>
             {fletes.map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
         )}
+        {suelta && <input className="dg-pedido-search dg-hist-buscar" placeholder="Cliente, teléfono, dirección o guía…" value={propia} onChange={(e) => setPropia(e.target.value)} aria-label="Buscar en el historial" />}
       </div>
-      <div className="dg-quickviews">
-        {[["todos", "Todo", "var(--dg-text-dim)"], ["flete", "Flete propio", "var(--dg-fucsia)"], ["interior", "Interior", "var(--dg-interior)"], ["salida", "Salidas a mano", "var(--dg-devolucion)"]].map(([id, label, color]) => (
-          <button key={id} type="button" className={`dg-quickview-btn dg-hist-filtro-tipo ${tipo === id ? "dg-quickview-on" : ""}`} style={{ "--tc": color }} onClick={() => setTipo(id)}>
-            <span className="dg-hist-punto" aria-hidden="true" />{label} <b>{cuenta(id)}</b>
-          </button>
-        ))}
-      </div>
-
-      <div className="dg-hist-stats" aria-live="polite">
-        <div className="dg-hist-stat" style={{ "--c": "var(--dg-accent)" }}>
-          <span>Envíos</span><strong>{filas.length}</strong><small>{buscando ? "en todos los meses" : nombreMesLargo(mes)}</small>
-        </div>
-        <div className="dg-hist-stat" style={{ "--c": "var(--dg-estado-grabado)" }}>
-          <span>Espejos</span><strong>{totalEspejos}</strong><small>entregados o despachados</small>
-        </div>
-        <div className="dg-hist-stat" style={{ "--c": "var(--dg-success)" }}>
-          <span>Cobrado en la puerta</span><strong>{money(totalCobrado)}</strong><small>lo que se cobró al entregar</small>
-        </div>
-      </div>
-
-      {cuantosAMano > 0 && (
-        <div className="dg-hist-aviso" role="note">
-          <AlertTriangle size={16} aria-hidden="true" />
-          <span>
-            <strong>{cuantosAMano} {cuantosAMano === 1 ? "envío se marcó" : "envíos se marcaron"} entregado{cuantosAMano === 1 ? "" : "s"} sin pasar por la lista de Envíos.</strong>{" "}
-            Se dieron por entregados a mano (por ejemplo desde «Ventas por vendedor» → «Entregado», que deja elegir el día), sin aviso al cliente ni envío confirmado. Por eso no los viste en Envíos.
-          </span>
-          <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setSoloAMano((v) => !v)}>{soloAMano ? "Ver todos" : "Ver solo esos"}</button>
+      {opciones.length > 2 && (
+        <div className="dg-quickviews">
+          {opciones.map((o) => (
+            <button key={o.id} type="button" aria-pressed={forma === o.id} className={`dg-quickview-btn dg-hist-filtro-tipo ${forma === o.id ? "dg-quickview-on" : ""}`} style={{ "--tc": o.color }} onClick={() => setForma(o.id)}>
+              <span className="dg-hist-punto" aria-hidden="true" />{o.label} <b>{o.n}</b>
+            </button>
+          ))}
         </div>
       )}
+      <p className="dg-sdias-total" aria-live="polite">
+        <strong>{filas.length ? `${filas.length} ${filas.length === 1 ? "salida" : "salidas"}${espejos ? ` · ${espejos} ${espejos === 1 ? "espejo" : "espejos"}` : ""}` : buscando ? "Ninguna entrega coincide con la búsqueda" : `No hay entregas en ${nombreMesLargo(mes).toLowerCase()}`}</strong>
+        {cobrado > 0 && <span>cobrado {money(cobrado)}</span>}
+        {buscando && filas.length > 0 && <span>en todos los meses</span>}
+      </p>
 
-      {dias.length === 0 && <div className="dg-empty">{buscando ? "No hay envíos que coincidan con la búsqueda." : `No hay envíos en ${nombreMesLargo(mes)}.`}</div>}
-
-      {dias.map((d) => {
-        const espejosDia = d.filas.reduce((t, f) => t + f.espejos, 0);
-        const cobradoDia = d.filas.reduce((t, f) => t + f.cobrado, 0);
-        const esHoy = d.dia === isoLocal(new Date());
+      {dias.map((d, n) => {
+        const t = tituloDeEntregados(d.dia, hoy);
+        const verDia = buscando || (tocados[d.dia] ?? (!!forma || !!flete || n < DIAS_ENTREGADOS_ABIERTOS));
+        const cobradoDia = d.filas.reduce((s, f) => s + f.cobrado, 0);
         return (
-          <section className="dg-hist-dia" key={d.dia} aria-label={nombreDia(d.dia)}>
-            <h3 className={`dg-hist-dia-tit ${esHoy ? "dg-hist-dia-hoy" : ""}`}>
-              <CalendarDays size={16} aria-hidden="true" />
-              <span className="dg-hist-dia-nombre">{esHoy ? "Hoy · " : ""}{nombreDia(d.dia)}</span>
-              <span className="dg-hist-dia-chips">
-                <span className="dg-hist-dia-chip">{d.filas.length} {d.filas.length === 1 ? "envío" : "envíos"}</span>
-                {espejosDia > 0 && <span className="dg-hist-dia-chip">{espejosDia} {espejosDia === 1 ? "espejo" : "espejos"}</span>}
-                {cobradoDia > 0 && <span className="dg-hist-dia-chip dg-hist-dia-plata">{money(cobradoDia)}</span>}
-              </span>
-            </h3>
-            <div className="dg-hist-lista">
-              {d.filas.map((f) => {
-                const open = abierta === f.clave;
-                const fotos = f.items.map((x) => x.fotosEntrega).find((l) => Array.isArray(l) && l.length) || [];
-                const col = colorDeEnvio(f);
-                const estadoPlata = f.tipo === "interior" ? "" : f.cobrado <= 0 ? "nada" : f.porTransferencia ? "transferencia" : "cobrado";
-                return (
-                  <article className={`dg-hist-card ${open ? "dg-hist-abierta" : ""}`} key={f.clave} style={{ "--hc": col.color, "--hc-rgb": col.rgb }}>
-                    <button type="button" className="dg-hist-card-btn" onClick={() => setAbierta(open ? null : f.clave)} aria-expanded={open}>
-                      <span className="dg-hist-card-arriba">
-                        <span className="dg-hist-card-quien">
-                          <strong>{f.cliente}</strong>
-                          <span className="dg-hist-card-tags">
-                            <span className="dg-hist-tipo">{col.nombre}</span>
-                            {f.ordenes.length > 0 && <span className="dg-hist-orden">#{f.ordenes.join(" · #")}</span>}
-                            {f.aMano && <span className="dg-hist-amano" title="Se marcó entregado sin pasar por la lista de Envíos">Marcado a mano</span>}
-                          </span>
-                        </span>
-                        <span className={`dg-hist-plata dg-hist-plata-${estadoPlata || "interior"}`}>
-                          {f.tipo === "interior"
-                            ? <span className={`dg-hist-pill ${f.recibido ? "dg-hist-pill-ok" : "dg-hist-pill-info"}`}>{f.recibido ? <><Check size={12} /> Recibido</> : <><Truck size={12} /> Despachado</>}</span>
-                            : f.cobrado > 0
-                              ? <>
-                                  <strong>{money(f.cobrado)}</strong>
-                                  <span className={`dg-hist-pill ${estadoPlata === "cobrado" ? "dg-hist-pill-ok" : "dg-hist-pill-info"}`}>
-                                    {estadoPlata === "transferencia" ? "Por transferencia" : <><Check size={12} /> Cobrado</>}
-                                  </span>
-                                </>
-                              : <span className="dg-hist-pill dg-hist-pill-nada">Sin cobro</span>}
-                        </span>
-                      </span>
-                      <span className="dg-hist-card-datos">
-                        <span className="dg-hist-dato"><MapPin size={14} aria-hidden="true" /><span>{f.donde || "Sin dirección"}</span></span>
-                        <span className="dg-hist-dato"><Package size={14} aria-hidden="true" /><span>{f.productos || "—"}</span></span>
-                        <span className="dg-hist-dato dg-hist-dato-flete"><Truck size={14} aria-hidden="true" /><span>{f.fletero || "Sin flete anotado"}</span></span>
-                      </span>
-                      <ChevronDown size={16} className="dg-hist-chev" aria-hidden="true" />
-                    </button>
-                    {open && (
-                      <div className="dg-hist-detalle">
-                        <ul>
-                          {f.celular && <li><span>Teléfono</span><a href={`tel:${String(f.celular).replace(/\D/g, "")}`}>{f.celular}</a></li>}
-                          {f.horario && <li><span>Horario</span>{f.horario}</li>}
-                          {f.tipo === "interior" && <li><span>Guía</span>{f.guia && f.otroTransporte ? `${f.guia} · ${f.fletero}` : f.guia ? <a href={linkViaCargo(f.guia)} target="_blank" rel="noopener noreferrer">{f.guia} · ver en Vía Cargo</a> : "sin cargar"}</li>}
-                          {f.tipo === "salida" && f.salida && <li><span>Tipo</span>{f.salida.label}</li>}
-                          {f.aMano && <li><span>Cómo</span>Marcado entregado{f.desde ? ` desde «${f.desde}»` : " a mano"}, sin pasar por la lista de Envíos (sin aviso al cliente ni envío confirmado).</li>}
-                          {aclaracionEntregaDe(f.items) && <li><span>Aclaración</span>{aclaracionEntregaDe(f.items)}</li>}
-                        </ul>
-                        {fotos.length > 0 && (
-                          <div className="dg-hist-fotos">
-                            <span>Fotos de la entrega</span>
-                            <FotosCampo lista={fotos} carpeta={f.items[0].id} canEdit={false} onCambiar={() => {}} />
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
+          <section key={d.dia} className={`dg-sdia ${t.cerca ? "dg-sdia-cerca" : ""}`}>
+            <div className="dg-sdia-arriba">
+              <button type="button" className="dg-sdia-cab" aria-expanded={verDia} title={verDia ? "Esconder este día" : "Mostrar este día"} onClick={() => setTocados((x) => ({ ...x, [d.dia]: !verDia }))}>
+                <span className="dg-sdia-tit"><strong>{t.titulo}</strong> <span>{t.detalle}</span></span>
+                <span className="dg-sdia-cuenta">
+                  <span>{resumenDeEntregados(d.filas)}</span>
+                  {cobradoDia > 0 && <span className="dg-sdia-plata">{money(cobradoDia)}</span>}
+                </span>
+                <ChevronRight size={17} className={`dg-sdia-flecha ${verDia ? "dg-presu-chevron-on" : ""}`} aria-hidden="true" />
+              </button>
             </div>
+            {verDia && d.filas.map((f) => {
+              const open = abierta === f.clave;
+              const esInterior = f.tipo === "interior";
+              const claseSalida = f.salida?.clase || "";
+              const metodo = esInterior ? "Interior" : f.metodo || "Envío";
+              return (
+                <article key={f.clave} className={`dg-sal ${claseSalida ? `dg-sal-${claseSalida}` : `dg-fila-ent-${(ENTREGA_ESTILO[metodo] || ENTREGA_ESTILO.default).clase}`} ${open ? "dg-sal-abierta" : ""}`}>
+                  <div className="dg-sal-fila dg-yae-fila" onClick={() => setAbierta(open ? null : f.clave)}>
+                    <span className="dg-sal-quien">
+                      <button type="button" className="dg-sal-nombre" aria-expanded={open}>{f.cliente}</button>
+                      <span className="dg-sal-marcas">
+                        {claseSalida ? <span className={`dg-envios-chip-tipo dg-chip-${claseSalida}`}>{f.salida.corto}</span> : <EtiquetaEntrega metodo={metodo} chica />}
+                        {f.ordenes.length > 0 && <span className="dg-yae-orden">#{f.ordenes.join(" · #")}</span>}
+                        {f.aMano && <span className="dg-hist-amano" title="Se marcó entregado sin pasar por la lista de Envíos">Marcado a mano</span>}
+                      </span>
+                    </span>
+                    <span className="dg-sal-donde">
+                      <MapPin size={14} aria-hidden="true" />
+                      <span>{f.barrio && <b>{f.barrio}</b>}{f.barrio && f.calle ? " · " : ""}{f.calle}{!f.barrio && !f.calle && <em>sin dirección</em>}</span>
+                    </span>
+                    <span className="dg-sal-espejos">{f.productos}</span>
+                    <span className="dg-yae-flete">{f.fletero ? <><Truck size={14} aria-hidden="true" /> {f.fletero}</> : null}</span>
+                    <span className="dg-yae-plata">
+                      {esInterior ? <span className={f.recibido ? "dg-yae-recibido" : "dg-yae-nada"}>{f.recibido && <Check size={13} aria-hidden="true" />} {f.recibido ? "Recibido" : "Despachado"}</span>
+                        : f.cobrado > 0 ? <><b>{money(f.cobrado)}</b>{f.porTransferencia && <small>transferencia</small>}</>
+                        : f.salida ? null : <span className="dg-yae-nada">Sin cobro</span>}
+                    </span>
+                  </div>
+                  {open && <div className="dg-sal-detalle"><DetalleEntregado f={f} /></div>}
+                </article>
+              );
+            })}
           </section>
         );
       })}
+    </div>
+  );
+  return suelta ? <div className="dg-page">{cuerpo}</div> : cuerpo;
+}
+
+// Todo lo de una entrega, al tocarla.
+function DetalleEntregado({ f }) {
+  const fotos = f.items.map((x) => x.fotosEntrega).find((l) => Array.isArray(l) && l.length) || [];
+  const hora = f.items.map(horaQueSalio).find(Boolean) || "";
+  const esInterior = f.tipo === "interior";
+  const aclaracion = aclaracionEntregaDe(f.items);
+  return (
+    <div className="dg-salida-panel">
+      <div className="dg-salida-bloque">
+        <div className="dg-salida-tit">{f.salida ? f.salida.label : "La entrega"}</div>
+        <ul className="dg-salida-plata">
+          <li><span>{esInterior ? "Se despachó" : f.salida ? "Se hizo" : "Se entregó"}</span><b className="dg-salida-dato">{[diaCortoTaller(f.dia), hora].filter(Boolean).join(", ")}</b></li>
+          <li><span>Teléfono</span><b className="dg-salida-dato">{f.celular ? <a href={`tel:${soloCifras(f.celular)}`}>{f.celular}</a> : "—"}</b></li>
+          {f.horario && <li><span>Horario</span><b className="dg-salida-dato">{f.horario}</b></li>}
+          {!f.porReclamo && <li><span>Lo llevó</span><b className="dg-salida-dato">{f.fletero || "sin anotar"}</b></li>}
+          {esInterior && <li><span>Guía</span><b className="dg-salida-dato">{!f.guia ? "sin cargar" : f.otroTransporte ? f.guia : <a href={linkViaCargo(f.guia)} target="_blank" rel="noopener noreferrer">{f.guia}, ver en Vía Cargo</a>}</b></li>}
+        </ul>
+      </div>
+      {f.cobrado > 0 && (
+        <div className="dg-salida-bloque">
+          <div className="dg-salida-tit">Cobrado en la puerta</div>
+          <ul className="dg-salida-plata">
+            {f.saldo > 0 && <li><span>Saldo{f.porTransferencia ? " (transferencia)" : ""}</span><b>{money(f.saldo)}</b></li>}
+            {f.cobroEnvio > 0 && <li><span>Envío</span><b>{money(f.cobroEnvio)}</b></li>}
+            <li className="dg-salida-plata-total"><span>Total</span><b>{money(f.cobrado)}</b></li>
+          </ul>
+        </div>
+      )}
+      {(aclaracion || f.aMano) && (
+        <div className="dg-salida-bloque dg-yae-notas">
+          <div className="dg-salida-tit">Notas</div>
+          {aclaracion && <p>{aclaracion}</p>}
+          {f.aMano && <p>Se marcó entregado{f.desde ? ` desde «${f.desde}»` : " a mano"}, sin confirmar el envío en «Para entregar».</p>}
+        </div>
+      )}
+      {fotos.length > 0 && (
+        <div className="dg-salida-bloque dg-salida-bloque-ancho">
+          <div className="dg-salida-tit">Fotos de la entrega</div>
+          <FotosCampo lista={fotos} carpeta={f.items[0].id} canEdit={false} onCambiar={() => {}} />
+        </div>
+      )}
     </div>
   );
 }
@@ -31026,8 +31115,8 @@ function SectorPage({
           : <LockedPage label="Envíos al interior" onLogin={onRequestLogin} />
       )}
 
-      {subpage === "historial" && (sector.id === "postventa" || sector.id === "logistica") && (
-        canSeePedidos ? <HistorialEnviosPanel pedidos={pedidos} salidas={enviosLogistica || []} />
+      {subpage === "historial" && sector.id === "logistica" && (
+        canSeePedidos ? <HistorialEnviosPanel pedidos={pedidos} salidas={enviosLogistica || []} reclamos={reclamos} />
           : <LockedPage label="Historial de envíos" onLogin={onRequestLogin} />
       )}
 
@@ -31206,7 +31295,7 @@ function Style() {
       .dg-chat-verif-row button { flex:none; padding:0 16px; border:none; border-radius:var(--dg-r-tarjeta); background:var(--dg-accent); color:#fff; font-weight:700; font-size:13px; cursor:pointer; }
       /* Historial de envíos (11/11/2026, rediseño con color) */
       .dg-hist-filtros { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-bottom:12px; }
-      .dg-hist-filtros select { width:auto; min-width:160px; font-weight:600; }
+      .dg-hist-filtros select { width:auto; min-width:160px; min-height:36px; padding:5px 10px; border:1px solid rgba(var(--dg-line-rgb),.22); border-radius:var(--dg-r-control); background:var(--dg-surface); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:15px; font-weight:600; }
       .dg-hist-buscar { flex:1 1 260px; min-width:0; }
       .dg-hist-filtro-tipo { display:inline-flex; align-items:center; gap:7px; }
       .dg-hist-filtro-tipo b { font-family:'JetBrains Mono', monospace; font-weight:700; }
@@ -31256,74 +31345,14 @@ function Style() {
       .dg-envio-abonado-fila { display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
       .dg-envio-abonado-btn { display:inline-flex; align-items:center; gap:4px; padding:3px 9px; font-size:12px; color:var(--dg-success); border-color:rgba(var(--dg-success-rgb),.4); }
       .dg-envio-abonado-on { color:var(--dg-text-dim); border-color:rgba(var(--dg-line-rgb),.2); }
-      .dg-hist-aviso { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:0 0 18px; padding:12px 14px; border-radius:var(--dg-r-tarjeta); font-size:14px; line-height:1.4; color:var(--dg-text); background:color-mix(in srgb, var(--dg-warning) 12%, var(--dg-surface-2)); border:1px solid color-mix(in srgb, var(--dg-warning) 45%, transparent); }
-      .dg-hist-aviso > svg { color:var(--dg-warning); flex:none; }
-      .dg-hist-aviso > span { flex:1 1 300px; }
       .dg-hist-amano { padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; color:var(--dg-warning); background:rgba(var(--dg-warning-rgb),.15); border:1px dashed rgba(var(--dg-warning-rgb),.5); }
-      .dg-hist-stats { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:10px; margin:14px 0 22px; }
-      .dg-hist-stat { position:relative; display:flex; flex-direction:column; gap:3px; padding:14px 16px 13px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); border:1px solid rgba(var(--dg-line-rgb),.1); overflow:hidden; }
-      .dg-hist-stat::before { content:''; position:absolute; inset:0 auto 0 0; width:5px; background:var(--c); }
-      .dg-hist-stat span { font-size:11px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; color:var(--dg-text-dim); }
-      .dg-hist-stat strong { font-family:'JetBrains Mono', monospace; font-variant-numeric:tabular-nums; font-size:24px; line-height:1.15; color:var(--c); }
-      .dg-hist-stat small { font-size:12px; color:var(--dg-text-dim); }
-      .dg-hist-stat-alerta { background:color-mix(in srgb, var(--dg-warning) 10%, var(--dg-surface-2)); border-color:color-mix(in srgb, var(--dg-warning) 40%, transparent); }
-      .dg-hist-dia { margin-bottom:26px; }
-      .dg-hist-dia-tit { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:0 0 10px; padding:10px 14px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-3); color:var(--dg-text); font-family:'Jost', sans-serif; font-size:17px; font-weight:700; }
-      .dg-hist-dia-tit svg { color:var(--dg-accent); }
-      .dg-hist-dia-hoy { background:color-mix(in srgb, var(--dg-accent) 22%, var(--dg-surface-3)); }
-      .dg-hist-dia-nombre { margin-right:auto; }
-      .dg-hist-dia-chips { display:flex; flex-wrap:wrap; gap:6px; }
-      .dg-hist-dia-chip { padding:3px 10px; border-radius:999px; background:rgba(var(--dg-line-rgb),.1); font-size:12px; font-weight:600; color:var(--dg-text); }
-      .dg-hist-dia-plata { font-family:'JetBrains Mono', monospace; color:var(--dg-success); background:rgba(var(--dg-success-rgb),.14); }
-      .dg-hist-lista { display:flex; flex-direction:column; gap:8px; }
-      .dg-hist-card { position:relative; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); border:1px solid rgba(var(--dg-line-rgb),.12); box-shadow:0 2px 10px -6px var(--dg-shadow); overflow:hidden; }
-      .dg-hist-card::before { content:''; position:absolute; inset:0 auto 0 0; width:5px; background:var(--hc); }
-      .dg-hist-card-btn { position:relative; display:flex; flex-direction:column; gap:10px; width:100%; padding:14px 44px 14px 20px; border:0; background:transparent; color:var(--dg-text); font:inherit; text-align:left; cursor:pointer; }
-      .dg-hist-card-btn:hover { background:rgba(var(--hc-rgb),.06); }
-      .dg-hist-card-btn:focus-visible { outline:2px solid var(--hc); outline-offset:-2px; border-radius:var(--dg-r-tarjeta); }
-      .dg-hist-card-arriba { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
-      .dg-hist-card-quien { display:flex; flex-direction:column; gap:5px; min-width:0; }
-      .dg-hist-card-quien strong { font-family:'Jost', sans-serif; font-size:17px; font-weight:700; line-height:1.2; color:var(--dg-text); overflow-wrap:anywhere; }
-      .dg-hist-card-tags { display:flex; flex-wrap:wrap; gap:6px; }
-      .dg-hist-tipo { padding:2px 9px; border-radius:999px; font-size:11px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--hc); background:rgba(var(--hc-rgb),.16); border:1px solid rgba(var(--hc-rgb),.35); }
-      .dg-hist-orden { padding:2px 8px; border-radius:var(--dg-r-detalle); font-family:'JetBrains Mono', monospace; font-size:12px; color:var(--dg-text-dim); background:rgba(var(--dg-line-rgb),.08); }
-      .dg-hist-plata { display:flex; flex-direction:column; align-items:flex-end; gap:5px; flex:none; }
-      .dg-hist-plata strong { font-family:'JetBrains Mono', monospace; font-variant-numeric:tabular-nums; font-size:20px; line-height:1.1; }
-      .dg-hist-plata-rendido strong { color:var(--dg-success); }
-      .dg-hist-plata-sinrendir strong { color:var(--dg-warning); }
-      .dg-hist-plata-transferencia strong, .dg-hist-plata-cobrado strong { color:var(--dg-text); }
-      .dg-hist-pill { display:inline-flex; align-items:center; gap:4px; padding:3px 9px; border-radius:999px; font-size:11px; font-weight:700; white-space:nowrap; }
-      .dg-hist-pill-ok { color:var(--dg-success); background:rgba(var(--dg-success-rgb),.15); }
-      .dg-hist-pill-alerta { color:var(--dg-warning); background:rgba(var(--dg-warning-rgb),.17); }
-      .dg-hist-pill-info { color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),.14); }
-      .dg-hist-pill-nada { color:var(--dg-text-faint); background:rgba(var(--dg-line-rgb),.07); }
-      .dg-hist-card-datos { display:flex; flex-wrap:wrap; gap:6px 22px; }
-      .dg-hist-dato { display:inline-flex; align-items:flex-start; gap:6px; font-size:14px; color:var(--dg-text-dim); min-width:0; }
-      .dg-hist-dato svg { flex:none; margin-top:2px; color:var(--hc); }
-      .dg-hist-dato span { overflow-wrap:anywhere; }
-      .dg-hist-dato-flete span { font-weight:700; color:var(--dg-text); }
-      .dg-hist-chev { position:absolute; right:16px; top:18px; color:var(--dg-text-faint); transition:transform .15s; }
-      .dg-hist-abierta .dg-hist-chev { transform:rotate(180deg); }
-      .dg-hist-detalle { margin:0 14px 14px 20px; padding:12px 14px; border-radius:var(--dg-r-bloque); background:rgba(var(--hc-rgb),.07); border:1px dashed rgba(var(--hc-rgb),.35); display:flex; flex-wrap:wrap; gap:12px 28px; }
-      .dg-hist-detalle ul { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:7px; font-size:14px; color:var(--dg-text); }
-      .dg-hist-detalle li span, .dg-hist-fotos > span { display:inline-block; min-width:92px; margin-right:8px; font-size:11px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--dg-text-dim); }
-      .dg-hist-detalle a { color:var(--dg-accent); font-weight:600; }
-      .dg-hist-fotos { display:flex; flex-direction:column; gap:6px; }
-      @media (prefers-reduced-motion: reduce) { .dg-hist-chev { transition:none; } }
-      @media (max-width: 900px) { .dg-hist-stats { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
       @media (max-width: 760px) {
         .dg-hist-filtros select { flex:1; min-width:0; font-size:16px; }
-        .dg-hist-buscar, .dg-hist-filtros .dg-hist-flete { flex:1 1 100%; font-size:16px; }
-        .dg-hist-filtros .dg-vxv-elegir { flex:1 1 100%; }
-        .dg-hist-stat { padding:12px 13px 11px; }
-        .dg-hist-stat strong { font-size:19px; }
-        .dg-hist-dia-tit { font-size:16px; }
-        .dg-hist-dia-chips { width:100%; }
-        .dg-hist-card-btn { padding:13px 14px 13px 18px; }
-        .dg-hist-card-datos { flex-direction:column; gap:6px; }
-        .dg-hist-plata strong { font-size:17px; }
-        .dg-hist-chev { display:none; }
-        .dg-hist-detalle { margin:0 10px 12px 16px; }
+        .dg-hist-buscar { flex:1 1 100%; font-size:16px; }
+        .dg-hist-filtros { gap:6px; margin-bottom:8px; }
+        .dg-hist-filtros > .dg-hist-flete, .dg-hist-filtros > .dg-vxv-elegir { flex:1 1 calc(50% - 3px); min-width:0; }
+        .dg-hist-filtros .dg-vxv-elegir .dg-icon-btn { display:none; }
+        .dg-hist-filtros .dg-vxv-elegir select { width:100%; }
       }
       .dg-volver-paso { display:inline-flex; align-items:center; gap:5px; margin-top:8px; padding:4px 0; border:0; background:transparent; color:var(--dg-text-dim); font:inherit; font-size:12px; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
       .dg-volver-paso:hover { color:var(--dg-text); }
@@ -34198,6 +34227,35 @@ function Style() {
         .dg-regpv .dg-reg-res { grid-template-columns:repeat(6,minmax(0,1fr)); }
         .dg-regpv .dg-reg-paso { grid-column:span 2; } .dg-regpv .dg-reg-paso:nth-child(4) { grid-column:2 / span 2; }
       }
+      /* Ya entregados (28/12/2026): los mismos cuadros por día, con lo que ya salió. */
+      .dg-env-vista { display:flex; gap:3px; padding:3px; border:1px solid rgba(var(--dg-line-rgb),.22); border-radius:var(--dg-r-control); background:var(--dg-surface); }
+      .dg-env-vista button { min-height:34px; padding:4px 17px; border:0; border-radius:var(--dg-r-detalle); background:transparent; color:var(--dg-text-dim); font-family:'Jost',sans-serif; font-size:15px; font-weight:600; white-space:nowrap; cursor:pointer; }
+      .dg-env-vista button:hover { color:var(--dg-text); }
+      .dg-env-vista .dg-env-vista-on, .dg-env-vista .dg-env-vista-on:hover { background:var(--dg-accent-solido); color:var(--dg-on-accent); }
+      .dg-env-vista button:focus-visible { outline:2px solid var(--dg-accent); outline-offset:1px; }
+      .dg-empty .dg-btn-ghost { margin:10px auto 0; }
+      .dg-sal.dg-fila-ent-interior { --e-rgb:var(--dg-interior-rgb); }
+      .dg-sal-fila.dg-yae-fila { grid-template-columns:minmax(0,1.25fr) minmax(0,1.45fr) minmax(0,1fr) minmax(0,.75fr) 118px; min-height:56px; padding:7px 16px 7px 14px; }
+      .dg-yae-orden { font-size:13px; font-weight:600; color:var(--dg-text-dim); }
+      .dg-yae-flete { display:flex; align-items:center; gap:6px; min-width:0; font-size:14px; line-height:1.3; color:var(--dg-text-dim); overflow-wrap:break-word; }
+      .dg-yae-flete svg { flex:none; }
+      .dg-yae-plata { display:flex; flex-direction:column; align-items:flex-end; font-size:14px; line-height:1.25; text-align:right; }
+      .dg-yae-plata b { font-family:'Jost',sans-serif; font-size:16px; font-weight:700; font-variant-numeric:tabular-nums; color:var(--dg-text); white-space:nowrap; }
+      .dg-yae-plata small { font-size:12px; color:var(--dg-text-dim); }
+      .dg-yae-nada { color:var(--dg-text-dim); }
+      .dg-yae-recibido { display:inline-flex; align-items:center; gap:4px; font-weight:600; color:var(--dg-success); }
+      .dg-yae-notas p { margin:0 0 5px; line-height:1.4; color:var(--dg-text); }
+      .dg-yae .dg-sal-detalle a { color:var(--dg-accent); font-weight:600; }
+      @media (max-width:960px) {
+        .dg-crm-filters > .dg-env-vista { flex:1 1 100%; }
+        .dg-env-vista button { flex:1 1 50%; min-height:38px; padding:4px 8px; }
+        .dg-sal-fila.dg-yae-fila { grid-template-columns:minmax(0,1fr) auto; gap:3px 10px; min-height:0; padding:9px 12px 10px 10px; }
+        .dg-yae-fila .dg-sal-quien { grid-column:1; grid-row:1; }
+        .dg-yae-fila .dg-yae-plata { grid-column:2; grid-row:1; }
+        .dg-yae-fila .dg-sal-donde { grid-column:1 / -1; }
+        .dg-yae-fila .dg-sal-espejos { grid-column:1; }
+        .dg-yae-fila .dg-yae-flete { grid-column:2; justify-content:flex-end; }
+      }
       .dg-hist-tabs { display:inline-flex; gap:4px; }
       .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
       .dg-hist-tabs .dg-hist-tab-on { background:var(--dg-surface-2); color:var(--dg-text); border-color:var(--dg-accent); }
@@ -36276,16 +36334,12 @@ function Style() {
       .dg-app[data-theme="light"] .dg-chip-material { background:rgba(var(--dg-material-rgb),.18); }
       .dg-app[data-theme="light"] .dg-order-group-flow .dg-order-group-flow-entregar { background:rgba(var(--dg-success-rgb),.10); color:#145A45; }
       .dg-app[data-theme="light"] .dg-presu-espejo-n { color:var(--dg-accent-2); }
-      .dg-app[data-theme="light"] .dg-hist-dia-plata { background:rgba(var(--dg-success-rgb),.10); }
-      .dg-app[data-theme="light"] .dg-hist-dia-plata { color:#145A45; }
-      .dg-app[data-theme="light"] .dg-hist-tipo { color:color-mix(in srgb, var(--hc) 72%, var(--dg-text)); }
-      .dg-app[data-theme="light"] .dg-hist-pill-info { color:var(--dg-accent-2); }
       .dg-app[data-theme="light"] .dg-order-borrar .dg-btn-ghost { color:#962F3C; }
       .dg-app:not([data-theme="light"]) .dg-chip-fabrica { color:var(--dg-text); }
       .dg-app:not([data-theme="light"]) .dg-envios-fila-atrasada .dg-envios-fecha { color:#FFA3AD; }
       .dg-app[data-theme="light"] .dg-reclamo-paso-tit em { color:var(--dg-accent-2); }
       /* Opción B: en oscuro cada tarjeta de números lleva un toque de su color. */
-      .dg-app:not([data-theme="light"]) :is(.dg-total-card, .dg-hist-stat) { background:color-mix(in srgb, var(--c, var(--dg-accent)) 9%, var(--dg-surface)); }
+      .dg-app:not([data-theme="light"]) .dg-total-card { background:color-mix(in srgb, var(--c, var(--dg-accent)) 9%, var(--dg-surface)); }
       /* En claro las ventanas van en el índigo del encabezado (opción A); en oscuro, grafito. */
       .dg-app[data-theme="light"] .dg-modal:not(.dg-op) { background:#2C2750 !important; border-color:rgba(244,238,230,.2) !important; }
       .dg-app[data-theme="light"] .dg-overlay { background:#17142B; }
