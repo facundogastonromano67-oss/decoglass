@@ -6003,11 +6003,8 @@ function UsuariosPanel({ usuarios, onChange, session, sectors, accesos = {}, onC
   );
 }
 
-// Administración › Fletes. Separado por quién llevó cada envío, así se ve de
-// una cuánto hay que pagarle a cada uno. Se liquida todo junto o de a uno
-// (09/12/2026). Si a un envío le falta quién lo llevó o quién cobró, se
-// completa acá mismo: sin eso no se puede saber a quién pagarle.
-const SIN_FLETERO = "Sin anotar quién lo llevó";
+// Las cuentas del flete. La pantalla es ViajesPanel, la misma en Logística ›
+// Viajes y en Administración › Fletes.
 function fleteSeLePaga(p) { return p.envioCobro === "anticipado" || !!p.envioSinCargo; }
 
 // Junta los espejos de una misma venta en una sola fila para Fletes. Los datos
@@ -6046,337 +6043,7 @@ function lugarDeFlete(v) {
   if (!String(v.fletero || "").trim() || (!v.envioCobro && !v.envioSinCargo)) return "falta";
   return fleteSeLePaga(v) && v.monto > 0 ? "pagar" : "cobro";
 }
-const LUGARES_FLETE = {
-  pagar: { titulo: "Para pagarle", vacio: "No se le debe nada." },
-  cobro: { titulo: "Ya lo cobró él", vacio: "No cobró ningún envío en la puerta." },
-  pagado: { titulo: "Ya pagados", vacio: "Todavía no se le pagó ninguno." },
-};
 function montoDeFlete(v) { return v.fleteLiquidado ? v.montoLiquidado : v.monto; }
-// Una entrada por fletero. «Gaston» y «Gastón» son la misma persona.
-function fletesPorFletero(ventas) {
-  const porClave = {};
-  const orden = (ventas || []).slice().sort((a, b) => String(b.entregadoFecha || "").localeCompare(String(a.entregadoFecha || "")));
-  orden.forEach((v) => {
-    const lugar = lugarDeFlete(v);
-    if (!LUGARES_FLETE[lugar]) return;
-    const nombre = String(v.fletero || "").trim() || SIN_FLETERO;
-    const clave = textoComparable(nombre);
-    if (!porClave[clave]) porClave[clave] = { clave, fletero: nombre, listas: { pagar: [], cobro: [], pagado: [] } };
-    porClave[clave].listas[lugar].push(v);
-  });
-  return Object.values(porClave).map((g) => {
-    g.listas.pagado.sort((a, b) => String(b.fleteLiquidadoFecha || "").localeCompare(String(a.fleteLiquidadoFecha || "")));
-    return { ...g, totales: Object.fromEntries(Object.entries(g.listas).map(([l, x]) => [l, x.reduce((t, v) => t + montoDeFlete(v), 0)])) };
-  }).sort((a, b) => a.fletero.localeCompare(b.fletero, "es"));
-}
-// Los que más llevan, para elegirlos de un toque. Los nombres que se usaron una
-// sola vez quedan afuera: suelen ser errores de carga.
-function fleterosFrecuentes(ventas) {
-  const m = {};
-  (ventas || []).forEach((v) => { const n = String(v.fletero || "").trim(); if (!n) return; const k = textoComparable(n); (m[k] = m[k] || { nombre: n, veces: 0 }).veces += 1; });
-  return Object.values(m).filter((x) => x.veces > 1).sort((a, b) => b.veces - a.veces).slice(0, 4).map((x) => x.nombre);
-}
-
-function CompletarFlete({ v, frecuentes, onCambiar, onSacar }) {
-  const [otro, setOtro] = useState(null);
-  const faltaQuien = !String(v.fletero || "").trim();
-  const guardarOtro = () => { const t = String(otro || "").trim(); if (t) onCambiar(v, { fletero: t }); };
-  return (
-    <div className="dg-fle-falta">
-      <div className="dg-fle-falta-cab">
-        <div><strong>#{v.orden} {v.cliente || "Sin nombre"}</strong><small className="dg-vxv-sub">{[v.barrio, v.entregadoFecha ? `entregado el ${fechaLargaCorta(String(v.entregadoFecha).slice(0, 10))}` : "", v.espejos > 1 ? `${v.espejos} espejos` : ""].filter(Boolean).join(" · ")}</small></div>
-        <strong className="dg-fle-monto">{money(v.monto)}</strong>
-      </div>
-      {faltaQuien ? (
-        <div className="dg-fle-pregunta">
-          <span>¿Quién lo llevó?</span>
-          <div className="dg-fle-opciones">
-            {frecuentes.map((n) => <button type="button" key={n} onClick={() => onCambiar(v, { fletero: n })}>{n}</button>)}
-            {otro === null
-              ? <button type="button" onClick={() => setOtro("")}>Otro</button>
-              : <span className="dg-fle-otro"><input autoFocus list="dg-fleteros-liquidar" value={otro} onChange={(e) => setOtro(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") guardarOtro(); }} placeholder="Escribí quién" aria-label={`Quién llevó el pedido ${v.orden}`} /><button type="button" onClick={guardarOtro}>Guardar</button></span>}
-          </div>
-        </div>
-      ) : <small className="dg-vxv-sub">Lo llevó {v.fletero}</small>}
-      {!v.envioCobro && !v.envioSinCargo && (
-        <div className="dg-fle-pregunta">
-          <span>¿Quién le cobró el envío al cliente?</span>
-          <div className="dg-fle-opciones">
-            <button type="button" onClick={() => onCambiar(v, { envioCobro: "anticipado" })}>Nosotros, por adelantado</button>
-            <button type="button" onClick={() => onCambiar(v, { envioCobro: "entrega" })}>{faltaQuien ? "El flete" : v.fletero}, en la entrega</button>
-          </div>
-        </div>
-      )}
-      <button type="button" className="dg-vxv-link dg-fle-sacar" onClick={() => onSacar([v])}>No se va a pagar, sacarlo de la lista</button>
-    </div>
-  );
-}
-
-function EditarFleteModal({ v, onGuardar, onCerrar }) {
-  const pagado = !!v.fleteLiquidado;
-  const fechaDe = (x) => String(x || "").slice(0, 10);
-  const inicial = { fletero: v.fletero || "", envioCobro: v.envioCobro || "", monto: String(montoDeFlete(v) || ""), fecha: fechaDe(pagado ? v.fleteLiquidadoFecha : v.entregadoFecha) };
-  const [d, setD] = useState(inicial);
-  const set = (k, x) => setD((a) => ({ ...a, [k]: x }));
-  // Solo se guarda lo que se tocó.
-  function guardar() {
-    const cambios = {};
-    const monto = Number(d.monto.replace(/[^0-9]/g, "")) || 0;
-    if (monto !== montoDeFlete(v)) cambios[pagado ? "fleteLiquidadoMonto" : "fletePago"] = monto;
-    if (d.fecha && d.fecha !== inicial.fecha) cambios[pagado ? "fleteLiquidadoFecha" : "entregadoFecha"] = d.fecha;
-    if (d.fletero.trim() !== inicial.fletero.trim()) cambios.fletero = d.fletero.trim();
-    if (d.envioCobro !== inicial.envioCobro) cambios.envioCobro = d.envioCobro;
-    onGuardar(v, cambios);
-  }
-  return (
-    <div className="dg-overlay" onClick={onCerrar}>
-      <div className="dg-modal" role="dialog" aria-label="Corregir el flete" onClick={(e) => e.stopPropagation()}>
-        <div className="dg-modal-head">
-          <div className="dg-modal-title">Corregir el flete · #{v.orden} {v.cliente}</div>
-          <button type="button" className="dg-icon-btn" onClick={onCerrar} aria-label="Cerrar"><X size={18} /></button>
-        </div>
-        <EnterFlow>
-          <div className="dg-form">
-            <Field label={pagado ? "Cuánto se le pagó" : "Cuánto se le paga"}><input inputMode="numeric" value={d.monto} onChange={(e) => set("monto", e.target.value)} /></Field>
-            <Field label={pagado ? "Qué día se le pagó" : "Qué día se entregó"}><input type="date" value={d.fecha} onChange={(e) => set("fecha", e.target.value)} /></Field>
-            <Field label="Quién lo llevó"><input list="dg-fleteros-liquidar" value={d.fletero} onChange={(e) => set("fletero", e.target.value)} /></Field>
-            {!pagado && !v.envioSinCargo && (
-              <Field label="Quién le cobró el envío al cliente">
-                <select value={d.envioCobro} onChange={(e) => set("envioCobro", e.target.value)}>
-                  <option value="">Sin definir</option>
-                  <option value="anticipado">Nosotros, por adelantado</option>
-                  <option value="entrega">El flete, en la entrega</option>
-                </select>
-              </Field>
-            )}
-          </div>
-        </EnterFlow>
-        {pagado && <p className="dg-hint">El gasto que ya se anotó en Compras no cambia solo: si corregís el monto, corregilo también ahí.</p>}
-        <div className="dg-form-actions" style={{ marginTop: 14 }}>
-          <button type="button" className="dg-btn-ghost" onClick={onCerrar}>Cancelar</button>
-          <button type="button" className="dg-btn-primary" onClick={guardar}><Check size={14} /> Guardar</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// Administración › Fletes (rehecho el 24/12/2026): arriba lo que falta
-// completar, después una tarjeta por fletero con lo que se le debe, y abajo,
-// cerrado, todo lo que no pide nada.
-function FletesPanel({ pedidos, onChangePedidos, onCreatePurchase, onRegistrar }) {
-  const [abierto, setAbierto] = useState(""); // "fletero|lugar"
-  const [todos, setTodos] = useState(false);
-  const [busca, setBusca] = useState("");
-  const [editando, setEditando] = useState(null);
-  const [aviso, setAviso] = useState("");
-  const hoy = isoLocal(new Date());
-  const mes = hoy.slice(0, 7);
-  const PRIMEROS = 25;
-
-  // Una fila por venta, no por espejo (09/12/2026).
-  const ventas = ventasDeFlete((pedidos || []).filter((p) => p.estado === "Entregado" && esPedidoConEnvio(p) && fleteConViaje(p)));
-  const faltan = ventas.filter((v) => lugarDeFlete(v) === "falta");
-  const sacados = ventas.filter((v) => lugarDeFlete(v) === "sacado").sort((a, b) => String(b.entregadoFecha || "").localeCompare(String(a.entregadoFecha || "")));
-  const fleteros = fletesPorFletero(ventas);
-  const conDeuda = fleteros.filter((g) => g.listas.pagar.length > 0);
-  const alDia = fleteros.filter((g) => !g.listas.pagar.length);
-  const totalAPagar = conDeuda.reduce((t, g) => t + g.totales.pagar, 0);
-  const pagadoMes = ventas.reduce((t, v) => t + (lugarDeFlete(v) === "pagado" && String(v.fleteLiquidadoFecha || "").startsWith(mes) ? v.montoLiquidado : 0), 0);
-  const frecuentes = fleterosFrecuentes(ventas);
-  const buscado = textoComparable(busca);
-  const encontrados = buscado ? ventas.filter((v) => textoComparable(`#${v.orden} ${v.orden} ${v.cliente || ""} ${v.barrio || ""} ${v.localidad || ""} ${v.detalleEntrega || ""} ${v.fletero || ""}`).includes(buscado)) : [];
-  const enviosTxt = (n) => `${n} ${n === 1 ? "envío" : "envíos"}`;
-  const nombreVenta = (v) => `#${v.orden} — ${v.cliente || "Sin nombre"}`;
-
-  function avisar(t) { setAviso(t); window.setTimeout(() => setAviso(""), 6000); }
-  // Todo cambio va a los espejos de la venta entera.
-  function cambiar(vs, campos) {
-    const ids = new Set(vs.flatMap((v) => v.ids));
-    onChangePedidos(pedidos.map((p) => (ids.has(p.id) ? { ...p, ...campos } : p)));
-  }
-  function completar(v, campos) {
-    cambiar([v], campos);
-    const l = lugarDeFlete({ ...v, ...campos });
-    const quien = String(campos.fletero || v.fletero || "").trim();
-    if (l !== "falta") avisar(`${nombreVenta(v)}: ${l === "pagar" ? `se le debe a ${quien}` : `ya lo cobró ${quien}, no hay que pagarle`}.`);
-  }
-  function liquidar(g, lista) {
-    const monto = lista.reduce((t, v) => t + v.monto, 0);
-    if (!(monto > 0) || lista.some((v) => lugarDeFlete(v) !== "pagar")) return;
-    const uno = lista.length === 1 ? lista[0] : null;
-    if (!window.confirm(`¿Pagarle ${money(monto)} a ${g.fletero}?\n\n${uno ? `Por el envío ${nombreVenta(uno)}.` : `Por ${enviosTxt(lista.length)}.`} Queda como pagado y el gasto se anota en Compras.`)) return;
-    // El monto va en todos los espejos; al leerlo se toma uno solo.
-    const montos = new Map(lista.flatMap((v) => v.ids.map((id) => [id, v.monto])));
-    onChangePedidos(pedidos.map((p) => (montos.has(p.id)
-      ? { ...p, fleteLiquidado: true, fleteLiquidadoMonto: montos.get(p.id), fleteLiquidadoFecha: hoy }
-      : p)));
-    if (onCreatePurchase) {
-      onCreatePurchase({
-        id: uid(), concepto: uno ? `Flete #${uno.orden} ${uno.cliente || ""} — ${g.fletero}`.replace(/\s+/g, " ").trim() : `Fletes ${g.fletero} — ${enviosTxt(lista.length)}`,
-        ...(uno ? {} : { detalle: lista.map((v) => `#${v.orden}`).join(", ") }),
-        monto, tipo: "logistica", proveedor: g.fletero, sectorId: "logistica",
-        fecha: hoy, estado: "pagado",
-      });
-    }
-    if (onRegistrar) onRegistrar("Pagó fletes", `${g.fletero} — ${money(monto)} — ${lista.map((v) => `#${v.orden}`).join(", ")}`);
-    avisar(`Le pagaste ${money(monto)} a ${g.fletero}. El gasto quedó en Compras.`);
-  }
-  function deshacer(v) {
-    if (!window.confirm(`¿Deshacer el pago de ${money(v.montoLiquidado)} a ${v.fletero || "quien lo llevó"} por ${nombreVenta(v)}?\n\nVuelve a quedar sin pagar. El gasto que se anotó en Compras no se corrige solo: si hace falta, cambialo ahí.`)) return;
-    cambiar([v], { fleteLiquidado: false, fleteLiquidadoMonto: 0, fleteLiquidadoFecha: "" });
-    if (onRegistrar) onRegistrar("Deshizo el pago de un flete", `${nombreVenta(v)} — ${money(v.montoLiquidado)}`);
-  }
-  function sacar(vs) {
-    if (!vs.length) return;
-    if (!window.confirm(`¿Sacar ${vs.length === 1 ? nombreVenta(vs[0]) : enviosTxt(vs.length)} de la lista de Fletes?\n\nNo se borra ningún pedido: queda en «Sacados de la lista», abajo de todo, y se puede volver a poner.`)) return;
-    cambiar(vs, { fleteDescartado: true, fleteDescartadoFecha: hoy });
-    if (onRegistrar) onRegistrar("Sacó envíos de Fletes", vs.map((v) => `#${v.orden}`).join(", "));
-    avisar(vs.length === 1 ? "Quedó en «Sacados de la lista»." : "Quedaron en «Sacados de la lista».");
-  }
-  function volver(v) {
-    cambiar([v], { fleteDescartado: false, fleteDescartadoFecha: "" });
-    if (onRegistrar) onRegistrar("Volvió un envío a Fletes", nombreVenta(v));
-    avisar(`${nombreVenta(v)} volvió a Fletes.`);
-  }
-  function guardarEdicion(v, cambios) {
-    setEditando(null);
-    if (!Object.keys(cambios).length) return;
-    cambiar([v], cambios);
-    if (onRegistrar) onRegistrar("Corrigió un flete", nombreVenta(v));
-    avisar(`${nombreVenta(v)}: corregido.`);
-  }
-
-  function fila(v, g) {
-    const lugar = lugarDeFlete(v);
-    const nota = lugar === "cobro" ? (v.envioCobro === "entrega" && !v.envioSinCargo ? "" : "este viaje no se cobra") : v.envioSinCargo ? "sin cargo para el cliente" : "";
-    const estado = lugar === "falta" ? "Falta completar" : lugar === "sacado" ? "Sacado de la lista" : LUGARES_FLETE[lugar].titulo;
-    return (
-      <tr key={v.id}>
-        <td>
-          <div className="dg-vxv-venta-quien dg-vxv-sin-sangria">
-            <strong>#{v.orden} {v.cliente || "Sin nombre"}</strong>
-            <small className="dg-vxv-sub">{[v.barrio, v.entregadoFecha ? `entregado el ${fechaLargaCorta(String(v.entregadoFecha).slice(0, 10))}` : "", v.espejos > 1 ? `${v.espejos} espejos` : "", nota].filter(Boolean).join(" · ")}</small>
-          </div>
-        </td>
-        {!g && <td data-label="Dónde está">{estado}<small className="dg-vxv-sub">{v.fletero || SIN_FLETERO}</small></td>}
-        <td className="dg-num" data-label="Flete"><strong>{money(montoDeFlete(v))}</strong></td>
-        <td className="dg-vxv-acciones">
-          <div className="dg-vxv-acciones-btns">
-            {lugar === "pagar" && g && g.listas.pagar.length > 1 && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => liquidar(g, [v])}><Check size={13} /> Pagar este</button>}
-            {lugar === "pagado" && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => deshacer(v)}><RotateCcw size={13} /> Deshacer</button>}
-            {lugar === "sacado"
-              ? <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => volver(v)}><RotateCcw size={13} /> Volver a la lista</button>
-              : <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setEditando(v)} aria-label={`Corregir el flete del pedido ${v.orden}`}><Pencil size={13} /> Corregir</button>}
-          </div>
-        </td>
-      </tr>
-    );
-  }
-  function tabla(lista, g, lugar) {
-    const aMostrar = todos ? lista : lista.slice(0, PRIMEROS);
-    return (
-      <div className="dg-com-detalle">
-        <div className="dg-flete-scroll">
-          <table className="dg-flete-tabla dg-vxv-tabla dg-com-tabla dg-fle-tabla">
-            <thead><tr><th>Envío</th>{!g && <th>Dónde está</th>}<th className="dg-num">Flete</th><th /></tr></thead>
-            <tbody>
-              {aMostrar.map((v, i) => {
-                const dia = String(v.fleteLiquidadoFecha || "").slice(0, 10);
-                if (lugar !== "pagado" || (i > 0 && String(aMostrar[i - 1].fleteLiquidadoFecha || "").slice(0, 10) === dia)) return fila(v, g);
-                const delDia = lista.filter((x) => String(x.fleteLiquidadoFecha || "").slice(0, 10) === dia);
-                return (
-                  <Fragment key={`dia-${v.id}`}>
-                    <tr className="dg-com-pago"><td colSpan={3}><strong>{dia ? `Pagado el ${fechaLargaCorta(dia)}` : "Sin fecha de pago"}</strong> · {enviosTxt(delDia.length)} · <strong>{money(delDia.reduce((t, x) => t + x.montoLiquidado, 0))}</strong></td></tr>
-                    {fila(v, g)}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        {!todos && lista.length > PRIMEROS && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setTodos(true)}>Ver los {lista.length}</button>}
-      </div>
-    );
-  }
-  function tarjeta(g) {
-    const [quien, lugarAbierto] = abierto.split("|");
-    return (
-      <div className="dg-section-card dg-com" key={g.clave}>
-        <div className="dg-com-cab">
-          <h3>{g.fletero}</h3>
-          {g.totales.pagar > 0 && <button type="button" className="dg-btn-primary" onClick={() => liquidar(g, g.listas.pagar)}><CircleDollarSign size={15} /> Pagarle {money(g.totales.pagar)}</button>}
-        </div>
-        <div className="dg-com-lugares dg-fle-lugares">
-          {Object.entries(LUGARES_FLETE).map(([l, d]) => {
-            const on = quien === g.clave && lugarAbierto === l;
-            return (
-              <button type="button" key={l} className={`dg-com-lugar dg-fle-${l}${on ? " dg-com-on" : ""}`} aria-expanded={on} onClick={() => { setAbierto(on ? "" : `${g.clave}|${l}`); setTodos(false); }}>
-                <span>{d.titulo}</span>
-                <strong>{money(g.totales[l])}</strong>
-                <small>{enviosTxt(g.listas[l].length)}</small>
-              </button>
-            );
-          })}
-        </div>
-        {quien === g.clave && LUGARES_FLETE[lugarAbierto] && (g.listas[lugarAbierto].length ? tabla(g.listas[lugarAbierto], g, lugarAbierto) : <div className="dg-empty">{LUGARES_FLETE[lugarAbierto].vacio}</div>)}
-      </div>
-    );
-  }
-
-  return (
-    <div className="dg-page dg-vxv dg-com-pagina">
-      {aviso && <div className="dg-comision-banner" role="status" style={{ background: "rgba(var(--dg-success-rgb),0.1)", borderColor: "rgba(var(--dg-success-rgb),0.35)", color: "var(--dg-success)" }}><Check size={15} /> {aviso}</div>}
-      <datalist id="dg-fleteros-liquidar">{fleterosUsados(pedidos).map((n) => (<option key={n} value={n} />))}</datalist>
-      <div className="dg-fle-arriba">
-        <p className="dg-com-resumen">
-          <strong>{totalAPagar > 0 ? `${money(totalAPagar)} para pagar` : "No se le debe a ningún flete"}</strong>
-          <span>{money(pagadoMes)} pagados en {nombreMesLargo(mes).toLowerCase()}</span>
-        </p>
-        <label className="dg-tdeu-buscar dg-fletes-buscar">
-          <Search size={14} />
-          <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar cliente, barrio o número" aria-label="Buscar cliente, barrio o número de pedido" />
-          {busca && <button type="button" className="dg-icon-btn" onClick={() => setBusca("")} aria-label="Borrar la búsqueda"><X size={13} /></button>}
-        </label>
-      </div>
-
-      {buscado ? (
-        encontrados.length ? <div className="dg-section-card dg-com">{tabla(encontrados, null, "")}</div> : <div className="dg-empty">Ningún envío coincide con «{busca.trim()}».</div>
-      ) : (
-        <>
-          {faltan.length > 0 && (
-            <div className="dg-section-card dg-com dg-fle-faltan">
-              <div className="dg-com-cab">
-                <h3>Falta completar <small>{enviosTxt(faltan.length)}</small></h3>
-                {faltan.length > 1 && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => sacar(faltan)}><X size={13} /> Sacar todos</button>}
-              </div>
-              {faltan.map((v) => <CompletarFlete key={v.id} v={v} frecuentes={frecuentes} onCambiar={completar} onSacar={sacar} />)}
-            </div>
-          )}
-          {ventas.length === 0 && <div className="dg-empty">Todavía no hay entregas con flete.</div>}
-          {conDeuda.map(tarjeta)}
-          {alDia.length > 0 && (
-            <details className="dg-com-sin">
-              <summary>Al día, no se les debe nada: {alDia.map((g) => g.fletero).join(", ")} <ChevronRight size={15} /></summary>
-              {alDia.map(tarjeta)}
-            </details>
-          )}
-          {sacados.length > 0 && (
-            <details className="dg-com-sin">
-              <summary>Sacados de la lista ({sacados.length}) <ChevronRight size={15} /></summary>
-              <div className="dg-section-card dg-com">
-                <p className="dg-hint" style={{ marginTop: 0 }}>No se van a pagar. Los pedidos siguen igual en todos lados.</p>
-                {tabla(sacados, null, "")}
-              </div>
-            </details>
-          )}
-        </>
-      )}
-      {editando && <EditarFleteModal v={editando} onCerrar={() => setEditando(null)} onGuardar={guardarEdicion} />}
-    </div>
-  );
-}
-
 // ===== COMISIONES (rehecho el 24/12/2026) ===================================
 // Antes, sacar un pedido de la lista lo hacía desaparecer: no quedaba en ningún
 // lado ni se sabía por qué. Ahora cada venta con vendedor está SIEMPRE en uno
@@ -17626,9 +17293,8 @@ function BotonesRecorrido({ lugares, sinDireccion = 0 }) {
 // diferencia a la vista. NO registra ingresos: el saldo ya entra a Finanzas
 // al marcar entregado. Esto es el control de que la plata llegó.
 //
-// Cuenta desde el día que se agregó: lo entregado antes no aparece como
-// «sin rendir» (ya se rindió a mano).
-const RENDICION_DESDE = "2026-10-27";
+// La pantalla se sacó el 28/12/2026 (Facundo: nadie la usa, «entregado» ya es
+// «cobrado»). La cuenta queda porque la usa «Ya entregados».
 function cuentaDeRendicion(items) {
   const lista = (items || []).filter((e) => e.estado === "Entregado");
   const saldo = lista.reduce((t, e) => t + Math.max(0, pedidoSaldo(e)), 0);
@@ -17643,58 +17309,6 @@ function cuentaDeRendicion(items) {
   const saldoEnMano = porTransferencia ? 0 : saldo;
   return { saldo, porTransferencia, envioEnLaPuerta, suyo, entrega: saldoEnMano + envioEnLaPuerta - suyo };
 }
-function ventasEntregadas(pedidos) {
-  const m = new Map();
-  (pedidos || []).forEach((p) => {
-    if (p.estado !== "Entregado" || !METODOS_ENVIO_GENERAL.includes(p.metodo)) return;
-    const dia = diaLocalDe(p.entregadoFecha);
-    if (!dia || dia < RENDICION_DESDE) return;
-    const clave = p.grupoId || p.id;
-    if (!m.has(clave)) m.set(clave, []);
-    m.get(clave).push(p);
-  });
-  return [...m.entries()].map(([clave, items]) => {
-    const orden = items.slice().sort((a, b) => (a.orden || 0) - (b.orden || 0));
-    return {
-      clave, items: orden,
-      dia: orden.map((e) => diaLocalDe(e.entregadoFecha)).sort().pop(),
-      fletero: String(orden.map((e) => e.fletero).find((f) => String(f || "").trim()) || "").trim(),
-      rendicion: orden.map((e) => e.rendicionFlete).find(Boolean) || null,
-      cuenta: cuentaDeRendicion(orden),
-    };
-  });
-}
-// Lo que falta rendir, por flete y por día (lo más nuevo arriba).
-function tandasParaRendir(pedidos) {
-  const m = new Map();
-  ventasEntregadas(pedidos)
-    .filter((v) => !v.rendicion && (v.cuenta.saldo > 0 || v.cuenta.envioEnLaPuerta > 0))
-    .forEach((v) => {
-      const fletero = v.fletero || "Sin anotar quién lo llevó";
-      const clave = `${fletero}|${v.dia}`;
-      if (!m.has(clave)) m.set(clave, { clave, fletero, dia: v.dia, ventas: [] });
-      m.get(clave).ventas.push(v);
-    });
-  return [...m.values()]
-    .map((t) => ({ ...t, total: t.ventas.reduce((s2, v) => s2 + v.cuenta.entrega, 0) }))
-    .sort((a, b) => b.dia.localeCompare(a.dia) || a.fletero.localeCompare(b.fletero));
-}
-// Las que ya se rindieron, una fila por rendición.
-function rendicionesHechas(pedidos) {
-  const m = new Map();
-  ventasEntregadas(pedidos).filter((v) => v.rendicion).forEach((v) => {
-    const r = v.rendicion;
-    if (!m.has(r.id)) m.set(r.id, { ...r, ventas: [] });
-    m.get(r.id).ventas.push(v);
-  });
-  return [...m.values()].sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
-}
-function textoDiferencia(esperado, entregado) {
-  const d = (Number(entregado) || 0) - (Number(esperado) || 0);
-  if (d === 0) return { texto: "Justo", clase: "ok" };
-  return d < 0 ? { texto: `Faltan ${money(-d)}`, clase: "falta" } : { texto: `Sobran ${money(d)}`, clase: "sobra" };
-}
-
 // ===== Historial de envíos (11/11/2026) ====================================
 // Todo lo que ya salió, día por día, lo más nuevo arriba: entregas del flete
 // propio (una fila por entrega, aunque tenga varios espejos o vaya junta con
@@ -17992,144 +17606,6 @@ function DetalleEntregado({ f }) {
         <div className="dg-salida-bloque dg-salida-bloque-ancho">
           <div className="dg-salida-tit">Fotos de la entrega</div>
           <FotosCampo lista={fotos} carpeta={f.items[0].id} canEdit={false} onCambiar={() => {}} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function RendicionFletePanel({ pedidos, onChange, canEdit, onRegistrar }) {
-  const [verRendidas, setVerRendidas] = useState(false);
-  const [entrego, setEntrego] = useState({});
-  const [aviso, setAviso] = useState("");
-  const tandas = tandasParaRendir(pedidos);
-  const rendidas = rendicionesHechas(pedidos);
-
-  function marcarVenta(items, patch) {
-    const ids = new Set(items.map((e) => e.id));
-    onChange(pedidos.map((p) => (ids.has(p.id) ? { ...p, ...patch } : p)));
-  }
-  function cuantoEntrego(t) {
-    const crudo = entrego[t.clave];
-    if (crudo === undefined || String(crudo).trim() === "") return t.total;
-    return Number(String(crudo).replace(/[^0-9]/g, "")) || 0;
-  }
-  function rendir(t) {
-    const entregado = cuantoEntrego(t);
-    const dif = textoDiferencia(t.total, entregado);
-    if (dif.clase !== "ok" && !window.confirm(`${t.fletero} tenía que entregar ${money(t.total)} y entregó ${money(entregado)}.\n\n${dif.texto}. ¿Lo anoto así?`)) return;
-    const r = { id: uid(), fecha: new Date().toISOString(), dia: t.dia, fletero: t.fletero, esperado: t.total, entregado };
-    const ids = new Set(t.ventas.flatMap((v) => v.items.map((e) => e.id)));
-    onChange(pedidos.map((p) => (ids.has(p.id) ? { ...p, rendicionFlete: r } : p)));
-    if (onRegistrar) onRegistrar("Recibió la rendición del flete", `${t.fletero} — ${t.ventas.length} entrega(s) — tenía que entregar ${money(t.total)}, entregó ${money(entregado)}`);
-    setEntrego((x) => { const n = { ...x }; delete n[t.clave]; return n; });
-    setAviso(`Listo: ${t.fletero} rindió ${money(entregado)}.${dif.clase !== "ok" ? ` ${dif.texto}.` : ""}`);
-    setTimeout(() => setAviso(""), 5000);
-  }
-  function deshacer(r) {
-    if (!window.confirm(`¿Deshacer la rendición de ${r.fletero} del ${fechaEntregaCorta(r.dia)}? Las entregas vuelven a «Para rendir».`)) return;
-    onChange(pedidos.map((p) => (p.rendicionFlete?.id === r.id ? { ...p, rendicionFlete: null } : p)));
-    if (onRegistrar) onRegistrar("Deshizo una rendición del flete", `${r.fletero} — ${money(r.entregado)}`);
-  }
-
-  return (
-    <div className="dg-page">
-      {aviso && <div className="dg-aviso-ok">{aviso}</div>}
-      <div className="dg-crm-filters">
-        <Filter size={14} />
-        <div className="dg-periodo-toggle">
-          <button type="button" className={verRendidas ? "" : "dg-periodo-on"} onClick={() => setVerRendidas(false)}>Para rendir ({tandas.length})</button>
-          <button type="button" className={verRendidas ? "dg-periodo-on" : ""} onClick={() => setVerRendidas(true)}>Ya rendidas ({rendidas.length})</button>
-        </div>
-      </div>
-
-      {!verRendidas && tandas.length === 0 && <div className="dg-empty">No hay plata del flete para rendir. Cuando se entregue un pedido con saldo o con el envío cobrado en la puerta, aparece acá.</div>}
-
-      {!verRendidas && tandas.map((t) => {
-        const entregado = cuantoEntrego(t);
-        const dif = textoDiferencia(t.total, entregado);
-        return (
-          <div className="dg-section-card dg-rendicion" key={t.clave}>
-            <div className="dg-section-header"><Truck size={14} /> {t.fletero} <small className="dg-rendicion-dia">· entregas del {fechaLargaCorta(t.dia)}</small></div>
-            <div className="dg-flete-scroll">
-              <table className="dg-flete-tabla">
-                <thead><tr><th>Pedido</th><th className="dg-num">Cobró en la puerta</th><th className="dg-num">Se queda él</th><th className="dg-num">Tiene que entregar</th><th>El saldo lo pagó</th></tr></thead>
-                <tbody>
-                  {t.ventas.map((v) => {
-                    const c = v.cuenta;
-                    const enLaPuerta = (c.porTransferencia ? 0 : c.saldo) + c.envioEnLaPuerta;
-                    return (
-                      <tr key={v.clave}>
-                        <td>
-                          <div className="dg-rendicion-pedido">#{v.items[0].orden} {v.items[0].cliente || "Sin nombre"}</div>
-                          <small className="dg-rendicion-sub">{[v.items[0].barrio, v.items.length > 1 ? `${v.items.length} espejos` : ""].filter(Boolean).join(" · ")}</small>
-                        </td>
-                        <td className="dg-num" data-label="Cobró en la puerta">
-                          {money(enLaPuerta)}
-                          <small className="dg-rendicion-sub">{[c.saldo > 0 ? `saldo ${money(c.saldo)}${c.porTransferencia ? " (transf.)" : ""}` : "", c.envioEnLaPuerta > 0 ? `envío ${money(c.envioEnLaPuerta)}` : ""].filter(Boolean).join(" + ")}</small>
-                        </td>
-                        <td className="dg-num" data-label="Se queda él">{c.suyo > 0 ? money(c.suyo) : "—"}</td>
-                        <td className="dg-num" data-label="Tiene que entregar"><strong>{money(c.entrega)}</strong></td>
-                        <td data-label="El saldo lo pagó">
-                          {c.saldo > 0 ? (
-                            canEdit ? (
-                              <select value={c.porTransferencia ? "transferencia" : "efectivo"} onChange={(e) => marcarVenta(v.items, { saldoPorTransferencia: e.target.value === "transferencia", saldoMedio: e.target.value })}>
-                                <option value="efectivo">En efectivo al flete</option>
-                                <option value="transferencia">Por transferencia</option>
-                              </select>
-                            ) : (c.porTransferencia ? "Por transferencia" : "En efectivo al flete")
-                          ) : <span className="dg-rendicion-sub">No tenía saldo</span>}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <div className="dg-rendicion-pie">
-              <div className="dg-flete-resumen" style={{ margin: 0 }}>
-                <span><small>Tiene que entregar</small><strong>{money(t.total)}</strong></span>
-              </div>
-              {canEdit && (
-                <>
-                  <label className="dg-rendicion-campo">
-                    <small>Entregó</small>
-                    <input inputMode="numeric" value={entrego[t.clave] ?? ""} placeholder={String(t.total)}
-                      onChange={(e) => setEntrego((x) => ({ ...x, [t.clave]: e.target.value }))} />
-                  </label>
-                  <span className={`dg-rendicion-dif dg-rendicion-${dif.clase}`}>{dif.texto}</span>
-                  <button type="button" className="dg-btn-primary" onClick={() => rendir(t)}><CircleDollarSign size={14} /> Recibí la plata</button>
-                </>
-              )}
-            </div>
-          </div>
-        );
-      })}
-
-      {verRendidas && rendidas.length === 0 && <div className="dg-empty">Todavía no se rindió nada.</div>}
-      {verRendidas && rendidas.length > 0 && (
-        <div className="dg-section-card">
-          <div className="dg-flete-scroll">
-            <table className="dg-flete-tabla">
-              <thead><tr><th>Día</th><th>Flete</th><th className="dg-num">Entregas</th><th className="dg-num">Tenía que entregar</th><th className="dg-num">Entregó</th><th>Diferencia</th><th /></tr></thead>
-              <tbody>
-                {rendidas.slice(0, 60).map((r) => {
-                  const dif = textoDiferencia(r.esperado, r.entregado);
-                  return (
-                    <tr key={r.id}>
-                      <td>{fechaLargaCorta(r.dia)}</td>
-                      <td>{r.fletero}</td>
-                      <td className="dg-num">{r.ventas.length}</td>
-                      <td className="dg-num">{money(r.esperado)}</td>
-                      <td className="dg-num">{money(r.entregado)}</td>
-                      <td><span className={`dg-rendicion-dif dg-rendicion-${dif.clase}`}>{dif.texto}</span></td>
-                      <td>{canEdit && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => deshacer(r)}><RotateCcw size={12} /> Deshacer</button>}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
         </div>
       )}
     </div>
@@ -20168,12 +19644,12 @@ function viajesDelFlete(pedidos, salidas, fallidas) {
     && (METODOS_ENVIO_GENERAL.includes(p.metodo) || (p.metodo === "Interior" && String(p.fletero || "").trim())))).map((v) => {
     const lugar = lugarDeFlete(v), quien = nombre(v.fletero);
     const estado = lugar === "pagado" ? "pagado" : lugar === "sacado" || viajeSinPago(v) ? "nada" : !quien ? "sinquien" : !(v.monto > 0) ? (sinPago(quien) ? "nada" : "sinmonto") : lugar === "falta" ? "sincobro" : lugar;
-    return { clave: `v-${v.grupoId || v.id}`, dia: diaDelEnvio(v), nombre: v.cliente || "Sin nombre", orden: `#${v.orden}`, metodo: v.metodo, donde: v.barrio || v.localidad || "", quien, estado, monto: estado === "nada" ? 0 : montoDeFlete(v), pagadoEl: String(v.fleteLiquidadoFecha || "").slice(0, 10) };
+    return { clave: `v-${v.grupoId || v.id}`, dia: diaDelEnvio(v), nombre: v.cliente || "Sin nombre", orden: `#${v.orden}`, metodo: v.metodo, donde: v.barrio || v.localidad || "", quien, estado, ids: v.ids, valor: montoDeFlete(v), cobroEnvio: v.envioCobro || "", sinCargo: !!v.envioSinCargo, sacado: lugar === "sacado", monto: estado === "nada" ? 0 : montoDeFlete(v), pagadoEl: String(v.fleteLiquidadoFecha || "").slice(0, 10) };
   });
   const manuales = (salidas || []).filter((m) => m && m.hecho).map((m) => {
     const quien = nombre(m.fletero), monto = Number(m.flete) || 0;
-    const estado = m.fletePagado ? "pagado" : !quien ? "sinquien" : monto > 0 ? "pagar" : sinPago(quien) ? "nada" : "sinmonto";
-    return { clave: `s-${m.id}`, dia: String(m.hechoFecha || m.fecha || "").slice(0, 10), nombre: m.cliente || "Sin nombre", orden: "", tipo: m.tipo, donde: m.barrio || "", quien, estado, monto, pagadoEl: String(m.fletePagadoFecha || "").slice(0, 10) };
+    const estado = m.fleteDescartado ? "nada" : m.fletePagado ? "pagado" : !quien ? "sinquien" : monto > 0 ? "pagar" : sinPago(quien) ? "nada" : "sinmonto";
+    return { clave: `s-${m.id}`, dia: String(m.hechoFecha || m.fecha || "").slice(0, 10), nombre: m.cliente || "Sin nombre", orden: "", tipo: m.tipo, donde: m.barrio || "", quien, estado, m, valor: monto, sacado: !!m.fleteDescartado, monto: estado === "nada" ? 0 : monto, pagadoEl: String(m.fletePagadoFecha || "").slice(0, 10) };
   });
   const malos = (fallidas || []).filter(Boolean).map((x) => ({ clave: `f-${x.id}`, dia: x.dia, nombre: x.nombre, orden: String(x.orden || ""), metodo: x.metodo, tipo: x.tipo, donde: x.barrio || "", quien: nombre(x.quien), estado: "fallo", motivo: x.motivo, monto: 0, pagadoEl: "" }));
   return [...entregas, ...manuales, ...malos].filter((v) => v.dia).sort((a, b) => b.dia.localeCompare(a.dia) || a.clave.localeCompare(b.clave));
@@ -20185,7 +19661,46 @@ function cuentaDeViajes(viajes) {
   return { viajes: hechos.length, cobrado: suma(cobrados), debe: suma(debe), sinMonto: hechos.filter((v) => v.estado === "sinmonto").length };
 }
 
-function ViajesPanel({ pedidos, salidas = [], fallidas = [] }) {
+// Corregir o completar un viaje, abajo de su renglón (solo en Administración).
+function DetalleDelViaje({ v, nombres, onGuardar, onDeshacer, onNoSePaga, onCerrar }) {
+  const pagado = v.estado === "pagado";
+  const inicial = { monto: v.valor > 0 ? String(v.valor) : "", quien: v.quien, cobro: v.cobroEnvio || "", dia: pagado ? v.pagadoEl : v.dia };
+  const [d, setD] = useState(inicial);
+  const set = (k) => (e) => setD({ ...d, [k]: e.target.value });
+  const cambio = { ...(d.monto.trim() !== inicial.monto ? { monto: d.monto.trim() === "" ? null : montoEscrito(d.monto) } : {}), ...(d.quien.trim() !== inicial.quien ? { quien: d.quien.trim() } : {}), ...(d.cobro !== inicial.cobro ? { cobro: d.cobro } : {}), ...(d.dia && d.dia !== inicial.dia ? { dia: d.dia } : {}) };
+  const hay = Object.keys(cambio).length > 0;
+  return (
+    <div className="dg-via-detalle">
+      <EnterFlow onSubmit={() => (hay ? onGuardar(v, cambio) : onCerrar())}>
+        <div className="dg-via-campos">
+          <Field label={pagado ? "Cuánto se le pagó" : "Cuánto cobra"}><input inputMode="numeric" value={d.monto} onChange={set("monto")} placeholder="$" /></Field>
+          <Field label="Quién lo llevó"><input list="dg-via-nombres" value={d.quien} onChange={set("quien")} /></Field>
+          <Field label={pagado ? "Qué día se le pagó" : "Qué día fue"}><input type="date" value={d.dia} onChange={set("dia")} /></Field>
+          {!pagado && !v.m && !v.sinCargo && (
+            <Field label="Quién cobró el envío">
+              <select value={d.cobro} onChange={set("cobro")}><option value="">Sin anotar</option><option value="anticipado">Nosotros</option><option value="entrega">El chofer</option></select>
+            </Field>
+          )}
+        </div>
+      </EnterFlow>
+      <datalist id="dg-via-nombres">{nombres.map((n) => <option key={n} value={n} />)}</datalist>
+      {pagado && <p className="dg-hint">El gasto que ya se anotó en Compras no cambia solo: si corregís algo, corregilo también ahí.</p>}
+      <div className="dg-via-botones">
+        <button type="button" className="dg-btn-primary" disabled={!hay} onClick={() => onGuardar(v, cambio)}><Check size={15} /> Guardar</button>
+        {pagado && <button type="button" className="dg-sal-btn" onClick={() => onDeshacer(v)}><RotateCcw size={14} /> Deshacer el pago</button>}
+        {v.sacado ? <button type="button" className="dg-sal-btn" onClick={() => onNoSePaga(v, false)}><RotateCcw size={14} /> Volver a contarlo</button>
+          : !pagado && <button type="button" className="dg-sal-btn" onClick={() => onNoSePaga(v, true)}>Este viaje no se paga</button>}
+        <button type="button" className="dg-log-volver" onClick={onCerrar}>Cerrar</button>
+      </div>
+    </div>
+  );
+}
+
+// La misma tabla en Logística › Viajes, donde solo se mira, y en Administración
+// › Fletes, donde se marcan los pagados (con onChangePedidos).
+const TODO_LO_QUE_FALTA = "falta";
+function ViajesPanel({ pedidos, salidas = [], fallidas = [], onChangePedidos, onChangeSalidas, onCreatePurchase, onRegistrar }) {
+  const admin = !!onChangePedidos;
   const viajes = useMemo(() => viajesDelFlete(pedidos, salidas, fallidas), [pedidos, salidas, fallidas]);
   const hoy = isoLocal(new Date());
   const choferes = choferesDeLogistica(pedidos, hoy);
@@ -20193,24 +19708,100 @@ function ViajesPanel({ pedidos, salidas = [], fallidas = [] }) {
   const quien = quienElegido === null ? choferes[0] || "" : quienElegido;
   const [mesElegido, setMes] = useState("");
   const [busqueda, setBusqueda] = useState("");
+  const [abierto, setAbierto] = useState("");
+  const [aviso, setAviso] = useState("");
+  const reloj = useRef(0);
+  useEffect(() => () => window.clearTimeout(reloj.current), []);
+  const avisar = (t) => { setAviso(t); window.clearTimeout(reloj.current); reloj.current = window.setTimeout(() => setAviso(""), 6000); };
   const palabras = sinAcentos(busqueda).split(/\s+/).filter(Boolean);
+  const buscando = palabras.length > 0;
   const suyos = quien ? viajes.filter((v) => (quien === "sin" ? v.estado === "sinquien" : v.quien === quien)) : viajes;
+  const total = cuentaDeViajes(suyos);
   const meses = [...new Set([hoy.slice(0, 7), ...suyos.map((v) => v.dia.slice(0, 7))])].sort().reverse();
+  const falta = mesElegido === TODO_LO_QUE_FALTA && total.debe > 0;
   const mes = meses.includes(mesElegido) ? mesElegido : meses[0];
   const i = meses.indexOf(mes);
-  const lista = palabras.length ? suyos.filter((v) => { const t = sinAcentos([v.nombre, v.orden, v.donde, v.motivo].join(" ")); return palabras.every((w) => t.includes(w)); }) : suyos.filter((v) => v.dia.startsWith(mes));
-  const cuenta = cuentaDeViajes(lista), total = cuentaDeViajes(suyos);
+  const enTodos = (l) => l.filter((v) => { const t = sinAcentos([v.nombre, v.orden, v.donde, v.quien, v.motivo].join(" ")); return palabras.every((w) => t.includes(w)); });
+  const lista = buscando ? enTodos(admin ? viajes : suyos) : falta ? suyos.filter((v) => v.estado === "pagar") : suyos.filter((v) => v.dia.startsWith(mes));
+  const conQuien = !quien || (buscando && admin);
+  const cuenta = cuentaDeViajes(lista);
+  const paraPagar = !buscando && quien && quien !== "sin" ? lista.filter((v) => v.estado === "pagar") : [];
+  const sinQuien = admin && !buscando && quien !== "sin" ? viajes.filter((v) => v.estado === "sinquien" && v.dia.startsWith(mes)).length : 0;
   const cuantos = {};
   viajes.forEach((v) => { if (v.quien) cuantos[v.quien] = (cuantos[v.quien] || 0) + 1; });
   const nombres = Object.keys(cuantos).filter((n) => cuantos[n] > 1).sort((a, b) => (choferes.indexOf(b) >= 0) - (choferes.indexOf(a) >= 0) || (choferes.indexOf(a) - choferes.indexOf(b)) || cuantos[b] - cuantos[a]);
   const que = (v) => (v.tipo ? <span className={`dg-envios-chip-tipo ${tipoDeSalida(v).clase ? `dg-chip-${tipoDeSalida(v).clase}` : ""}`}>{tipoDeSalida(v).corto}</span> : <EtiquetaEntrega metodo={v.metodo} chica />);
+  const viajesTxt = (n) => `${n} ${n === 1 ? "viaje" : "viajes"}`;
+  const cual = (v) => (v.orden ? `${v.orden} ${v.nombre}` : v.nombre);
+
+  // Un viaje de un pedido se anota en todos los espejos de la venta; el de una
+  // salida que no es pedido, en la salida.
+  function anotar(lista_, dePedido, deSalida) {
+    const porPedido = new Map(lista_.filter((v) => v.ids).flatMap((v) => v.ids.map((id) => [id, v])));
+    const porSalida = new Map(lista_.filter((v) => v.m).map((v) => [v.m.id, v]));
+    if (porPedido.size) onChangePedidos(pedidos.map((p) => (porPedido.has(p.id) ? { ...p, ...dePedido(porPedido.get(p.id)) } : p)));
+    if (porSalida.size) onChangeSalidas(salidas.map((m) => (porSalida.has(m.id) ? { ...m, ...deSalida(porSalida.get(m.id)) } : m)));
+  }
+  function pagar(aPagar) {
+    const monto = aPagar.reduce((t, v) => t + v.monto, 0), nombre = aPagar[0]?.quien;
+    if (!(monto > 0) || aPagar.some((v) => v.estado !== "pagar" || v.quien !== nombre)) return;
+    const uno = aPagar.length === 1 ? aPagar[0] : null;
+    if (!window.confirm(`¿Le pagaste ${money(monto)} a ${nombre}?\n\n${uno ? `Por el viaje de ${cual(uno)}.` : `Por ${viajesTxt(aPagar.length)}.`} Queda como pagado y el gasto se anota en Compras.`)) return;
+    anotar(aPagar, (v) => ({ fleteLiquidado: true, fleteLiquidadoMonto: v.monto, fleteLiquidadoFecha: hoy }), () => ({ fletePagado: true, fletePagadoFecha: hoy }));
+    if (onCreatePurchase) {
+      onCreatePurchase({
+        id: uid(), concepto: uno ? `Flete ${cual(uno)} — ${nombre}`.replace(/\s+/g, " ").trim() : `Fletes ${nombre} — ${viajesTxt(aPagar.length)}`,
+        ...(uno ? {} : { detalle: aPagar.map((v) => v.orden || v.nombre).join(", ") }),
+        monto, tipo: "logistica", proveedor: nombre, sectorId: "logistica", fecha: hoy, estado: "pagado",
+      });
+    }
+    if (onRegistrar) onRegistrar("Pagó fletes", `${nombre} — ${money(monto)} — ${aPagar.map((v) => v.orden || v.nombre).join(", ")}`);
+    if (falta) setMes("");
+    avisar(`Quedó pagado: ${money(monto)} a ${nombre}. El gasto está en Compras.`);
+  }
+  function deshacer(v) {
+    if (!window.confirm(`¿Deshacer el pago de ${money(v.monto)} a ${v.quien || "quien lo llevó"} por ${cual(v)}?\n\nVuelve a quedar sin pagar. El gasto que se anotó en Compras no se borra solo: si hace falta, borralo ahí.`)) return;
+    anotar([v], () => ({ fleteLiquidado: false, fleteLiquidadoMonto: 0, fleteLiquidadoFecha: "" }), () => ({ fletePagado: false, fletePagadoFecha: "" }));
+    if (onRegistrar) onRegistrar("Deshizo el pago de un flete", `${cual(v)} — ${money(v.monto)}`);
+    setAbierto("");
+  }
+  function guardar(v, c) {
+    const pagado = v.estado === "pagado", tiene = (k) => Object.prototype.hasOwnProperty.call(c, k);
+    anotar([v], () => ({
+      ...(tiene("monto") ? { [pagado ? "fleteLiquidadoMonto" : "fletePago"]: c.monto === null ? (pagado ? 0 : "") : c.monto } : {}),
+      ...(tiene("quien") ? { fletero: c.quien } : {}), ...(tiene("cobro") ? { envioCobro: c.cobro } : {}),
+      ...(tiene("dia") ? { [pagado ? "fleteLiquidadoFecha" : "entregadoFecha"]: c.dia } : {}),
+    }), () => ({
+      ...(tiene("monto") ? { flete: c.monto === null ? "" : c.monto } : {}), ...(tiene("quien") ? { fletero: c.quien } : {}),
+      ...(tiene("dia") ? { [pagado ? "fletePagadoFecha" : "hechoFecha"]: c.dia } : {}),
+    }));
+    if (onRegistrar) onRegistrar("Corrigió un flete", cual(v));
+    setAbierto("");
+    avisar(`${cual(v)}: guardado.`);
+  }
+  function noSePaga(v, no) {
+    anotar([v], () => ({ fleteDescartado: no, fleteDescartadoFecha: no ? hoy : "" }), () => ({ fleteDescartado: no }));
+    if (onRegistrar) onRegistrar(no ? "Sacó envíos de Fletes" : "Volvió un envío a Fletes", cual(v));
+    setAbierto("");
+    avisar(no ? `${cual(v)}: quedó como «No se paga».` : `${cual(v)}: se vuelve a contar.`);
+  }
+  function cobroDe(v) {
+    const c = COBRO_DEL_VIAJE[v.estado];
+    const texto = v.estado === "fallo" ? v.motivo : `${c.texto}${v.estado === "pagado" && v.pagadoEl ? `, el ${fechaEntregaCorta(v.pagadoEl)}` : ""}`;
+    if (admin && v.estado === "pagar") return <button type="button" className="dg-sal-btn dg-via-pagar" onClick={() => pagar([v])} aria-label={`Marcar pagado el viaje de ${v.nombre}`}><Check size={15} /> Marcar pagado</button>;
+    if (admin && c.clase === "falta") return <button type="button" className="dg-via-chip dg-via-chip-falta" onClick={() => setAbierto(abierto === v.clave ? "" : v.clave)}>{texto}</button>;
+    return <span className={`dg-via-chip dg-via-chip-${c.clase}`}>{texto}</span>;
+  }
   return (
-    <div className="dg-page dg-fac dg-via">
+    <div className={`dg-page dg-fac dg-via ${admin ? "dg-via-admin" : ""}`}>
       <div className="dg-hist-filtros">
         <div className="dg-vxv-elegir">
-          <button type="button" className="dg-icon-btn" aria-label="Mes anterior" disabled={palabras.length > 0 || i >= meses.length - 1} onClick={() => setMes(meses[i + 1])}><ChevronLeft size={16} /></button>
-          <select value={mes} onChange={(e) => setMes(e.target.value)} aria-label="Mes" disabled={palabras.length > 0}>{meses.map((m) => <option key={m} value={m}>{nombreMesLargo(m)}</option>)}</select>
-          <button type="button" className="dg-icon-btn" aria-label="Mes siguiente" disabled={palabras.length > 0 || i <= 0} onClick={() => setMes(meses[i - 1])}><ChevronRight size={16} /></button>
+          <button type="button" className="dg-icon-btn" aria-label="Mes anterior" disabled={buscando || falta || i >= meses.length - 1} onClick={() => setMes(meses[i + 1])}><ChevronLeft size={16} /></button>
+          <select value={falta ? TODO_LO_QUE_FALTA : mes} onChange={(e) => setMes(e.target.value)} aria-label="Mes" disabled={buscando}>
+            {total.debe > 0 && <option value={TODO_LO_QUE_FALTA}>Todo lo que falta pagar</option>}
+            {meses.map((m) => <option key={m} value={m}>{nombreMesLargo(m)}</option>)}
+          </select>
+          <button type="button" className="dg-icon-btn" aria-label="Mes siguiente" disabled={buscando || falta || i <= 0} onClick={() => setMes(meses[i - 1])}><ChevronRight size={16} /></button>
         </div>
         <select value={quien} onChange={(e) => setQuien(e.target.value)} aria-label="Quién lo llevó" className="dg-hist-flete">
           {nombres.map((n) => <option key={n} value={n}>{n}</option>)}
@@ -20224,24 +19815,33 @@ function ViajesPanel({ pedidos, salidas = [], fallidas = [] }) {
         <span className="dg-via-si"><small>Ya cobró</small><b>{money(cuenta.cobrado)}</b></span>
         <span className={cuenta.debe > 0 ? "dg-via-no" : ""}><small>Falta pagarle</small><b>{money(cuenta.debe)}</b></span>
       </div>
-      {(total.debe > cuenta.debe || cuenta.sinMonto > 0) && (
-        <p className="dg-via-aviso">{[total.debe > cuenta.debe ? `Contando otros meses, falta pagar ${money(total.debe)}.` : "", cuenta.sinMonto > 0 ? `${cuenta.sinMonto} ${cuenta.sinMonto === 1 ? "viaje no tiene" : "viajes no tienen"} cargado cuánto cobra.` : ""].filter(Boolean).join(" ")}</p>
+      {admin && paraPagar.length > 1 && <button type="button" className="dg-btn-primary dg-via-todo" onClick={() => pagar(paraPagar)}><Check size={17} /> Marcar pagados los {paraPagar.length} viajes: {money(cuenta.debe)}</button>}
+      {aviso && <p className="dg-via-hecho" role="status"><Check size={15} /> {aviso}</p>}
+      {!buscando && (total.debe > cuenta.debe || cuenta.sinMonto > 0 || sinQuien > 0) && (
+        <p className="dg-via-aviso">
+          {total.debe > cuenta.debe && <span>Contando otros meses, falta pagar {money(total.debe)}. <button type="button" className="dg-vxv-link" onClick={() => setMes(TODO_LO_QUE_FALTA)}>Verlos todos</button></span>}
+          {cuenta.sinMonto > 0 && <span>{cuenta.sinMonto} {cuenta.sinMonto === 1 ? "viaje no tiene" : "viajes no tienen"} cargado cuánto cobra.</span>}
+          {sinQuien > 0 && <span>{viajesTxt(sinQuien)} de {nombreMesLargo(mes).toLowerCase()} sin anotar quién lo llevó. <button type="button" className="dg-vxv-link" onClick={() => { setMes(mes); setQuien("sin"); }}>Completar</button></span>}
+        </p>
       )}
-      {lista.length === 0 ? <div className="dg-empty">{palabras.length ? "Ningún viaje coincide con la búsqueda." : `No hay viajes en ${nombreMesLargo(mes).toLowerCase()}.`}</div> : (
-        <div className={`dg-fac-tabla ${quien ? "" : "dg-via-todos"}`} role="table" aria-label="Viajes">
-          <div className="dg-fac-fila dg-fac-tit" role="row"><span role="columnheader">Día</span><span role="columnheader">Nombre</span><span role="columnheader">Barrio</span><span role="columnheader">Qué</span>{!quien && <span role="columnheader">Lo llevó</span>}<span role="columnheader" className="dg-fac-tit-monto">Viaje</span><span role="columnheader">¿Lo cobró?</span></div>
+      {lista.length === 0 ? <div className="dg-empty">{buscando ? "Ningún viaje coincide con la búsqueda." : `No hay viajes en ${nombreMesLargo(mes).toLowerCase()}.`}</div> : (
+        <div className={`dg-fac-tabla ${conQuien ? "dg-via-todos" : ""}`} role="table" aria-label="Viajes">
+          <div className="dg-fac-fila dg-fac-tit" role="row"><span role="columnheader">Día</span><span role="columnheader">Nombre</span><span role="columnheader">Barrio</span><span role="columnheader">Qué</span>{conQuien && <span role="columnheader">Lo llevó</span>}<span role="columnheader" className="dg-fac-tit-monto">Viaje</span><span role="columnheader">¿Lo cobró?</span></div>
           {lista.map((v) => {
-            const c = COBRO_DEL_VIAJE[v.estado];
+            const seAbre = admin && v.estado !== "fallo", estaAbierto = seAbre && abierto === v.clave;
             return (
-              <div className="dg-fac-fila" role="row" key={v.clave}>
-                <span role="cell" className="dg-via-dia">{fechaEntregaCorta(v.dia)}</span>
-                <span role="cell" className="dg-via-nombre"><b>{v.nombre}</b>{v.orden && <small>{v.orden}</small>}</span>
-                <span role="cell" className="dg-via-donde">{v.donde}</span>
-                <span role="cell" className="dg-via-que">{que(v)}</span>
-                {!quien && <span role="cell" className="dg-via-quien">{v.quien || "—"}</span>}
-                <span role="cell" className="dg-via-monto">{v.monto > 0 ? money(v.monto) : "—"}</span>
-                <span role="cell" className="dg-via-cobro"><span className={`dg-via-chip dg-via-chip-${c.clase}`}>{v.estado === "fallo" ? v.motivo : c.texto}{v.estado === "pagado" && v.pagadoEl ? `, el ${fechaEntregaCorta(v.pagadoEl)}` : ""}</span></span>
-              </div>
+              <Fragment key={v.clave}>
+                <div className={`dg-fac-fila ${estaAbierto ? "dg-via-abierta" : ""}`} role="row">
+                  <span role="cell" className="dg-via-dia">{fechaEntregaCorta(v.dia)}</span>
+                  <span role="cell" className="dg-via-nombre">{seAbre ? <button type="button" className="dg-via-abrir" aria-expanded={estaAbierto} onClick={() => setAbierto(estaAbierto ? "" : v.clave)}>{v.nombre}</button> : <b>{v.nombre}</b>}{v.orden && <small>{v.orden}</small>}</span>
+                  <span role="cell" className="dg-via-donde">{v.donde}</span>
+                  <span role="cell" className="dg-via-que">{que(v)}{conQuien && v.quien && <small className="dg-via-quien-cel">{v.quien}</small>}</span>
+                  {conQuien && <span role="cell" className="dg-via-quien">{v.quien || "—"}</span>}
+                  <span role="cell" className="dg-via-monto">{v.monto > 0 ? money(v.monto) : "—"}</span>
+                  <span role="cell" className="dg-via-cobro">{cobroDe(v)}</span>
+                </div>
+                {estaAbierto && <DetalleDelViaje key={`${v.clave}-${v.estado}`} v={v} nombres={[...nombres, "Flex", "Nosotros"].filter((n, k, l) => l.indexOf(n) === k)} onGuardar={guardar} onDeshacer={deshacer} onNoSePaga={noSePaga} onCerrar={() => setAbierto("")} />}
+              </Fragment>
             );
           })}
         </div>
@@ -31128,7 +30728,7 @@ function SectorPage({
       )}
 
       {subpage === "fletes" && (
-        isAdmin ? <FletesPanel pedidos={pedidos} onChangePedidos={onChangePedidos} onCreatePurchase={onCreatePurchase} onRegistrar={onRegistrar} />
+        isAdmin ? <ViajesPanel pedidos={pedidos} salidas={enviosLogistica || []} fallidas={entregasFallidas} onChangePedidos={onChangePedidos} onChangeSalidas={onChangeEnviosLogistica} onCreatePurchase={onCreatePurchase} onRegistrar={onRegistrar} />
           : <LockedPage label="Fletes" onLogin={onRequestLogin} />
       )}
 
@@ -31422,24 +31022,7 @@ function Style() {
 
       .dg-mapa-nota { font-size:11px; color:var(--dg-text-faint); padding:7px 13px; margin:0; }
 
-      .dg-flete-resumen { display:flex; flex-wrap:wrap; gap:10px 26px; margin-bottom:12px; }
-      .dg-flete-resumen > span { display:flex; flex-direction:column; gap:1px; }
-      .dg-flete-resumen small { font-size:11px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--dg-text-dim); }
-      .dg-flete-resumen strong { font-family:'JetBrains Mono', monospace; font-size:20px; line-height:1.1; color:var(--dg-text); }
       .dg-flete-scroll { overflow-x:auto; }
-      .dg-rendicion-dia { font-weight:500; color:var(--dg-text-dim); }
-      .dg-rendicion-pedido { font-weight:600; }
-      .dg-rendicion-sub { display:block; font-size:11px; color:var(--dg-text-dim); white-space:normal; }
-      .dg-flete-tabla .dg-num .dg-rendicion-sub { font-family:inherit; }
-      .dg-rendicion .dg-flete-tabla select { font-size:12px; padding:4px 6px; }
-      .dg-rendicion-pie { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px 16px; margin-top:12px; }
-      .dg-rendicion-campo { display:flex; flex-direction:column; gap:3px; }
-      .dg-rendicion-campo small { font-size:11px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--dg-text-dim); }
-      .dg-rendicion-campo input { width:130px; font-family:'JetBrains Mono', monospace; }
-      .dg-rendicion-dif { font-size:12px; font-weight:700; padding:3px 9px; border-radius:999px; white-space:nowrap; }
-      .dg-rendicion-ok { color:var(--dg-success); background:rgba(var(--dg-line-rgb),.06); }
-      .dg-rendicion-falta { color:var(--dg-danger); background:rgba(var(--dg-line-rgb),.06); }
-      .dg-rendicion-sobra { color:var(--dg-warning); background:rgba(var(--dg-line-rgb),.06); }
       /* Ventas por vendedor */
       /* ---- Comisiones: los cuatro lugares de cada venta (24/12/2026) ---- */
       .dg-com-pagina > .dg-comision-banner { justify-content:flex-start; }
@@ -31468,25 +31051,6 @@ function Style() {
       .dg-com-porque .dg-vxv-link { color:var(--dg-text); text-align:left; }
       .dg-com-nota { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:0 0 10px; font-size:13px; color:var(--dg-text-dim); }
       .dg-com-nota .dg-btn-ghost { display:inline-flex; align-items:center; gap:5px; }
-      .dg-fle-lugares { grid-template-columns:repeat(3, minmax(0,1fr)); }
-      .dg-fle-pagar { --tono:var(--dg-accent); } .dg-fle-pagado { --tono:var(--dg-success); }
-      .dg-vxv .dg-fle-tabla { min-width:520px; }
-      .dg-fle-arriba { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin-bottom:14px; }
-      .dg-fle-arriba .dg-com-resumen { margin:0; }
-      .dg-fle-faltan { border-color:rgba(var(--dg-warning-rgb),.55); }
-      .dg-fle-faltan .dg-com-cab { margin-bottom:4px; }
-      .dg-fle-falta { display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:13px 0; border-top:1px solid rgba(var(--dg-line-rgb),.12); }
-      .dg-fle-falta-cab { display:flex; justify-content:space-between; gap:12px; width:100%; font-size:15px; }
-      .dg-fle-monto { font-size:17px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
-      .dg-fle-pregunta { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
-      .dg-fle-pregunta > span { font-size:14px; color:var(--dg-text-dim); }
-      .dg-fle-opciones { display:flex; flex-wrap:wrap; gap:8px; }
-      .dg-fle-opciones button { min-height:40px; padding:6px 15px; border:1px solid rgba(var(--dg-line-rgb),.28); border-radius:var(--dg-r-control); background:rgba(var(--dg-line-rgb),.04); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:14px; font-weight:500; cursor:pointer; }
-      .dg-fle-opciones button:hover { border-color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),.12); }
-      .dg-fle-opciones button:focus-visible { outline:2px solid var(--dg-accent); outline-offset:2px; }
-      .dg-fle-otro { display:inline-flex; gap:8px; }
-      .dg-fle-otro input { min-height:40px; width:170px; font-size:16px; }
-      .dg-fle-sacar { font-size:13px; }
       .dg-impr { width:min(600px, 100%); display:flex; flex-direction:column; }
       .dg-impr-cuerpo { flex:1; min-height:0; overflow-y:auto; }
       .dg-impr-titulo { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:40px; margin-bottom:6px; font-size:16px; }
@@ -31534,8 +31098,6 @@ function Style() {
       .dg-vxv-resumen td.dg-num { font-size:16px; }
       @media (max-width:680px) {
         .dg-com-lugares { grid-template-columns:1fr 1fr; }
-        .dg-fle-lugares > :first-child { grid-column:1 / -1; }
-        .dg-vxv .dg-fle-tabla { min-width:0; }
         .dg-com-cab .dg-btn-primary { width:100%; justify-content:center; min-height:46px; }
         .dg-com-porque { max-width:none; grid-column:1 / -1; }
         .dg-vxv .dg-com-tabla .dg-com-pago { display:block; padding:14px 0 6px; }
@@ -31579,19 +31141,6 @@ function Style() {
         .dg-vxv-venta-quien { padding-left:0; }
         .dg-vxv-total { border-top:2px solid rgba(var(--dg-line-rgb),.18) !important; }
         .dg-vxv-total td { border-top:0; }
-      }
-      /* En el celular cada entrega es una ficha: la tabla no entra a lo ancho. */
-      @media (max-width: 600px) {
-        .dg-rendicion .dg-flete-tabla { min-width:0; }
-        .dg-rendicion .dg-flete-tabla thead { display:none; }
-        .dg-rendicion .dg-flete-tabla tbody, .dg-rendicion .dg-flete-tabla tr { display:block; }
-        .dg-rendicion .dg-flete-tabla tr { display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; padding:12px 0; border-top:1px solid rgba(var(--dg-line-rgb),.1); }
-        .dg-rendicion .dg-flete-tabla tr:first-child { border-top:0; }
-        .dg-rendicion .dg-flete-tabla td { display:block; border:0; padding:0; white-space:normal; text-align:left; }
-        .dg-rendicion .dg-flete-tabla td:first-child, .dg-rendicion .dg-flete-tabla td:last-child { grid-column:1 / -1; }
-        .dg-rendicion .dg-flete-tabla td[data-label]::before { content:attr(data-label); display:block; margin-bottom:2px; font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--dg-text-dim); }
-        .dg-rendicion .dg-flete-tabla select { width:100%; font-size:16px; }
-        .dg-rendicion-campo input { font-size:16px; }
       }
       .dg-flete-tabla { width:100%; min-width:520px; border-collapse:collapse; font-size:13px; }
       .dg-flete-tabla th { padding:7px 9px; text-align:left; font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--dg-text-dim); background:rgba(var(--dg-line-rgb),.05); white-space:nowrap; }
@@ -33855,6 +33404,25 @@ function Style() {
       .dg-via-cuenta small { font-size:14px; color:var(--dg-text-dim); } .dg-via-cuenta b { font-family:'Jost',sans-serif; font-size:22px; font-weight:700; line-height:1.2; font-variant-numeric:tabular-nums; }
       .dg-via-cuenta .dg-via-si { border-color:rgba(var(--dg-success-rgb),.55); background:rgba(var(--dg-success-rgb),.12); } .dg-via-cuenta .dg-via-no { border-color:rgba(var(--dg-warning-rgb),.65); background:rgba(var(--dg-warning-rgb),.16); }
       .dg-via-aviso { margin:0 0 12px; font-size:15px; color:var(--dg-text); }
+      /* Administración › Fletes: la misma tabla, y se marcan los pagados. */
+      .dg-via-abrir { padding:0; border:0; background:none; color:var(--dg-text); font-family:'Jost',sans-serif; font-size:15px; font-weight:600; line-height:1.3; text-align:left; overflow-wrap:anywhere; cursor:pointer; }
+      .dg-via-abrir:hover { text-decoration:underline; text-underline-offset:3px; }
+      .dg-via-pagar { min-height:34px; border-color:var(--dg-success); background:rgba(var(--dg-success-rgb),.18); } .dg-via-pagar svg { color:var(--dg-success); }
+      button.dg-via-chip-falta { min-height:34px; background:none; font-family:'Jost',sans-serif; text-align:left; cursor:pointer; } button.dg-via-chip-falta:hover { border-color:var(--dg-accent); }
+      .dg-via-todo { width:100%; justify-content:center; min-height:46px; margin:0 0 12px; font-size:16px; }
+      .dg-via-aviso { display:flex; flex-direction:column; gap:3px; }
+      .dg-via-hecho { display:flex; align-items:center; gap:7px; margin:0 0 12px; padding:9px 13px; border-radius:var(--dg-r-control); background:rgba(var(--dg-success-rgb),.16); font-size:15px; } .dg-via-hecho svg { flex:none; color:var(--dg-success); }
+      .dg-via .dg-via-abierta { background:rgba(var(--dg-accent-rgb),.1); }
+      .dg-via-detalle { padding:14px 16px 16px; border-bottom:1px solid rgba(var(--dg-line-rgb),.14); background:rgba(var(--dg-accent-rgb),.06); }
+      .dg-via-campos { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:10px 14px; align-items:end; }
+      .dg-via-detalle .dg-hint { margin:10px 0 0; }
+      .dg-via-botones { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin-top:12px; } .dg-via-botones .dg-log-volver { align-self:center; }
+      .dg-via-quien-cel { display:none; }
+      @media (max-width:860px) {
+        .dg-via-campos { grid-template-columns:repeat(2, minmax(0,1fr)); }
+        .dg-via-quien-cel { display:inline; margin-left:7px; font-size:13px; color:var(--dg-text-dim); }
+        .dg-via-admin .dg-via-pagar, .dg-via-admin button.dg-via-chip-falta { min-height:32px; padding:3px 11px; font-size:14px; }
+      }
       @media (max-width:860px) {
         .dg-via .dg-fac-fila, .dg-via .dg-via-todos .dg-fac-fila { grid-template-columns:52px minmax(0,1fr) auto; grid-template-areas:"dia nombre monto" "dia pie pie"; gap:2px 8px; padding:9px 12px; }
         .dg-via .dg-fac-tit, .dg-via .dg-via-todos .dg-fac-tit { display:none; }
@@ -36546,11 +36114,9 @@ function Style() {
         .dg-pf { grid-template-columns:minmax(0,1fr); }
       }
 
-      .dg-fletes-buscar { margin-left:auto; min-width:290px; }
       .dg-mov-edit-input { width:140px; min-height:36px; padding:6px 8px; font-size:14px; }
       .dg-mov-edit-monto { width:120px; text-align:right; display:block; margin-left:auto; }
       .dg-mov-acciones { white-space:nowrap; }
-      @media (max-width: 760px) { .dg-fletes-buscar { margin-left:0; flex:1 1 100%; min-width:0; } }
 
       /* ---- Tabla de deudas (propuesta del lienzo, 09/12/2026) ---- */
       .dg-tdeu-numeros { display:grid; grid-template-columns:minmax(0,1.5fr) repeat(3, minmax(0,1fr)); gap:0; padding:18px 0; }
