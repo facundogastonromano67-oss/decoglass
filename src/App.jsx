@@ -16152,6 +16152,63 @@ function fleteEnComun(grupos) {
   return primero ? String(primero.fletero).trim() : "";
 }
 
+// ===== EL LISTADO DEL CHOFER (28/12/2026) ===================================
+// Facundo: «un botón que arma un solo mensaje con todas las entregas del día +
+// control previo que avisa si falta dirección, teléfono, horario o saldo». El
+// texto es el de siempre (mensajeParaElFleteTanda). «Flex» y «Nosotros» se
+// anotan como quién lo lleva, pero no son un chofer: lo que nadie tiene anotado
+// va con el chofer elegido, y un flex sin anotar va con Flex.
+const NO_SON_CHOFERES = ["flex", "nosotros"];
+function fleteroDeSalida(f) {
+  const x = f?.manual ? f.m : (f?.items || []).find((i) => String(i?.fletero || "").trim());
+  return String(x?.fletero || "").trim();
+}
+function vaConChofer(f, quien) {
+  const suyo = textoComparable(fleteroDeSalida(f)), q = textoComparable(quien || "");
+  if (suyo) return suyo === q;
+  if (!f.manual && f.flex) return q === "flex";
+  return !NO_SON_CHOFERES.includes(q);
+}
+// El nombre bien escrito cuando está cargado de varias maneras: «Gastón» y no «gaston».
+function nombreDeChofer(pedidos, nombre) {
+  const k = textoComparable(nombre), veces = {};
+  if (!k) return "";
+  (pedidos || []).forEach((p) => { const n = String(p?.fletero || "").trim(); if (textoComparable(n) === k) veces[n] = (veces[n] || 0) + 1; });
+  const puntos = (n) => (/^\p{Lu}/u.test(n) ? 2 : 0) + (/[áéíóú]/i.test(n) ? 1 : 0);
+  const mejor = Object.keys(veces).sort((a, b) => puntos(b) - puntos(a) || veces[b] - veces[a])[0] || String(nombre).trim();
+  return mejor.charAt(0).toUpperCase() + mejor.slice(1);
+}
+// Los choferes que llevaron algo hace poco, el último primero.
+function choferesRecientes(pedidos, desde) {
+  const m = new Map();
+  (pedidos || []).forEach((p) => {
+    const nombre = String(p?.fletero || "").trim(), k = textoComparable(nombre), fecha = p?.fechaEnvio || "";
+    if (!k || NO_SON_CHOFERES.includes(k) || fecha < desde) return;
+    if (!m.has(k) || m.get(k).fecha < fecha) m.set(k, { nombre, fecha });
+  });
+  return [...m.values()].sort((a, b) => b.fecha.localeCompare(a.fecha)).map((x) => x.nombre);
+}
+// Qué le falta a una entrega para que el chofer la pueda hacer sin preguntar.
+const FALTA_AL_CHOFER = { direccion: "la dirección", barrio: "el barrio", telefono: "el teléfono", horario: "el horario", medio: "cómo paga el saldo", precio: "el precio del pedido", viaje: "cuánto se lleva por el viaje" };
+function loQueFaltaAlChofer(f) {
+  const d = f.manual ? { ...f.m, calle: f.m.direccion, tel: f.m.telefono, hora: f.m.horario } : { barrio: f.p.barrio, calle: f.p.detalleEntrega, tel: f.p.celular, hora: f.p.horarioEntrega };
+  const falta = [];
+  if (!String(d.calle || "").trim()) falta.push("direccion");
+  if (!String(d.barrio || "").trim()) falta.push("barrio");
+  if (soloDigitos(d.tel).length < 6) falta.push("telefono");
+  if (/^(a (confirmar|coordinar|definir).*)?$/i.test(String(d.hora || "").trim())) falta.push("horario");
+  if (f.manual) { if (!(Number(f.m.flete) > 0)) falta.push("viaje"); return falta; }
+  if (estadoCobroSaldo(f.items)?.tipo === "falta") falta.push("medio");
+  // Un pedido sin precio le diría al chofer «no cobra nada».
+  const sinPrecio = [...gruposDe(f.items)].some((g) => {
+    const suyos = f.items.filter((x) => (x.grupoId || x.id) === g);
+    return !suyos.some((x) => Number(x.monto) > 0) && !suyos.every((x) => x.tipoPedido === "reclamo" || x.sinCargo);
+  });
+  if (sinPrecio) falta.push("precio");
+  if (cuentaCobroEntrega(f.items).viaje <= 0 && !f.items.some((x) => x.fleteLiquidado)) falta.push("viaje");
+  return falta;
+}
+
 // En qué anda el pago al flete. PostVenta lo VE pero no lo toca: pagarle al
 // flete es un gasto y se liquida desde Administración ▸ Fletes, que además lo
 // registra en Compras. Marcarlo acá dejaría la plata sin asentar.
@@ -16175,6 +16232,168 @@ function semanaActual() {
   const domingo = new Date(lunes.getFullYear(), lunes.getMonth(), lunes.getDate() + 6);
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   return { hoy: iso(hoy), lunes: iso(lunes), domingo: iso(domingo) };
+}
+
+// La ventana del listado: quién lo lleva, qué falta (se completa ahí mismo) y
+// el mensaje armado. No se manda nada solo: abre el WhatsApp del chofer.
+function ListadoDelChofer({ titulo, detalle, filas, pedidos, canEdit, onItems, onVenta, onManuales, onAbrirPedido, onCerrar }) {
+  const recientes = choferesRecientes(pedidos, isoLocal(new Date(Date.now() - 45 * 86400000))).slice(0, 3);
+  const quienLoTiene = (f) => nombreDeChofer(pedidos, fleteroDeSalida(f)) || (!f.manual && f.flex ? "Flex" : "");
+  const nombres = [];
+  [...recientes.map((n) => nombreDeChofer(pedidos, n)), ...filas.map(quienLoTiene)].forEach((n) => { if (n && !nombres.some((x) => textoComparable(x) === textoComparable(n))) nombres.push(n); });
+  const cuantas = (n) => filas.filter((f) => textoComparable(quienLoTiene(f)) === textoComparable(n)).length;
+  // De entrada, el chofer con más entregas de ese día; si no hay, el último que llevó algo.
+  const [inicial] = useState(() => {
+    const choferes = nombres.filter((n) => !NO_SON_CHOFERES.includes(textoComparable(n)));
+    return [...choferes].sort((a, b) => cuantas(b) - cuantas(a))[0] || (filas.some((f) => vaConChofer(f, "")) ? "" : nombres[0] || "");
+  });
+  const [elegido, setElegido] = useState(null);
+  const [escribiendo, setEscribiendo] = useState(false);
+  const quien = elegido === null ? inicial : elegido;
+  const [telEscrito, setTelEscrito] = useState("");
+  const tel = telDeFletero(pedidos, quien) || telEscrito.trim();
+  const [cambiadas, setCambiadas] = useState(() => new Set());
+  const [tocados, setTocados] = useState(() => new Set());
+  const [viendo, setViendo] = useState(false);
+  const [copiado, setCopiado] = useState(false);
+  useEffect(() => {
+    const cerrar = (e) => { if (e.key === "Escape") onCerrar(); };
+    window.addEventListener("keydown", cerrar);
+    return () => window.removeEventListener("keydown", cerrar);
+  }, [onCerrar]);
+  const noSale = (f) => !f.manual && transferenciaSinAcreditar(f.items);
+  // Lo que está listo va, salvo que lo saquen; lo que sigue en fábrica, al revés.
+  const va = (f) => !noSale(f) && cambiadas.has(f.clave) === !!f.enProduccion;
+  const suyas = filas.filter((f) => vaConChofer(f, quien));
+  const enOrden = [...suyas.filter((f) => !noSale(f) && !f.enProduccion), ...suyas.filter((f) => !noSale(f) && f.enProduccion), ...suyas.filter(noSale)];
+  const deOtros = filas.filter((f) => !suyas.includes(f));
+  const incluidas = suyas.filter(va);
+  const conFalta = incluidas.filter((f) => loQueFaltaAlChofer(f).length > 0).length;
+  const texto = mensajeParaElFleteTanda(incluidas);
+  const wa = quien ? waLink(tel) : null;
+  function guardar(f, campo, valor) {
+    setTocados((prev) => new Set(prev).add(`${f.clave}|${campo}`));
+    if (f.manual) { onManuales([f.m.id], { [{ direccion: "direccion", barrio: "barrio", telefono: "telefono", horario: "horario", viaje: "flete" }[campo]]: valor }); return; }
+    if (campo === "viaje") { onVenta(f, { fletePago: valor }); return; }
+    onItems(f.items, { [{ direccion: "detalleEntrega", barrio: "barrio", telefono: "celular", horario: "horarioEntrega", medio: "saldoMedio" }[campo]]: valor });
+  }
+  // Al mandarlo queda anotado quién los lleva, en los que no lo tenían.
+  function anotarQuien() {
+    const nombre = quien.trim();
+    if (!canEdit || !nombre) return;
+    const leFalta = (x) => !String(x.fletero || "").trim() || (tel && !String(x.fleteroTel || "").trim());
+    const items = incluidas.filter((f) => !f.manual).flatMap((f) => f.items);
+    if (items.some(leFalta)) onItems(items, (x) => (leFalta(x) ? { fletero: String(x.fletero || "").trim() || nombre, fleteroTel: String(x.fleteroTel || "").trim() || tel } : {}));
+    const manuales = incluidas.filter((f) => f.manual && !String(f.m.fletero || "").trim()).map((f) => f.m.id);
+    if (manuales.length) onManuales(manuales, { fletero: nombre });
+  }
+  function copiar() {
+    if (!navigator.clipboard) return;
+    navigator.clipboard.writeText(texto).then(() => { setCopiado(true); setTimeout(() => setCopiado(false), 2000); });
+  }
+  const valorDe = (f, campo) => {
+    if (campo === "viaje") return String((f.manual ? f.m.flete : f.p.fletePago) || "");
+    if (f.manual) return f.m[campo] || "";
+    return f.p[{ direccion: "detalleEntrega", barrio: "barrio", telefono: "celular", horario: "horarioEntrega", medio: "saldoMedio" }[campo]] || "";
+  };
+  const casillero = (f, campo, sinCargar) => {
+    const valor = valorDe(f, campo);
+    if (campo === "precio") return (
+      <div className="dg-chof-dato dg-chof-dato-falta" key={campo}><span>Falta {FALTA_AL_CHOFER[campo]}</span><button type="button" className="dg-sal-btn" onClick={() => onAbrirPedido(f.p)}><Pencil size={13} /> Abrir el pedido</button></div>
+    );
+    const opciones = campo === "horario" ? TURNOS_ENVIO.map((t) => [t.id, t.label]) : campo === "medio" ? [["efectivo", "Efectivo"], ["transferencia", "Transferencia"]] : [];
+    const TITULOS = { direccion: "Dirección", barrio: "Barrio", telefono: "Teléfono", horario: "Horario", medio: "¿Cómo paga el saldo?", viaje: "Se lleva por el viaje" };
+    const PISTAS = { direccion: "Calle y número", barrio: "Ej: Palermo", telefono: "Ej: 1122334455", horario: "o escribilo: 13 a 17 hs", viaje: "Ej: 18000" };
+    return (
+      <div className={`dg-chof-dato ${sinCargar ? "dg-chof-dato-falta" : ""}`} key={campo}>
+        <span>{sinCargar ? `Falta ${FALTA_AL_CHOFER[campo]}` : TITULOS[campo]}</span>
+        {opciones.map(([id, label]) => (
+          <button type="button" key={id} className={`dg-sal-btn ${valor === id ? "dg-chof-on" : ""}`} aria-pressed={valor === id} onClick={() => guardar(f, campo, id)}>{label}</button>
+        ))}
+        {campo !== "medio" && (
+          <CampoTextoGuardado value={opciones.some(([id]) => id === valor) ? "" : valor} placeholder={PISTAS[campo]}
+            onGuardar={(v) => guardar(f, campo, campo === "viaje" ? (soloDigitos(v) ? Number(soloDigitos(v)) : "") : v.trim())} />
+        )}
+      </div>
+    );
+  };
+  return (
+    <div className="dg-overlay" onClick={onCerrar}>
+      <div className="dg-modal dg-chof" role="dialog" aria-modal="true" aria-label="Listado del chofer" onClick={(e) => e.stopPropagation()}>
+        <div className="dg-modal-head">
+          <div>
+            <div className="dg-modal-title">Listado del chofer</div>
+            <div className="dg-modal-sub">{titulo}, {detalle}</div>
+          </div>
+          <button type="button" className="dg-icon-btn" aria-label="Cerrar" onClick={onCerrar}><X size={18} /></button>
+        </div>
+        <div className="dg-chof-quien">
+          <span>¿Quién lo lleva?</span>
+          {nombres.concat(quien && !nombres.some((n) => textoComparable(n) === textoComparable(quien)) ? [quien] : []).map((n) => {
+            const on = !escribiendo && textoComparable(n) === textoComparable(quien);
+            return <button type="button" key={n} className={`dg-sal-btn ${on ? "dg-chof-on" : ""}`} aria-pressed={on} onClick={() => { setElegido(n); setEscribiendo(false); }}>{n}</button>;
+          })}
+          {escribiendo
+            ? <input autoFocus placeholder="Nombre" aria-label="Nombre de quien lo lleva" onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                onBlur={(e) => { const v = e.target.value.trim(); if (v) setElegido(v); setEscribiendo(false); }} />
+            : <button type="button" className="dg-sal-btn dg-sal-sintel" onClick={() => setEscribiendo(true)}><Plus size={13} /> Otro</button>}
+        </div>
+        <div className="dg-chof-dos">
+          <div className="dg-chof-lista">
+            {incluidas.length > 0 && (conFalta > 0
+              ? <p className="dg-chof-control dg-chof-control-falta"><AlertTriangle size={17} /> <b>Faltan datos en {conFalta} de {incluidas.length} {incluidas.length === 1 ? "entrega" : "entregas"}</b></p>
+              : <p className="dg-chof-control dg-chof-control-bien"><CheckCircle2 size={17} /> <b>{incluidas.length === 1 ? "La entrega tiene" : `Las ${incluidas.length} entregas tienen`} todos los datos</b></p>)}
+            {enOrden.map((f) => {
+              const falta = loQueFaltaAlChofer(f), entra = va(f), trabada = noSale(f);
+              const campos = Object.keys(FALTA_AL_CHOFER).filter((c) => falta.includes(c) || tocados.has(`${f.clave}|${c}`));
+              const sinElSi = !f.manual && !f.enProduccion && !todosCon(f.items, "clienteAvisado");
+              return (
+                <article key={f.clave} className={`dg-chof-fila ${entra ? "" : "dg-chof-fuera"}`}>
+                  <label>
+                    <input type="checkbox" className="dg-sel-check" checked={entra} disabled={trabada}
+                      onChange={() => setCambiadas((prev) => { const s = new Set(prev); if (s.has(f.clave)) s.delete(f.clave); else s.add(f.clave); return s; })} />
+                    <span>
+                      <strong>{f.cliente}</strong>
+                      {f.manual && <span className="dg-envios-chip-tipo">{f.tipo.corto}</span>}
+                      {trabada && <span className="dg-envios-chip-tipo dg-chip-transf">No sale: falta acreditar la transferencia</span>}
+                      {!trabada && f.enProduccion && <span className="dg-envios-chip-tipo dg-chip-fabrica">En fábrica</span>}
+                      {!trabada && sinElSi && <span className="dg-envios-chip-tipo dg-chip-medio">El cliente no confirmó</span>}
+                      <small>{[f.barrio, f.calle].filter(Boolean).join(" · ") || "sin dirección"}</small>
+                    </span>
+                    {entra && falta.length === 0 && <CheckCircle2 size={18} className="dg-chof-bien" aria-label="Tiene todos los datos" />}
+                  </label>
+                  {entra && !canEdit && falta.length > 0 && <p className="dg-chof-falta">Falta {falta.map((c) => FALTA_AL_CHOFER[c]).join(", ").replace(/, ([^,]*)$/, " y $1")}</p>}
+                  {entra && canEdit && campos.length > 0 && <div className="dg-chof-datos">{campos.map((c) => casillero(f, c, falta.includes(c)))}</div>}
+                </article>
+              );
+            })}
+            {suyas.length === 0 && <div className="dg-empty">{quien ? `${quien} no tiene entregas ese día.` : "No hay entregas ese día."}</div>}
+            {deOtros.length > 0 && <p className="dg-chof-otros">No van en este listado: {deOtros.map((f) => `${f.cliente} (${quienLoTiene(f) || "sin anotar quién lo lleva"})`).join(", ")}.</p>}
+          </div>
+          {incluidas.length > 0 && (
+            <div className={`dg-chof-mensaje ${viendo ? "dg-chof-viendo" : ""}`}>
+              <button type="button" className="dg-sal-btn dg-chof-ver" aria-expanded={viendo} onClick={() => setViendo((v) => !v)}>{viendo ? "Esconder el mensaje" : "Ver cómo queda el mensaje"}</button>
+              <pre>{texto}</pre>
+            </div>
+          )}
+        </div>
+        {incluidas.length > 0 && (
+          <div className="dg-chof-pie">
+            {quien && !telDeFletero(pedidos, quien) && (
+              <label className="dg-chof-tel"><span>WhatsApp de {quien}</span><input inputMode="tel" value={telEscrito} onChange={(e) => setTelEscrito(e.target.value)} placeholder="Ej: 1122334455" /></label>
+            )}
+            {wa && (
+              <a className="dg-btn-primary dg-chof-mandar" href={`${wa}?text=${encodeURIComponent(texto)}`} target="_blank" rel="noopener noreferrer" onClick={anotarQuien}>
+                <MessageCircle size={16} /> Mandárselo a {quien}
+              </a>
+            )}
+            <button type="button" className={wa ? "dg-sal-btn" : "dg-btn-primary dg-chof-mandar"} onClick={copiar}>{copiado ? <Check size={14} /> : <Copy size={14} />} {copiado ? "Copiado" : "Copiar"}</button>
+            <button type="button" className="dg-sal-btn" onClick={() => imagenPlanillaFlete(filasPlanillaDeTanda(incluidas))}><ImageDown size={14} /> Como imagen</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onChangeReclamos, onCreateIncome, onRegistrar, salidas = [], onChangeSalidas, proveedores = [], vendedores = [], stockEspejos = [], ordenSalidas = {}, onChangeOrdenSalidas }) {
@@ -16254,6 +16473,7 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
   const [busqueda, setBusqueda] = useState("");
   // Los días que esconden tocando el título. No se guarda: al volver están todos.
   const [diasCerrados, setDiasCerrados] = useState(() => new Set());
+  const [listadoDe, setListadoDe] = useState(null);
   function alternarDia(id) {
     setDiasCerrados((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   }
@@ -16967,6 +17187,9 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
         // Listo para salir y todavía sin el sí del cliente.
         const sinConfirmar = (f) => (f.manual || f.visita ? 0 : (f.multi ? f.sub : [f]).filter((x) => !x.enProduccion && !todosCon(x.items, "clienteAvisado")).length);
         const cajas = cajasDeSalidas(filas, semana.hoy);
+        // Lo que puede llevar un chofer ese día: cada envío por su lado (un cliente
+        // puede tener dos en días distintos) y sin las visitas, que las hacemos nosotros.
+        const paraElChofer = (dia) => filas.filter((f) => f.grupo !== 2).flatMap((f) => (f.multi ? f.sub : [f])).filter((f) => f.fecha === dia);
         const totalPorCobrar = filas.reduce((t, f) => t + porCobrar(f), 0);
         const buscando = !!busqueda.trim();
         // El mensaje para el cliente: el de siempre. Lo que sigue en fábrica no
@@ -16994,6 +17217,7 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
               const cobrar = caja.filas.reduce((n, f) => n + porCobrar(f), 0);
               return (
                 <section key={caja.id} className={`dg-sdia ${t.cerca ? "dg-sdia-cerca" : ""} ${caja.id === DIA_PASADOS ? "dg-sdia-pasados" : ""} ${caja.id === SIN_DIA ? "dg-sdia-sindia" : ""}`}>
+                  <div className="dg-sdia-arriba">
                   <button type="button" className="dg-sdia-cab" aria-expanded={!cerrado} title={cerrado ? "Mostrar este día" : "Esconder este día"} onClick={() => alternarDia(caja.id)}>
                     <span className="dg-sdia-tit"><strong>{t.titulo}</strong> <span>{t.detalle}</span></span>
                     <span className="dg-sdia-cuenta">
@@ -17003,6 +17227,10 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                     </span>
                     <ChevronRight size={17} className={`dg-sdia-flecha ${cerrado ? "" : "dg-presu-chevron-on"}`} aria-hidden="true" />
                   </button>
+                  {caja.id !== DIA_PASADOS && caja.id !== SIN_DIA && paraElChofer(caja.id).length > 0 && (
+                    <button type="button" className="dg-sdia-chofer" onClick={() => setListadoDe(caja.id)}><Truck size={16} /> Listado del chofer</button>
+                  )}
+                  </div>
                   {!cerrado && caja.filas.map((f) => {
                     const abierta = filaAbierta === f.clave;
                     const elegida = seleccion.has(f.clave);
@@ -17132,6 +17360,13 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                 </section>
               );
             })}
+            {listadoDe && paraElChofer(listadoDe).length > 0 && (
+              <ListadoDelChofer key={listadoDe} {...tituloDeCaja(listadoDe, semana.hoy)} filas={paraElChofer(listadoDe)} pedidos={pedidos} canEdit={canEdit}
+                onItems={updateItems} onVenta={updateVenta}
+                onManuales={(ids, patch) => { if (onChangeSalidas) onChangeSalidas(listaSalidas.map((m) => (ids.includes(m.id) ? { ...m, ...patch } : m))); }}
+                onAbrirPedido={(p) => { setListadoDe(null); setEditandoVenta(espejosDeLaVenta(p)); }}
+                onCerrar={() => setListadoDe(null)} />
+            )}
             {/* Elegir algunos y armar un solo mensaje con esa tanda. Es lo que
                 hacen de verdad: no mandan los envíos de a uno, mandan la
                 vuelta del día. */}
@@ -32976,7 +33211,8 @@ function Style() {
       .dg-sdias-total { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px; margin:0 0 10px; font-size:14px; color:var(--dg-text-dim); }
       .dg-sdias-total strong { font-size:16px; font-weight:600; color:var(--dg-text); }
       .dg-sdia { margin-bottom:18px; border:1px solid rgba(var(--dg-line-rgb),.18); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); overflow:hidden; }
-      .dg-sdia-cab { display:grid; grid-template-columns:auto minmax(0,1fr) 18px; align-items:center; gap:4px 18px; width:100%; padding:12px 16px; border:0; background:rgba(var(--dg-line-rgb),.07); color:var(--dg-text); font-family:'Jost',sans-serif; text-align:left; cursor:pointer; }
+      .dg-sdia-arriba { display:flex; align-items:stretch; background:rgba(var(--dg-line-rgb),.07); }
+      .dg-sdia-cab { display:grid; grid-template-columns:auto minmax(0,1fr) 18px; align-items:center; gap:4px 18px; width:100%; padding:12px 16px; border:0; background:transparent; color:var(--dg-text); font-family:'Jost',sans-serif; text-align:left; cursor:pointer; }
       .dg-sdia-tit { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 9px; }
       .dg-sdia-tit strong { font-size:19px; font-weight:700; line-height:1.25; }
       .dg-sdia-tit > span { font-size:15px; color:var(--dg-text-dim); }
@@ -32985,9 +33221,9 @@ function Style() {
       .dg-sdia-falta { padding:3px 11px; border-radius:999px; background:rgba(var(--dg-warning-rgb),.2); color:var(--dg-text); font-size:13px; font-weight:700; white-space:nowrap; }
       .dg-sdia-flecha { color:var(--dg-text-dim); transition:transform .18s ease; }
       .dg-sdia-cerca { border-color:rgba(var(--dg-accent-rgb),.6); }
-      .dg-sdia-cerca .dg-sdia-cab { background:rgba(var(--dg-accent-rgb),.17); }
+      .dg-sdia-cerca .dg-sdia-arriba { background:rgba(var(--dg-accent-rgb),.17); }
       .dg-sdia-pasados { border-color:rgba(var(--dg-danger-rgb),.55); }
-      .dg-sdia-pasados .dg-sdia-cab { background:rgba(var(--dg-danger-rgb),.14); }
+      .dg-sdia-pasados .dg-sdia-arriba { background:rgba(var(--dg-danger-rgb),.14); }
       .dg-sdia-pasados .dg-sdia-tit strong { color:var(--dg-danger); }
       .dg-sdia-sindia { border-style:dashed; }
       /* Cada salida: la franja y un toque de fondo del color de cómo se entrega. */
@@ -33050,6 +33286,59 @@ function Style() {
         .dg-sal-botones { margin-top:4px; }
         .dg-sal-detalle { padding:2px 12px 14px; }
       }
+      /* El listado del chofer (28/12/2026) */
+      .dg-sdia-arriba .dg-sdia-cab { flex:1 1 auto; min-width:0; }
+      .dg-sdia-chofer { flex:none; align-self:center; display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:36px; margin:0 14px 0 2px; padding:4px 13px; border:1px solid rgba(var(--dg-line-rgb),.3); border-radius:var(--dg-r-control); background:var(--dg-surface); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:14px; font-weight:600; white-space:nowrap; cursor:pointer; }
+      .dg-sdia-chofer svg { color:var(--dg-accent); }
+      .dg-sdia-chofer:hover { border-color:var(--dg-accent); }
+      .dg-sdia-chofer:focus-visible { outline:2px solid var(--dg-accent); outline-offset:2px; }
+      .dg-sdia-cerca .dg-sdia-chofer { border-color:var(--dg-accent-solido); background:var(--dg-accent-solido); color:var(--dg-on-accent); }
+      .dg-sdia-cerca .dg-sdia-chofer svg { color:inherit; }
+      .dg-modal.dg-chof { max-width:980px; }
+      .dg-chof-quien { display:flex; flex-wrap:wrap; align-items:center; gap:7px; margin-bottom:14px; }
+      .dg-chof-quien > span { margin-right:4px; font-size:15px; font-weight:600; }
+      .dg-chof-quien input { width:150px; }
+      .dg-chof .dg-chof-on { border-color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),.24); }
+      .dg-chof-dos { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); align-items:start; gap:18px; }
+      .dg-chof-control { display:flex; align-items:center; gap:9px; margin:0 0 10px; padding:10px 13px; border-radius:var(--dg-r-control); font-size:15px; }
+      .dg-chof-control svg { flex:none; }
+      .dg-chof-control-falta { background:rgba(var(--dg-warning-rgb),.18); } .dg-chof-control-falta svg { color:var(--dg-warning); }
+      .dg-chof-control-bien { background:rgba(var(--dg-success-rgb),.18); } .dg-chof-control-bien svg { color:var(--dg-success); }
+      .dg-chof-fila { padding:11px 2px; border-top:1px solid rgba(var(--dg-line-rgb),.14); }
+      .dg-chof-fila > label { display:grid; grid-template-columns:20px minmax(0,1fr) auto; align-items:start; gap:11px; cursor:pointer; }
+      .dg-chof-fila .dg-sel-check { width:19px; height:19px; margin-top:2px; }
+      .dg-chof-fila strong { margin-right:7px; font-size:16px; font-weight:600; }
+      .dg-chof-fila small { display:block; margin-top:2px; font-size:14px; color:var(--dg-text-dim); }
+      .dg-app .dg-chof-fila .dg-envios-chip-tipo { margin:0 5px 0 0; white-space:normal; }
+      .dg-chof-bien { color:var(--dg-success); }
+      .dg-chof-fuera strong { color:var(--dg-text-dim); font-weight:500; }
+      .dg-chof-falta { margin:5px 0 0 31px; font-size:14px; font-weight:600; color:var(--dg-warning); }
+      .dg-chof-datos { display:flex; flex-direction:column; gap:7px; margin:8px 0 2px 31px; }
+      .dg-chof-dato { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
+      .dg-chof-dato > span { flex:0 0 150px; font-size:14px; line-height:1.25; color:var(--dg-text-dim); }
+      .dg-chof-dato-falta > span { font-weight:600; color:var(--dg-warning); }
+      .dg-chof-dato input { flex:1 1 130px; min-width:0; }
+      .dg-chof-quien input, .dg-chof-dato input, .dg-chof-tel input { min-height:36px; padding:5px 10px; border:1px solid rgba(var(--dg-line-rgb),.3); border-radius:var(--dg-r-control); background:var(--dg-surface-2); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:14px; }
+      .dg-chof-otros { margin:12px 0 0; font-size:13px; line-height:1.4; color:var(--dg-text-dim); }
+      .dg-chof-mensaje pre { margin:0; padding:14px; border:1px solid rgba(var(--dg-line-rgb),.18); border-radius:var(--dg-r-control); background:var(--dg-surface-2); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:14px; line-height:1.4; white-space:pre-wrap; overflow-wrap:break-word; }
+      .dg-chof-ver { display:none; }
+      .dg-chof-pie { position:sticky; bottom:-20px; z-index:2; display:flex; flex-wrap:wrap; align-items:center; gap:9px; margin:16px -20px -20px; padding:12px 20px 14px; border-top:1px solid rgba(var(--dg-line-rgb),.18); background:var(--dg-surface); }
+      .dg-chof-mandar { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; padding:8px 20px; font-size:16px; font-weight:600; text-decoration:none; }
+      .dg-chof-tel { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:14px; color:var(--dg-text-dim); }
+      @media (min-width:961px) { .dg-chof-mensaje pre { max-height:56vh; overflow-y:auto; } }
+      @media (max-width:960px) {
+        .dg-sdia-arriba { flex-direction:column; }
+        .dg-sdia-chofer { align-self:stretch; min-height:38px; margin:0 12px 11px; }
+        .dg-chof-dos { grid-template-columns:minmax(0,1fr); }
+        .dg-chof-ver { display:flex; width:100%; }
+        .dg-chof-mensaje pre { display:none; margin-top:8px; }
+        .dg-chof-viendo pre { display:block; }
+        .dg-chof-dato > span { flex:1 0 100%; }
+        .dg-chof-falta, .dg-chof-datos { margin-left:0; }
+        .dg-chof-mandar { flex:1 1 100%; }
+        .dg-chof-pie > .dg-sal-btn { flex:1 1 40%; }
+      }
+      @media (max-width:680px) { .dg-chof-pie { bottom:-16px; margin:16px -16px -16px; padding:12px 16px 14px; } }
       /* ---- Logística: la lista de paradas (24/12/2026) ---- */
       .dg-page.dg-logi { max-width:880px; margin-left:0; }
       .dg-logi-resumen { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px; margin:0 0 14px; }
