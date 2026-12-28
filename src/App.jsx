@@ -354,7 +354,7 @@ const GUIA_POR_DEFECTO = {
     { id: "p11", titulo: "Anotar el saldo que queda sin cobrar",
       detalle: "Al cerrar el bloque, cuánto queda pendiente y de qué pedidos. «Pendientes» te marca los entregados con saldo sin cobrar. Es el único número de la operación que es plata directa y hasta ahora no estaba medido en ningún lado." },
     { id: "p12", titulo: "15:45 · Facturar, el mismo día de la entrega",
-      detalle: "PostVenta › Facturas pendientes tiene los que ya se entregaron y les falta la factura. Subí el comprobante y queda guardado: el cliente lo baja solo desde su link de seguimiento. La regla la fija la FORMA DE PAGO, no el cliente ni el vendedor: Mercado Libre, Tienda Nube y las ventas de la app con transferencia o 3 cuotas van por DECOGLASS SRL. Precio efectivo (el 15% menor) va con factura C de monotributo, se pague en billete o por transferencia a esa cuenta. Si hay duda, se pregunta ANTES de facturar. No se decide en el momento." },
+      detalle: "Administración › Facturas pendientes tiene los que ya se entregaron y les falta la factura. Subí el comprobante y queda guardado: el cliente lo baja solo desde su link de seguimiento. La regla la fija la FORMA DE PAGO, no el cliente ni el vendedor: Mercado Libre, Tienda Nube y las ventas de la app con transferencia o 3 cuotas van por DECOGLASS SRL. Precio efectivo (el 15% menor) va con factura C de monotributo, se pague en billete o por transferencia a esa cuenta. Si hay duda, se pregunta ANTES de facturar. No se decide en el momento." },
     { id: "p13", titulo: "Si un cliente pide el precio efectivo",
       detalle: "No se ofrece de arranque: se aplica cuando el cliente lo pide. Es alrededor de 15% menos que el precio de transferencia, y ese 15% sale entero del margen del pedido — en un espejo que deja poca ganancia lo puede dejar en cero. En una compra grande (varias unidades, una obra, una constructora) se consulta antes de confirmarlo." },
     { id: "p14", titulo: "Mandar a hacer un reemplazo",
@@ -1289,6 +1289,7 @@ const SECTOR_SUBPAGES = {
     { id: "vendedores", label: "Ventas por vendedor" },
     { id: "fletes", label: "Fletes" },
     { id: "sueldos", label: "Sueldos" },
+    { id: "facturas", label: "Facturas pendientes" },
     { id: "numeros", label: "Números" },
   ],
   fabrica: [
@@ -1305,7 +1306,6 @@ const SECTOR_SUBPAGES = {
     { id: "retiros", label: "Retiros en el local" },
     { id: "registro", label: "Registro del día", soloAdmin: true },
     { id: "meli", label: "Mercado Libre" },
-    { id: "facturas", label: "Facturas pendientes" },
     { id: "guia", label: "Guía y tareas" },
   ],
   logistica: [
@@ -18348,54 +18348,197 @@ ${preguntaDeEntrega(prep)}`)) return;
   );
 }
 
-function FacturasManualesPanel({ facturas, onChange, isAdmin }) {
-  const [nombre, setNombre] = useState("");
-  const [monto, setMonto] = useState("");
-  const [cuit, setCuit] = useState("");
-  const [detalle, setDetalle] = useState("");
+// ===== FACTURAS PENDIENTES (Administración, 28/12/2026) =====================
+// Pedido de Facundo: «una tabla para anotar tipo Excel: nombre, factura, monto
+// y motivo; con cada Enter se carga la fila y se arma el listado».
+// En «Factura» va lo que haga falta para hacerla: el CUIT, el DNI o el tipo.
+// Se guarda en `cuit`, que es donde ya estaba lo de las que se cargaron antes.
+const COLUMNAS_FACTURA = [
+  { campo: "nombre", label: "Nombre", pista: "Nombre" },
+  { campo: "cuit", label: "Factura", pista: "CUIT, DNI, A o B" },
+  { campo: "monto", label: "Monto", pista: "Monto" },
+  { campo: "detalle", label: "Motivo", pista: "Motivo" },
+];
+const FACTURA_VACIA = { nombre: "", cuit: "", monto: "", detalle: "" };
+const HECHAS_DE_ENTRADA = 30;
+// «185.000», «$ 185000» y «185.000,50» son lo que parecen.
+function montoEscrito(t) {
+  const x = String(t ?? "").replace(/[^\d.,-]/g, "");
+  if (!x) return 0;
+  const n = x.includes(",") ? x.replace(/\./g, "").replace(",", ".") : /^-?\d{1,3}(\.\d{3})+$/.test(x) ? x.replace(/\./g, "") : x;
+  return Number(n) || 0;
+}
+function facturaALaVista(t) {
+  const texto = String(t || "").trim();
+  if (!/^[\d.\-\s]+$/.test(texto)) return texto;
+  const d = texto.replace(/\D/g, "");
+  if (d.length === 11) return `${d.slice(0, 2)}-${d.slice(2, 10)}-${d.slice(10)}`;
+  return /^[1-9]\d{6,7}$/.test(d) ? `DNI ${d.replace(/\B(?=(\d{3})+$)/g, ".")}` : texto;
+}
+function celdaDeFactura(f, campo) {
+  if (campo === "monto") return !Number(f.monto) ? "" : Number.isInteger(Number(f.monto)) ? money(f.monto) : `$ ${Number(f.monto).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return campo === "cuit" ? facturaALaVista(f.cuit) : String(f[campo] || "");
+}
+// Una vieja tiene una nota escrita en lugar de la fecha: se muestra como nota.
+const conFecha = (f) => /^\d{4}-\d\d-\d\d/.test(String(f.fecha || ""));
+// Las que faltan hacer y las ya hechas, de la más nueva a la más vieja.
+function facturasEnOrden(facturas, busqueda = "") {
+  const palabras = sinAcentos(busqueda).split(/\s+/).filter(Boolean);
+  const va = (f) => {
+    const texto = sinAcentos([f.nombre, f.cuit, soloCifras(f.cuit), f.detalle, f.monto, celdaDeFactura(f, "monto"), celdaDeFactura(f, "cuit")].join(" "));
+    return palabras.every((w) => texto.includes(w));
+  };
+  const lista = (facturas || []).filter((f) => f && va(f))
+    .map((f, i) => ({ f, i, dia: conFecha(f) ? String(f.fecha).slice(0, 10) : "" }))
+    .sort((a, b) => b.dia.localeCompare(a.dia) || a.i - b.i).map((x) => x.f);
+  return { faltan: lista.filter((f) => !f.listo), hechas: lista.filter((f) => f.listo) };
+}
+// Los motivos que más se repiten, para no escribirlos de nuevo.
+function motivosRepetidos(facturas, cuantos = 3) {
+  const m = new Map();
+  (facturas || []).forEach((f) => {
+    const t = String(f?.detalle || "").trim().replace(/\s+/g, " ");
+    if (!t) return;
+    const k = textoComparable(t);
+    m.set(k, { texto: m.get(k)?.texto || t, n: (m.get(k)?.n || 0) + 1 });
+  });
+  return [...m.values()].filter((x) => x.n > 1).sort((a, b) => b.n - a.n).slice(0, cuantos).map((x) => x.texto);
+}
+const facturaNueva = (d) => ({ id: uid(), nombre: d.nombre.trim(), monto: montoEscrito(d.monto), cuit: d.cuit.trim(), detalle: d.detalle.trim(), listo: false, fecha: isoLocal(new Date()) });
 
-  function addFactura() {
-    if (!nombre.trim()) return;
-    onChange([{ id: uid(), nombre: nombre.trim(), monto: Number(monto) || 0, cuit: cuit.trim(), detalle: detalle.trim(), listo: false, fecha: new Date().toISOString().slice(0, 10) }, ...facturas]);
-    setNombre(""); setMonto(""); setCuit(""); setDetalle("");
+// Una celda ya cargada: se lee como texto y al tocarla (o llegar con Tab) se
+// escribe ahí mismo. Enter o salir guarda; Escape la deja como estaba.
+function CeldaFactura({ f, col, onGuardar }) {
+  const [texto, setTexto] = useState(null);
+  const cancelar = useRef(false);
+  const crudo = col.campo === "monto" ? (Number(f.monto) ? String(f.monto).replace(".", ",") : "") : String(f[col.campo] || "");
+  const visto = celdaDeFactura(f, col.campo);
+  if (texto === null) {
+    const abrir = () => { cancelar.current = false; setTexto(crudo); };
+    return (
+      <button type="button" className={`dg-fac-celda dg-fac-${col.campo} ${visto ? "" : "dg-fac-vacia"}`} aria-label={`${col.label} de ${f.nombre || "la factura"}: ${visto || "sin cargar"}. Tocá para cambiarlo`} onFocus={abrir} onClick={abrir}>{visto || "—"}</button>
+    );
   }
-  function toggleListo(id) { onChange(facturas.map((f) => (f.id === id ? { ...f, listo: !f.listo } : f))); }
-  function removeFactura(id) { onChange(facturas.filter((f) => f.id !== id)); }
+  const cerrar = () => {
+    const nuevo = col.campo === "monto" ? montoEscrito(texto) : texto.trim();
+    const antes = col.campo === "monto" ? Number(f.monto) || 0 : String(f[col.campo] || "").trim();
+    setTexto(null);
+    if (cancelar.current || nuevo === antes || (col.campo === "nombre" && !nuevo)) return;
+    onGuardar({ [col.campo]: nuevo });
+  };
+  return (
+    <input className={`dg-fac-celda dg-fac-${col.campo} dg-fac-escribiendo`} autoFocus value={texto} aria-label={col.label} placeholder={col.pista}
+      inputMode={col.campo === "monto" ? "decimal" : undefined} autoComplete="off"
+      onFocus={(e) => e.target.select()} onChange={(e) => setTexto(e.target.value)} onBlur={cerrar}
+      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.target.blur(); } else if (e.key === "Escape") { cancelar.current = true; e.target.blur(); } }} />
+  );
+}
+
+function FacturasPendientesPanel({ facturas, onChange }) {
+  const [nueva, setNueva] = useState(FACTURA_VACIA);
+  const [busqueda, setBusqueda] = useState("");
+  const [verHechas, setVerHechas] = useState(false);
+  const [todas, setTodas] = useState(false);
+  const [enMotivo, setEnMotivo] = useState(false);
+  const [deshacer, setDeshacer] = useState(null);
+  const casillas = useRef([]);
+  const { faltan, hechas } = facturasEnOrden(facturas, busqueda);
+  const buscando = !!busqueda.trim();
+  const abiertas = verHechas || (buscando && hechas.length > 0);
+  const total = faltan.reduce((t, f) => t + (Number(f.monto) || 0), 0);
+  const repetidos = useMemo(() => motivosRepetidos(facturas), [facturas]);
+  const irA = (i) => casillas.current[i]?.focus();
+  useEffect(() => { if (!deshacer) return; const t = setTimeout(() => setDeshacer(null), 7000); return () => clearTimeout(t); }, [deshacer]);
+
+  const guardar = (id, patch) => onChange(facturas.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  function cargar(datos = nueva) {
+    if (!datos.nombre.trim()) { irA(0); return; }
+    onChange([facturaNueva(datos), ...facturas]);
+    setNueva(FACTURA_VACIA);
+    irA(0);
+  }
+  // Enter pasa a la primera casilla vacía que sigue; si no queda ninguna, carga
+  // la fila y vuelve al nombre para la próxima.
+  function alEnter(e, i) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (!nueva.nombre.trim()) { irA(0); return; }
+    const sigue = COLUMNAS_FACTURA.findIndex((c, j) => j > i && !nueva[c.campo].trim());
+    if (sigue > 0) irA(sigue); else cargar();
+  }
+  function marcar(f) {
+    guardar(f.id, { listo: !f.listo });
+    setDeshacer({ id: f.id, nombre: f.nombre, listo: !!f.listo });
+  }
+  function borrar(f) {
+    if (!window.confirm(`¿Borrás la factura de ${f.nombre || "sin nombre"}${Number(f.monto) ? ` por ${money(f.monto)}` : ""}?\n\nSi ya la hiciste, marcala como hecha: así queda en la lista.`)) return;
+    onChange(facturas.filter((x) => x.id !== f.id));
+  }
+
+  const fila = (f) => (
+    <div className={`dg-fac-fila ${f.listo ? "dg-fac-hecha" : ""}`} role="row" key={f.id}>
+      <span className="dg-fac-check" role="cell"><button type="button" role="checkbox" aria-checked={!!f.listo} aria-label={`Factura de ${f.nombre}: ${f.listo ? "hecha" : "falta hacer"}`} title={f.listo ? "Volver a pendientes" : "Ya la hice"} className={`dg-checkbox ${f.listo ? "dg-checkbox-on" : ""}`} onClick={() => marcar(f)}>{f.listo && <Check size={14} />}</button></span>
+      {COLUMNAS_FACTURA.map((c) => <span role="cell" className={`dg-fac-c dg-fac-c-${c.campo}`} key={c.campo}><CeldaFactura f={f} col={c} onGuardar={(p) => guardar(f.id, p)} />{c.campo === "detalle" && f.fecha && !conFecha(f) && <small>{f.fecha}</small>}</span>)}
+      <span className="dg-fac-fecha" role="cell">{conFecha(f) ? fechaEntregaCorta(String(f.fecha).slice(0, 10)) : ""}</span>
+      <span className="dg-fac-borrar" role="cell"><button type="button" className="dg-icon-btn" aria-label={`Borrar la factura de ${f.nombre}`} onClick={() => borrar(f)}><Trash2 size={15} /></button></span>
+    </div>
+  );
+  const titulos = (
+    <div className="dg-fac-fila dg-fac-tit" role="row">
+      <span role="columnheader">Hecha</span>{COLUMNAS_FACTURA.map((c) => <span role="columnheader" className={`dg-fac-tit-${c.campo}`} key={c.campo}>{c.label}</span>)}<span role="columnheader">Cargada</span><span />
+    </div>
+  );
 
   return (
-    <div className="dg-page">
-      {isAdmin && (
-        <div className="dg-section-card">
-          <div className="dg-section-header"><FileText size={14} /> Cargar factura a hacer</div>
-          <EnterFlow onSubmit={addFactura} autoFocus={false}>
-          <div className="dg-field-grid">
-            <Field label="Nombre / Cliente"><input value={nombre} onChange={(e) => setNombre(e.target.value)} /></Field>
-            <Field label="Monto"><input type="number" value={monto} onChange={(e) => setMonto(e.target.value)} /></Field>
-            <Field label="CUIT"><input value={cuit} onChange={(e) => setCuit(e.target.value)} /></Field>
+    <div className="dg-page dg-fac">
+      <div className="dg-fac-arriba">
+        <p className="dg-sdias-total"><strong>{faltan.length === 0 ? (buscando ? "Ninguna pendiente coincide" : "No falta hacer ninguna factura") : `${faltan.length} ${faltan.length === 1 ? "factura" : "facturas"} para hacer`}</strong>{total > 0 && <span>{money(total)}</span>}</p>
+        <input className="dg-pedido-search" placeholder="Nombre, CUIT, monto o motivo…" aria-label="Buscar facturas" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+      </div>
+      <div className="dg-fac-tabla" role="table" aria-label="Facturas para hacer">
+        {titulos}
+        <div className="dg-fac-fila dg-fac-nueva" role="row">
+          <span className="dg-fac-check" aria-hidden="true"><Plus size={17} /></span>
+          {COLUMNAS_FACTURA.map((c, i) => (
+            <span role="cell" className={`dg-fac-c dg-fac-c-${c.campo}`} key={c.campo}>
+              <input ref={(el) => { casillas.current[i] = el; }} className={`dg-fac-celda dg-fac-${c.campo}`} aria-label={`${c.label} de la factura nueva`} placeholder={c.pista} autoComplete="off"
+                inputMode={c.campo === "monto" ? "decimal" : undefined} enterKeyHint={i === COLUMNAS_FACTURA.length - 1 ? "done" : "next"}
+                value={nueva[c.campo]} onChange={(e) => setNueva((n) => ({ ...n, [c.campo]: e.target.value }))} onKeyDown={(e) => alEnter(e, i)}
+                onFocus={() => setEnMotivo(c.campo === "detalle")} onBlur={() => setEnMotivo(false)} />
+            </span>
+          ))}
+          <span className="dg-fac-cargar" role="cell"><button type="button" className="dg-btn-primary dg-mini-btn" disabled={!nueva.nombre.trim()} onClick={() => cargar()}>Cargar</button></span>
+        </div>
+        {enMotivo && !nueva.detalle && repetidos.length > 0 && (
+          <div className="dg-fac-motivos">
+            {repetidos.map((m) => <button type="button" key={m} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => { setNueva((n) => ({ ...n, detalle: m })); irA(3); }}>{m}</button>)}
           </div>
-          <div className="dg-field-grid" style={{ marginTop: 12 }}>
-            <Field label="Detalle"><input value={detalle} onChange={(e) => setDetalle(e.target.value)} placeholder="Concepto de la factura" /></Field>
-          </div>
-          </EnterFlow>
-          <div className="dg-form-actions"><button className="dg-btn-primary" onClick={addFactura}><Plus size={16} /> Agregar</button></div>
+        )}
+        {faltan.map(fila)}
+      </div>
+      {deshacer && (
+        <div className="dg-fac-aviso" role="status">
+          <span>{deshacer.listo ? `La factura de ${deshacer.nombre} volvió a pendientes.` : `Factura de ${deshacer.nombre}, hecha.`}</span>
+          <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => { guardar(deshacer.id, { listo: deshacer.listo }); setDeshacer(null); }}><RotateCcw size={13} /> Deshacer</button>
         </div>
       )}
-      <div className="dg-task-list">
-        {facturas.length === 0 && <div className="dg-empty">No hay facturas pendientes cargadas.</div>}
-        {facturas.map((f) => (
-          <div className="dg-task" key={f.id}>
-            <button className={`dg-checkbox ${f.listo ? "dg-checkbox-on" : ""}`} onClick={() => toggleListo(f.id)} />
-            <div className="dg-pago-info">
-              <span className={f.listo ? "dg-task-done" : ""}>{f.nombre} — {money(f.monto)}</span>
-              <span className="dg-pago-meta">CUIT: {f.cuit || "—"} · {f.detalle || "sin detalle"} · {f.fecha}</span>
-            </div>
-            {isAdmin && <button className="dg-icon-btn dg-task-del" onClick={() => removeFactura(f.id)}><Trash2 size={14} /></button>}
+      {hechas.length > 0 && (
+        <section className="dg-sdia dg-fac-hechas">
+          <div className="dg-sdia-arriba">
+            <button type="button" className="dg-sdia-cab" aria-expanded={abiertas} onClick={() => setVerHechas(!abiertas)}>
+              <span className="dg-sdia-tit"><strong>Ya hechas</strong> <span>{hechas.length}</span></span>
+              <span className="dg-sdia-cuenta" />
+              <ChevronRight size={17} className={`dg-sdia-flecha ${abiertas ? "dg-presu-chevron-on" : ""}`} aria-hidden="true" />
+            </button>
           </div>
-        ))}
-      </div>
+          {abiertas && (todas || buscando ? hechas : hechas.slice(0, HECHAS_DE_ENTRADA)).map(fila)}
+          {abiertas && !todas && !buscando && hechas.length > HECHAS_DE_ENTRADA && <button type="button" className="dg-fac-mas" onClick={() => setTodas(true)}>Ver las {hechas.length - HECHAS_DE_ENTRADA} anteriores</button>}
+        </section>
+      )}
     </div>
   );
 }
+// ===== FIN FACTURAS PENDIENTES ===============================================
 
 // ===== RECLAMOS COMO PEDIDOS (20/11/2026) =====================================
 // Facundo: «quiero que cada reclamo funcione como un pedido». Se carga con su
@@ -31131,7 +31274,7 @@ function SectorPage({
       )}
 
       {subpage === "facturas" && (
-        canSeePedidos ? <FacturasManualesPanel facturas={facturas} onChange={onChangeFacturas} isAdmin={isAdmin} />
+        isAdmin ? <FacturasPendientesPanel facturas={facturas} onChange={onChangeFacturas} />
           : <LockedPage label="Facturas pendientes" onLogin={onRequestLogin} />
       )}
 
@@ -34255,6 +34398,74 @@ function Style() {
         .dg-yae-fila .dg-sal-donde { grid-column:1 / -1; }
         .dg-yae-fila .dg-sal-espejos { grid-column:1; }
         .dg-yae-fila .dg-yae-flete { grid-column:2; justify-content:flex-end; }
+      }
+      /* Facturas pendientes (28/12/2026): una tabla para anotar, como un Excel. */
+      .dg-fac-arriba { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; margin-bottom:12px; }
+      .dg-fac-arriba .dg-sdias-total { margin:0; }
+      .dg-fac-arriba .dg-sdias-total strong { font-size:19px; font-weight:700; }
+      .dg-fac-arriba .dg-sdias-total span { font-size:16px; }
+      .dg-fac-arriba .dg-pedido-search { flex:0 1 300px; }
+      .dg-fac-tabla { border:1px solid rgba(var(--dg-line-rgb),.24); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); overflow:hidden; }
+      .dg-fac-fila { display:grid; grid-template-columns:62px minmax(0,1.15fr) minmax(136px,.8fr) 132px minmax(0,1.6fr) 84px 46px; align-items:stretch; border-top:1px solid rgba(var(--dg-line-rgb),.16); }
+      .dg-fac-fila:first-child { border-top:0; }
+      .dg-fac-fila > span { display:flex; align-items:center; min-width:0; border-left:1px solid rgba(var(--dg-line-rgb),.12); }
+      .dg-fac-fila > span:first-child, .dg-fac-fila > span:last-child { border-left:0; }
+      .dg-fac-tit { background:rgba(var(--dg-accent-rgb),.13); }
+      .dg-fac-tit > span { padding:9px 12px; font-family:'Jost',sans-serif; font-size:14px; font-weight:700; color:var(--dg-text); }
+      .dg-fac-tit > span:first-child { justify-content:center; padding:9px 4px; }
+      .dg-fac-tit .dg-fac-tit-monto { justify-content:flex-end; }
+      .dg-fac-check { justify-content:center; }
+      .dg-fac-check .dg-checkbox { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; min-width:24px; padding:0; border-width:2px; color:var(--dg-on-accent); }
+      .dg-fac-check .dg-checkbox:hover { border-color:var(--dg-success); }
+      .dg-fac-check .dg-checkbox-on { background:var(--dg-success); border-color:var(--dg-success); color:var(--dg-surface); }
+      .dg-fac .dg-fac-c { flex-direction:column; align-items:stretch; justify-content:center; }
+      .dg-fac-c small { padding:0 12px 7px; font-size:12px; line-height:1.3; color:var(--dg-text-dim); overflow-wrap:break-word; }
+      .dg-fac .dg-fac-celda { display:block; width:100%; min-height:42px; padding:8px 12px; border:0; border-radius:0; background:transparent; color:var(--dg-text); font-family:'Jost',sans-serif; font-size:15px; font-weight:400; line-height:1.3; text-align:left; overflow-wrap:break-word; }
+      .dg-fac button.dg-fac-celda { cursor:text; }
+      .dg-fac button.dg-fac-celda:hover { background:rgba(var(--dg-accent-rgb),.09); }
+      .dg-fac .dg-fac-nombre { font-weight:600; }
+      .dg-fac .dg-fac-celda::placeholder { font-weight:400; }
+      .dg-fac .dg-fac-cuit, .dg-fac .dg-fac-monto { font-variant-numeric:tabular-nums; }
+      .dg-fac .dg-fac-monto { font-weight:600; text-align:right; white-space:nowrap; }
+      .dg-fac .dg-fac-vacia { color:var(--dg-text-dim); }
+      .dg-fac input.dg-fac-celda:focus, .dg-fac .dg-fac-escribiendo { outline:2px solid var(--dg-accent); outline-offset:-2px; background:var(--dg-surface); }
+      .dg-fac-fila > .dg-fac-fecha { justify-content:center; font-size:13px; color:var(--dg-text-dim); white-space:nowrap; }
+      .dg-fac-borrar { justify-content:center; }
+      .dg-fac-borrar .dg-icon-btn { color:var(--dg-text-dim); }
+      .dg-fac-nueva { background:rgba(var(--dg-accent-rgb),.07); border-bottom:2px solid rgba(var(--dg-accent-rgb),.55); }
+      .dg-fac-nueva .dg-fac-check { color:var(--dg-accent); }
+      .dg-fac .dg-fac-nueva input.dg-fac-celda { min-height:48px; }
+      .dg-fac-fila > .dg-fac-cargar { grid-column:6 / -1; justify-content:center; padding:0 8px; }
+      .dg-fac-cargar .dg-btn-primary { width:100%; justify-content:center; min-height:34px; }
+      .dg-fac-motivos { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; padding:8px 10px; border-bottom:1px solid rgba(var(--dg-line-rgb),.16); background:rgba(var(--dg-accent-rgb),.07); }
+      .dg-fac-motivos button, .dg-fac-mas { min-height:34px; padding:5px 12px; border:1px solid rgba(var(--dg-line-rgb),.28); border-radius:var(--dg-r-control); background:var(--dg-surface); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:14px; line-height:1.25; text-align:left; cursor:pointer; }
+      .dg-fac-motivos button:hover, .dg-fac-mas:hover { border-color:var(--dg-accent); }
+      .dg-fac-aviso { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 14px; margin-top:12px; padding:9px 14px; border:1px solid rgba(var(--dg-success-rgb),.5); border-radius:var(--dg-r-control); background:rgba(var(--dg-success-rgb),.13); font-size:15px; color:var(--dg-text); }
+      .dg-fac-hechas { margin-top:18px; }
+      .dg-fac-hecha .dg-fac-celda { color:var(--dg-text-dim); }
+      .dg-fac-mas { display:block; margin:12px auto; }
+      @media (max-width:900px) { .dg-fac-fila { grid-template-columns:56px minmax(0,1fr) 134px 112px minmax(0,1.3fr) 62px 40px; } .dg-fac-tit > span { padding:9px 8px; font-size:13px; } .dg-fac .dg-fac-celda { padding:8px; } }
+      @media (max-width:760px) {
+        .dg-fac-arriba .dg-pedido-search { flex:1 1 100%; }
+        .dg-fac-tit { display:none; }
+        .dg-fac-fila { grid-template-columns:40px minmax(0,1fr) auto 38px; padding:4px 4px 5px 2px; }
+        .dg-fac-fila > span { border-left:0; }
+        .dg-fac-fila > .dg-fac-check { grid-column:1; grid-row:1 / 4; }
+        .dg-fac-fila > .dg-fac-c-nombre { grid-column:2; grid-row:1; } .dg-fac-fila > .dg-fac-c-monto { grid-column:3 / 5; grid-row:1; }
+        .dg-fac-fila > .dg-fac-c-cuit { grid-column:2; grid-row:2; } .dg-fac-fila > .dg-fac-fecha { grid-column:3; grid-row:2; justify-content:flex-end; }
+        .dg-fac-fila > .dg-fac-c-detalle { grid-column:2 / 5; grid-row:3; } .dg-fac-fila > .dg-fac-borrar { grid-column:4; grid-row:2; }
+        .dg-fac-borrar .dg-icon-btn { height:34px; min-height:0; margin:-6px 0; }
+        .dg-fac .dg-fac-celda { min-height:21px; padding:1px 8px 2px; line-height:1.25; }
+        .dg-fac .dg-fac-nombre, .dg-fac .dg-fac-monto { font-size:16px; }
+        .dg-fac button.dg-fac-cuit, .dg-fac button.dg-fac-detalle { font-size:14px; color:var(--dg-text-dim); }
+        .dg-fac .dg-fac-escribiendo { min-height:38px; }
+        .dg-fac-c small { padding:0 8px 4px; }
+        .dg-fac-nueva { grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:7px; padding:10px; }
+        .dg-fac-nueva > .dg-fac-check { display:none; }
+        .dg-fac-nueva > .dg-fac-c-nombre { grid-column:1 / 3; grid-row:1; } .dg-fac-nueva > .dg-fac-c-cuit { grid-column:1; grid-row:2; } .dg-fac-nueva > .dg-fac-c-monto { grid-column:2; grid-row:2; }
+        .dg-fac-nueva > .dg-fac-c-detalle { grid-column:1; grid-row:3; } .dg-fac-nueva > .dg-fac-cargar { grid-column:2; grid-row:3; padding:0; }
+        .dg-fac .dg-fac-nueva input.dg-fac-celda { min-height:40px; padding:6px 11px; border:1px solid rgba(var(--dg-line-rgb),.28); border-radius:var(--dg-r-control); background:var(--dg-surface); text-align:left; }
+        .dg-fac-cargar .dg-btn-primary { min-height:40px; font-size:15px; }
       }
       .dg-hist-tabs { display:inline-flex; gap:4px; }
       .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
