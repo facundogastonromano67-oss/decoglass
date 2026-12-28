@@ -123,12 +123,46 @@ export const copiaLocal = {
   borrar() { return operarCopia("readwrite", (t) => t.delete("ultima")); },
 };
 
+// ===== LO QUE ESTA PANTALLA YA TIENE (28/12/2026) ============================
+// Cada cambio en una tabla les avisa a todas las pantallas, también a la que lo
+// hizo, y con cada aviso se bajaba la tabla entera. Mirando la versión de la
+// fila se sabe si lo que avisan ya está acá, porque lo guardó esta misma
+// pantalla o porque vino en la última lectura: eso no se vuelve a bajar.
+export function versionDeFila(fecha) {
+  // Según por dónde llegue: «…T12:28:16.687Z» o «… 12:28:16.687+00».
+  const ms = Date.parse(String(fecha || "").replace(" ", "T").replace(/([+-]\d\d)$/, "$1:00"));
+  return Number.isNaN(ms) ? 0 : ms;
+}
+const PROPIAS_GUARDADAS = 400;
+export function filasQueTengo() {
+  const leidas = new Map(), propias = new Set();
+  return {
+    version: (id) => leidas.get(id) || 0,
+    leyo(filas) { leidas.clear(); (filas || []).forEach((r) => leidas.set(r.id, versionDeFila(r.updated_at))); },
+    guardo(filas) {
+      filas.forEach((r) => propias.add(`${r.id}|${versionDeFila(r.updated_at)}`));
+      for (const k of propias) { if (propias.size <= PROPIAS_GUARDADAS) break; propias.delete(k); }
+    },
+    borro(ids) { ids.forEach((id) => leidas.delete(id)); },
+    // aviso: lo que manda Supabase, { eventType, new: { id, updated_at… }, old: { id } }.
+    // tapadas: las que se leyeron, pero en la pantalla quedó otra versión.
+    yaEsta(aviso, tapadas) {
+      if (aviso?.eventType === "DELETE") return !!aviso.old?.id && !leidas.has(aviso.old.id);
+      const id = aviso?.new?.id, version = versionDeFila(aviso?.new?.updated_at);
+      return !!id && !!version && (propias.has(`${id}|${version}`) || (leidas.get(id) === version && !tapadas?.has(id)));
+    },
+  };
+}
+
+const pedidosQueTengo = filasQueTengo();
 export const pedidosStore = {
   huella() { return huellaTabla("pedidos_rows"); },
+  tengo: pedidosQueTengo,
 
   async getAll() {
     const { data, error } = await supabase.from("pedidos_rows").select("id, data, updated_at");
     if (error) throw error;
+    pedidosQueTengo.leyo(data);
     return (data || []).map((r) => r.data);
   },
 
@@ -156,6 +190,7 @@ export const pedidosStore = {
     if (!lista.length) return;
     revisarPausa(opciones);
     const rows = lista.map((p) => ({ id: p.id, data: p, updated_at: new Date().toISOString() }));
+    pedidosQueTengo.guardo(rows); // antes de mandarlas: el aviso puede llegar primero que la respuesta
     const { error } = await supabase.from("pedidos_rows").upsert(rows);
     if (error) throw error;
     rows.forEach((r) => broadcastChange({ key: `pedido:${r.id}`, value: JSON.stringify(r.data), updated_at: r.updated_at }));
@@ -164,12 +199,14 @@ export const pedidosStore = {
   async removeMany(ids, opciones) {
     if (!ids.length) return;
     revisarPausa(opciones);
+    pedidosQueTengo.borro(ids);
     const { error } = await supabase.from("pedidos_rows").delete().in("id", ids);
     if (error) throw error;
     ids.forEach((id) => broadcastChange({ key: `pedido-borrado:${id}`, value: id, updated_at: new Date().toISOString() }));
   },
 
-  // Avisa (mejor esfuerzo) que hay cambios en pedidos; el otro cliente hace un refetch completo.
+  // Avisa (mejor esfuerzo) que hay cambios en pedidos. Le pasa el aviso a quien
+  // escucha, que baja todo solo si no lo tiene (ver filasQueTengo).
   subscribeRealtime(onChange) {
     const channel = supabase
       .channel("pedidos-rows-live")
@@ -184,18 +221,22 @@ export const pedidosStore = {
 // editan cosas distintas de la misma colección al mismo tiempo, ninguna pisa
 // el cambio de la otra — a diferencia del bloque único (kv_store) de antes.
 function createRowStore(tableName) {
+  const tengo = filasQueTengo();
   return {
     huella() { return huellaTabla(tableName); },
+    tengo,
 
     async getAll() {
       const { data, error } = await supabase.from(tableName).select("id, data, updated_at");
       if (error) throw error;
+      tengo.leyo(data);
       return (data || []).map((r) => r.data);
     },
     async upsertMany(lista, opciones) {
       if (!lista.length) return;
       revisarPausa(opciones);
       const rows = lista.map((item) => ({ id: item.id, data: item, updated_at: new Date().toISOString() }));
+      tengo.guardo(rows);
       const { error } = await supabase.from(tableName).upsert(rows);
       if (error) throw error;
       rows.forEach((r) => broadcastChange({ key: `${tableName}:${r.id}`, value: JSON.stringify(r.data), updated_at: r.updated_at }));
@@ -203,6 +244,7 @@ function createRowStore(tableName) {
     async removeMany(ids, opciones) {
       if (!ids.length) return;
       revisarPausa(opciones);
+      tengo.borro(ids);
       const { error } = await supabase.from(tableName).delete().in("id", ids);
       if (error) throw error;
       ids.forEach((id) => broadcastChange({ key: `${tableName}-borrado:${id}`, value: id, updated_at: new Date().toISOString() }));

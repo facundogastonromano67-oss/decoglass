@@ -845,6 +845,82 @@ function fijarLeidoHasta(vez) { LEIDO_HASTA = vez; }
 function puedeGuardarSola(leidoHasta) {
   return DATOS_FRESCOS && leidoHasta === VECES_DORMIDA && Date.now() - LATIDO < SIN_LATIR_MS;
 }
+// ===== LO QUE SE ACABA DE TOCAR (28/12/2026) ================================
+// Facundo marcó un espejo por error, lo deshizo y al rato estaba marcado otra
+// vez. Una lectura que había salido antes del segundo toque llegó después y
+// pisó la pantalla, y lo que tocó a continuación guardó eso. Ahora:
+//   · cada fila que se toca queda anotada hasta que se lea algo pedido DESPUÉS
+//     de que la base la confirmó. Mientras tanto manda lo de esta pantalla;
+//   · se guarda de a uno y en orden: el toque de antes no puede llegar último;
+//   · si avisan de un cambio mientras se está leyendo, al terminar se lee de
+//     nuevo (antes ese aviso se perdía);
+//   · lo que no se pudo guardar se junta para el botón «Reintentar».
+const ESPERA_SU_TURNO = 8000;
+function cambiosPropios() {
+  // id → { item (null: lo borró), de: qué guardado, listo: la vuelta en que se
+  //        confirmó, fallo: { version } si no se pudo guardar }
+  const tocados = new Map();
+  let vuelta = 0, anterior = Promise.resolve();
+  const siguen = (de) => [...tocados].filter(([, t]) => t.de === de);
+  const separar = (lista) => ({ items: lista.map(([, t]) => t.item).filter(Boolean), borrados: lista.filter(([, t]) => !t.item).map(([id]) => id) });
+  return {
+    avisos: [],         // los que llegaron mientras se estaba leyendo
+    tapadas: new Set(), // las filas leídas en las que valió lo de esta pantalla
+    guardando: () => [...tocados.values()].some((t) => t.listo === Infinity),
+    // Lo que falló, si nadie más tocó esa fila desde entonces.
+    sinGuardar: (store) => separar([...tocados].filter(([id, t]) => t.fallo && t.fallo.version === store.tengo.version(id))),
+    empezarLectura: () => (vuelta += 1),
+    conLoMio(leidos, desde) {
+      const filas = new Map((leidos || []).map((x) => [x.id, x]));
+      this.tapadas = new Set();
+      [...tocados].forEach(([id, t]) => {
+        if (t.fallo) return;
+        if (t.listo < desde) { tocados.delete(id); return; } // esta lectura ya lo trae
+        this.tapadas.add(id);
+        if (t.item) filas.set(id, t.item); else filas.delete(id);
+      });
+      return [...filas.values()];
+    },
+    async guardar(items, borrados, store) {
+      const de = {};
+      items.forEach((x) => tocados.set(x.id, { item: x, de, listo: Infinity }));
+      borrados.forEach((id) => tocados.set(id, { item: null, de, listo: Infinity }));
+      const previo = anterior;
+      let termine;
+      anterior = new Promise((ya) => { termine = ya; });
+      try {
+        let reloj;
+        await Promise.race([previo, new Promise((ya) => { reloj = setTimeout(ya, ESPERA_SU_TURNO); })]);
+        clearTimeout(reloj);
+        // Lo que volvieron a tocar mientras esperaba lo guarda ese toque.
+        const van = separar(siguen(de));
+        if (van.items.length) await store.upsertMany(van.items);
+        if (van.borrados.length) await store.removeMany(van.borrados);
+        vuelta += 1;
+        siguen(de).forEach(([, t]) => { t.listo = vuelta; });
+      } catch (e) {
+        // Con la copia del teléfono no se guarda nada: eso no se reintenta.
+        siguen(de).forEach(([id, t]) => { if (e && e.code === ERROR_COPIA) tocados.delete(id); else { t.listo = 0; t.fallo = { version: store.tengo.version(id) }; } });
+        throw e;
+      } finally { termine(); }
+    },
+  };
+}
+const faltaLeer = (mios, store) => mios.avisos.some((a) => !store.tengo.yaEsta(a, mios.tapadas));
+async function leerSinPisar(mios, store, mostrar) {
+  do {
+    mios.avisos = [];
+    const desde = mios.empezarLectura();
+    mostrar(mios.conLoMio(await store.getAll(), desde));
+  } while (faltaLeer(mios, store));
+}
+// La lista de ahora con esas filas cambiadas y esas otras afuera.
+function conEstosCambios(actual, items, borrados) {
+  const van = new Map(items.map((x) => [x.id, x])), fuera = new Set(borrados);
+  const lista = (actual || []).filter((x) => !fuera.has(x.id)).map((x) => van.get(x.id) || x);
+  const estan = new Set(lista.map((x) => x.id));
+  return [...lista, ...items.filter((x) => !estan.has(x.id))];
+}
 function claveClienteVuelta(p) {
   if (p?.grupoId) return "g:" + p.grupoId;
   const c = String(p?.cliente || "").trim().toLowerCase();
@@ -1162,6 +1238,18 @@ function pedidoFueVerificado(pedido) {
 
 function pedidoEstaListo(pedido) {
   return pedido?.estado === "Espejo listo" || pedido?.estado === "Entregado" || pedido?.estado === "Despachado";
+}
+
+// Lo dieron por listo desde Ventas, sin que el taller lo embalara: para el
+// taller ya no hay nada que hacer y sale de sus listas (28/12/2026, Facundo:
+// «cuando un espejo se marca como espejo listo desde ventas no se elimina de la
+// lista de fábrica, queda tachado»). Lo que embaló el taller sigue en su lugar.
+function listoDesdeVentas(pedido) {
+  return pedidoEstaListo(pedido) && !pedido.produccionEmbaladoFecha && pedido.produccionEtapa !== "embalado";
+}
+// Qué día. "" si lo terminó el taller o si todavía no está listo.
+function listoEnVentasEl(pedido) {
+  return listoDesdeVentas(pedido) ? diaLocalDe(pedido.produccionListaFecha) || String(pedido.entregadoFecha || "").slice(0, 10) || "0000-00-00" : "";
 }
 
 function pasosProduccionCompletados(pedido) {
@@ -2733,13 +2821,18 @@ function App() {
   // Sincronización de pedidos: como cada uno vive en su propia fila, refrescar
   // siempre trae la versión real de todos — nunca puede "perder" el cambio de
   // otra persona, porque nadie reescribe el conjunto entero al guardar.
-  async function refreshPedidos(forzar = false) {
-    if (pedidosRefreshingRef.current) return false;
+  // Con `aviso` (lo que acaba de cambiar otro) baja todo solo si no lo tiene.
+  const cambiosPedidos = useRef(null);
+  if (!cambiosPedidos.current) cambiosPedidos.current = cambiosPropios();
+  async function refreshPedidos(forzar = false, aviso = null) {
+    const mios = cambiosPedidos.current;
+    if (pedidosRefreshingRef.current) { if (aviso) mios.avisos.push(aviso); return false; }
+    if (aviso && pedidosStore.tengo.yaEsta(aviso, mios.tapadas)) return true;
     pedidosRefreshingRef.current = true;
+    mios.avisos = [];
     try {
-      if (!forzar && !(await tablaCambio("pedidos", pedidosStore))) return true;
-      const frescos = normalizarOrdenesPorGrupo(await pedidosStore.getAll());
-      setPedidos(frescos);
+      if (!forzar && !(await tablaCambio("pedidos", pedidosStore)) && !faltaLeer(mios, pedidosStore)) return true;
+      await leerSinPisar(mios, pedidosStore, (filas) => setPedidos(normalizarOrdenesPorGrupo(filas)));
       return true;
     } catch (e) {
       // sin conexión: se mantiene lo que ya está visible. La huella se olvida:
@@ -2752,13 +2845,16 @@ function App() {
     }
   }
 
-  function crearRefrescador(store, setter, refreshingRef, nombre) {
-    return async function refrescar(forzar = false) {
-      if (refreshingRef.current) return false;
+  function crearRefrescador(store, setter, refreshingRef, nombre, cambios) {
+    return async function refrescar(forzar = false, aviso = null) {
+      const mios = cambios.current;
+      if (refreshingRef.current) { if (aviso) mios.avisos.push(aviso); return false; }
+      if (aviso && store.tengo.yaEsta(aviso, mios.tapadas)) return true;
       refreshingRef.current = true;
+      mios.avisos = [];
       try {
-        if (!forzar && !(await tablaCambio(nombre, store))) return true;
-        setter(await store.getAll());
+        if (!forzar && !(await tablaCambio(nombre, store)) && !faltaLeer(mios, store)) return true;
+        await leerSinPisar(mios, store, setter);
         return true;
       } catch (e) {
         // sin conexión: se mantiene lo que ya está visible (y se olvida la huella)
@@ -2772,19 +2868,22 @@ function App() {
   const reclamosRefreshingRef = useRef(false);
   const stockEspejosRefreshingRef = useRef(false);
   const stockMaterialesRefreshingRef = useRef(false);
-  const refreshReclamos = crearRefrescador(reclamosStore, setReclamos, reclamosRefreshingRef, "reclamos");
-  const refreshStockEspejos = crearRefrescador(stockEspejosStore, setStockEspejos, stockEspejosRefreshingRef, "stock-espejos");
-  const refreshStockMateriales = crearRefrescador(stockMaterialesStore, setStockMateriales, stockMaterialesRefreshingRef, "stock-materiales");
+  const cambiosReclamos = useRef(null), cambiosStockEspejos = useRef(null), cambiosStockMateriales = useRef(null);
+  [cambiosReclamos, cambiosStockEspejos, cambiosStockMateriales].forEach((r) => { if (!r.current) r.current = cambiosPropios(); });
+  const refreshReclamos = crearRefrescador(reclamosStore, setReclamos, reclamosRefreshingRef, "reclamos", cambiosReclamos);
+  const refreshStockEspejos = crearRefrescador(stockEspejosStore, setStockEspejos, stockEspejosRefreshingRef, "stock-espejos", cambiosStockEspejos);
+  const refreshStockMateriales = crearRefrescador(stockMaterialesStore, setStockMateriales, stockMaterialesRefreshingRef, "stock-materiales", cambiosStockMateriales);
 
   useEffect(() => {
     if (loading) return undefined;
     let active = true;
     // El aviso en vivo solo llega cuando algo cambió de verdad, así que baja
-    // directo: no depende de la hora que tenga el celular que guardó.
-    const unsubPedidos = pedidosStore.subscribeRealtime(() => { if (active) refreshPedidos(true); });
-    const unsubReclamos = reclamosStore.subscribeRealtime(() => { if (active) refreshReclamos(true); });
-    const unsubStockEspejos = stockEspejosStore.subscribeRealtime(() => { if (active) refreshStockEspejos(true); });
-    const unsubStockMateriales = stockMaterialesStore.subscribeRealtime(() => { if (active) refreshStockMateriales(true); });
+    // directo: no depende de la hora que tenga el celular que guardó. Lo que
+    // guardó esta misma pantalla ya lo tiene y no baja nada (28/12/2026).
+    const unsubPedidos = pedidosStore.subscribeRealtime((aviso) => { if (active) refreshPedidos(true, aviso); });
+    const unsubReclamos = reclamosStore.subscribeRealtime((aviso) => { if (active) refreshReclamos(true, aviso); });
+    const unsubStockEspejos = stockEspejosStore.subscribeRealtime((aviso) => { if (active) refreshStockEspejos(true, aviso); });
+    const unsubStockMateriales = stockMaterialesStore.subscribeRealtime((aviso) => { if (active) refreshStockMateriales(true, aviso); });
     // Con el aviso en vivo andando, la revisión de respaldo va cada 60 s (antes
     // cada 4 s: eran 4 consultas cada 4 s por pantalla abierta). Cada 5 minutos
     // se baja todo sin mirar la huella, por si algún celular guardó con la
@@ -3265,7 +3364,7 @@ function App() {
   // (igual que pedidos): solo escribe lo que cambió, nunca reemplaza el
   // conjunto entero — así dos personas editando cosas distintas al mismo
   // tiempo no se pisan el cambio.
-  function crearPersistidorDeFilas(refActual, setter, store, claveError) {
+  function crearPersistidorDeFilas(refActual, setter, store, claveError, cambios) {
     return async function persist(next) {
       const anterior = refActual.current || [];
       const prevById = new Map(anterior.map((item) => [item.id, item]));
@@ -3275,16 +3374,31 @@ function App() {
 
       setter(next);
       if (aGuardar.length === 0 && aBorrar.length === 0) return;
-      setSaveState({ estado: "guardando" });
-      try {
-        if (aGuardar.length) await store.upsertMany(aGuardar);
-        if (aBorrar.length) await store.removeMany(aBorrar);
-        setSaveState({ estado: "ok", ts: Date.now() });
-      } catch (e) {
-        if (e && e.code === ERROR_COPIA) { setSaveState(modoCopiaRef.current?.error ? { estado: "error", mensaje: "Sin conexión: este cambio no se guardó. Cuando vuelva la conexión, la app se actualiza sola." } : { estado: "idle" }); return; }
-        setSaveState({ estado: "error", clave: claveError, mensaje: "No se pudo guardar. Revisá la conexión.", reintentar: () => persist(next) });
-      }
+      await guardarFilas(aGuardar, aBorrar, { refActual, setter, store, clave: claveError, cambios });
     };
+  }
+  // Guarda esas filas y avisa cómo salió. «Reintentar» vuelve a mandar todo lo
+  // que falló, puesto sobre lo que haya en la pantalla en ese momento (antes
+  // comparaba con la pantalla, que ya tenía el cambio, y no mandaba nada).
+  async function guardarFilas(aGuardar, aBorrar, tabla) {
+    const { refActual, setter, store, clave, cambios } = tabla;
+    const mios = cambios.current;
+    const avisarQueFalta = () => setSaveState({ estado: "error", clave, mensaje: "No se pudo guardar. Revisá la conexión.", reintentar: () => {
+      const { items, borrados } = mios.sinGuardar(store);
+      if (!items.length && !borrados.length) { setSaveState({ estado: "idle" }); return undefined; }
+      setter(conEstosCambios(refActual.current, items, borrados));
+      return guardarFilas(items, borrados, tabla);
+    } });
+    setSaveState({ estado: "guardando" });
+    try {
+      await mios.guardar(aGuardar, aBorrar, store);
+      if (mios.guardando()) return; // falta otro: avisa ese
+      const { items, borrados } = mios.sinGuardar(store);
+      if (items.length || borrados.length) avisarQueFalta(); else setSaveState({ estado: "ok", ts: Date.now() });
+    } catch (e) {
+      if (e && e.code === ERROR_COPIA) { setSaveState(modoCopiaRef.current?.error ? { estado: "error", mensaje: "Sin conexión: este cambio no se guardó. Cuando vuelva la conexión, la app se actualiza sola." } : { estado: "idle" }); return; }
+      avisarQueFalta();
+    }
   }
 
   const reclamosRef = useRef(reclamos);
@@ -3294,9 +3408,9 @@ function App() {
   const stockMaterialesRef = useRef(stockMateriales);
   stockMaterialesRef.current = stockMateriales;
 
-  const persistReclamos = crearPersistidorDeFilas(reclamosRef, setReclamos, reclamosStore, "reclamos");
-  const persistStockEspejos = crearPersistidorDeFilas(stockEspejosRef, setStockEspejos, stockEspejosStore, "stock-espejos");
-  const persistStockMateriales = crearPersistidorDeFilas(stockMaterialesRef, setStockMateriales, stockMaterialesStore, "stock-materiales");
+  const persistReclamos = crearPersistidorDeFilas(reclamosRef, setReclamos, reclamosStore, "reclamos", cambiosReclamos);
+  const persistStockEspejos = crearPersistidorDeFilas(stockEspejosRef, setStockEspejos, stockEspejosStore, "stock-espejos", cambiosStockEspejos);
+  const persistStockMateriales = crearPersistidorDeFilas(stockMaterialesRef, setStockMateriales, stockMaterialesStore, "stock-materiales", cambiosStockMateriales);
 
   async function persistPedidos(next) {
     const anterior = pedidosRef.current || [];
@@ -3307,15 +3421,7 @@ function App() {
 
     setPedidos(next);
     if (aGuardar.length === 0 && aBorrar.length === 0) return;
-    setSaveState({ estado: "guardando" });
-    try {
-      if (aGuardar.length) await pedidosStore.upsertMany(aGuardar);
-      if (aBorrar.length) await pedidosStore.removeMany(aBorrar);
-      setSaveState({ estado: "ok", ts: Date.now() });
-    } catch (e) {
-      if (e && e.code === ERROR_COPIA) { setSaveState(modoCopiaRef.current?.error ? { estado: "error", mensaje: "Sin conexión: este cambio no se guardó. Cuando vuelva la conexión, la app se actualiza sola." } : { estado: "idle" }); return; }
-      setSaveState({ estado: "error", clave: "pedidos", mensaje: "No se pudo guardar. Revisá la conexión.", reintentar: () => persistPedidos(next) });
-    }
+    await guardarFilas(aGuardar, aBorrar, { refActual: pedidosRef, setter: setPedidos, store: pedidosStore, clave: "pedidos", cambios: cambiosPedidos });
   }
   async function persistRecursos(next) { guardar("recursos-venta", next, () => setRecursos(next)); }
   async function persistGuias(next) { guardar("guias-trabajo", next, () => setGuias(next)); }
@@ -9612,7 +9718,7 @@ function fotoListasActualizada(foto, pedidos, hoyIso, ahoraIso, quien, orden) {
 function listaQuietaDelDia(copiaLista, dia, pedidos, sacados, enOtroDia) {
   if (!dia) return null;
   const fuera = new Set(sacados || []);
-  const porId = new Map((pedidos || []).map((p) => [p.id, p]));
+  const porId = new Map((pedidos || []).filter((p) => !listoDesdeVentas(p)).map((p) => [p.id, p]));
   const pend = new Map((dia.items || []).map((x) => [x.pedido.id, x]));
   const emb = new Map((dia.porEmbalar || []).map((x) => [x.pedido.id, x]));
   const hech = new Map([...(dia.alInterior || []), ...(dia.hechos || [])].map((x) => [x.pedido.id, x]));
@@ -9627,7 +9733,7 @@ function listaQuietaDelDia(copiaLista, dia, pedidos, sacados, enOtroDia) {
   resto.forEach((p) => poner(p.id, null));
   return reclamosAlFinal(orden.map(({ id, base }) => {
     const p = porId.get(id);
-    if (!p) return null; // el pedido se borró
+    if (!p) return null; // el pedido se borró, o Ventas lo dio por listo
     if (fuera.has(id)) return null; // le tocaron «Terminado»
     const total = base?.total || Math.max(1, Number(p.cant) || 1);
     if (pend.has(id)) return { ...pend.get(id), pedido: p, estadoQuieto: "pendiente" };
@@ -10037,10 +10143,20 @@ function rendidorDeSobrantes(medidas, sep = 0) {
 // se separa con un corte de punta a punta de ese pedazo. «h» separa una tira a
 // lo ancho del dibujo y «v» una de arriba abajo. Los adelantados (extra) solo
 // ocupan lugar que sobra: nunca abren una hoja.
-function pasadaDeCortes(orden, W, H, criterio, tope, abiertas = 0) {
+// `tamanos`: las medidas de hoja, de la más chica a la más grande. `cuales`: en
+// esta prueba, cuál se abre primero, cuál segunda… Si el espejo no entra en la
+// que toca, se abre la más chica donde entre. `tope`: cuánta hoja se puede usar.
+function pasadaDeCortes(orden, tamanos, criterio, tope, abiertas = 0, cuales = []) {
   const sueltos = [], puestas = [];
-  let hojas = 0, cortes = 0, hondas = 0, afuera = 0;
-  const abrir = () => sueltos.push({ w: W, h: H, hoja: hojas++, nivel: 0, corte: "" });
+  let hojas = 0, area = 0, cortes = 0, hondas = 0, afuera = 0;
+  const abrir = (p) => {
+    const sirve = (t) => area + t.area <= tope + 1e-6 && (!p || (p.w <= t.w && p.h <= t.h) || (p.h <= t.w && p.w <= t.h));
+    const toca = tamanos[cuales[hojas] || 0], t = sirve(toca) ? toca : tamanos.find(sirve);
+    if (!t) return false;
+    sueltos.push({ w: t.w, h: t.h, hoja: hojas++, nivel: 0, corte: "", t });
+    area += t.area;
+    return true;
+  };
   while (hojas < abiertas) abrir();
   for (const { p, giro, partir } of orden) {
     let donde = -1, nota = Infinity, w = 0, h = 0;
@@ -10058,10 +10174,9 @@ function pasadaDeCortes(orden, W, H, criterio, tope, abiertas = 0) {
     }
     if (donde < 0) {
       if (p.extra) continue;
-      if (hojas >= tope) { afuera++; continue; }
-      abrir();
+      if (!abrir(p)) { afuera++; continue; }
       donde = sueltos.length - 1;
-      const cabe = giro ? p.h <= W && p.w <= H : !(p.w <= W && p.h <= H);
+      const { w: W, h: H } = sueltos[donde], cabe = giro ? p.h <= W && p.w <= H : !(p.w <= W && p.h <= H);
       w = cabe ? p.h : p.w; h = cabe ? p.w : p.h;
     }
     const r = sueltos[donde];
@@ -10086,11 +10201,23 @@ function pasadaDeCortes(orden, W, H, criterio, tope, abiertas = 0) {
     if (nivel > 3) hondas += nivel - 3;
     puestas.push({ p, w, h, r, corte, otro, punta, resto });
   }
-  return { sueltos, puestas, hojas, cortes, hondas, afuera };
+  return { sueltos, puestas, hojas, area, cortes, hondas, afuera };
+}
+// Qué hojas se pueden juntar para cubrir esa superficie: [{ area, cuales }].
+function mezclasDeHojas(areas, hace) {
+  const salen = [];
+  const sumar = (area, cuales, desde) => {
+    for (let k = desde; k < areas.length; k++) {
+      const t = area + areas[k], van = [...cuales, k];
+      if (t >= hace - 1e-6) salen.push({ area: t, cuales: van }); else sumar(t, van, k);
+    }
+  };
+  sumar(0, [], 0);
+  return salen;
 }
 // La solución que ganó, dibujada: cada hoja se separa en tiras y cada tira en
 // sus espejos, lo que sobra siempre al final. Las medidas vuelven a centímetros.
-function dibujarHojas(sol, W, H, sep, rendir) {
+function dibujarHojas(sol, sep, rendir) {
   const usados = new Map(sol.puestas.map((u) => [u.r, u]));
   const abrirPedazo = (r) => {
     const u = usados.get(r);
@@ -10110,8 +10237,8 @@ function dibujarHojas(sol, W, H, sep, rendir) {
   const raices = new Map();
   sol.puestas.forEach((u) => { if (u.r.nivel === 0 && !u.r.corte) raices.set(u.r.hoja, u.r); });
   return [...raices.keys()].sort((a, b) => a - b).map((k) => {
-    const raiz = juntar(abrirPedazo(raices.get(k)));
-    const hoja = { piezas: [], recortes: [], cortes: [], tiras: [] };
+    const { t: { W, H } } = raices.get(k), raiz = juntar(abrirPedazo(raices.get(k)));
+    const hoja = { W, H, piezas: [], recortes: [], cortes: [], tiras: [] };
     const recortar = (x, y, s, tira) => {
       if (!s) return;
       const a = s.f.w * 10, b = s.f.h * 10, girado = s.f.w !== Math.ceil(s.f.m.ancho + sep);
@@ -10153,14 +10280,19 @@ function dibujarHojas(sol, W, H, sep, rendir) {
 // arma en su día.
 // «hojaDeMas»: en vez de acomodar lo de hoy, llena UNA hoja con adelantables.
 // «soloContar»: cuántas hojas hacen falta, sin dibujar. «vueltas»: cuánto prueba.
-function optimizarCortes(piezas, hojaAncho, hojaAlto, separacion = 0, medidasUtiles = [], adelantables = [], { hojaDeMas = false, soloContar = false, vueltas: cuantas = 1 } = {}) {
+// «otras»: más medidas de hoja, [{ ancho, alto }]. De cada una puede usar las que
+// quiera, mezcladas, y elige con las que se gasta menos.
+function optimizarCortes(piezas, hojaAncho, hojaAlto, separacion = 0, medidasUtiles = [], adelantables = [], { hojaDeMas = false, soloContar = false, vueltas: cuantas = 1, otras = [] } = {}) {
   const nada = { hojas: [], sinUbicar: [], aprovechado: null, recorteUtil: null, tirado: null };
   const anchoHoja = Number(hojaAncho) || 0, altoHoja = Number(hojaAlto) || 0, sep = Math.max(0, Number(separacion) || 0);
   if (anchoHoja <= 0 || altoHoja <= 0) return nada;
   // Todo en milímetros enteros, para que las cuentas den justas. Al final de
   // cada tira no hace falta dejar aire: por eso la hoja lleva uno de más.
-  const mm = (v) => Math.round(v * 10), W = mm(anchoHoja + sep), H = mm(altoHoja + sep);
-  const entra = (p) => (p.w <= W && p.h <= H) || (p.h <= W && p.w <= H);
+  const mm = (v) => Math.round(v * 10);
+  const tamanos = [{ ancho: anchoHoja, alto: altoHoja }, ...otras]
+    .map((t) => ({ W: t.ancho, H: t.alto, w: mm(t.ancho + sep), h: mm(t.alto + sep), area: t.ancho * t.alto })).sort((a, b) => a.area - b.area);
+  const varias = tamanos.length > 1;
+  const entra = (p) => tamanos.some((t) => (p.w <= t.w && p.h <= t.h) || (p.h <= t.w && p.w <= t.h));
   const preparar = (lista, extra) => (lista || [])
     .filter((q) => Number(q?.ancho) > 0 && Number(q?.alto) > 0)
     .map((q) => ({ ...q, ancho: Number(q.ancho), alto: Number(q.alto), ...(extra ? { adelantado: true } : {}) }))
@@ -10176,26 +10308,28 @@ function optimizarCortes(piezas, hojaAncho, hojaAlto, separacion = 0, medidasUti
   if (!base.length && !hojaDeMas) return { ...nada, sinUbicar };
   if (hojaDeMas && !extras.length) return nada;
 
-  const areaHoja = anchoHoja * altoHoja, rendir = rendidorDeSobrantes(medidasUtiles, sep);
-  const minimo = Math.ceil(base.reduce((t, p) => t + p.area, 0) / areaHoja - 1e-9);
+  const laChica = tamanos[0].area, rendir = rendidorDeSobrantes(medidasUtiles, sep);
   // Qué forma es mejor, de más a menos importante: que entren todos los de hoy,
-  // la menor cantidad de hojas y el menor sobrante. Un espejo adelantado es
-  // trabajo hecho; un recorte de medida que se vende vale un poco menos, porque
-  // es una apuesta. A igual vidrio, la que lleva menos cortes y menos vueltas.
+  // la menor cantidad de hojas (con varias medidas, la menor superficie) y el
+  // menor sobrante. Un espejo adelantado es trabajo hecho; un recorte de medida
+  // que se vende vale un poco menos, porque es una apuesta. A igual vidrio, la
+  // que lleva menos cortes y menos vueltas.
   const costo = (s) => {
-    let c = s.afuera * 1e9 + s.hojas * 1e7 + s.hojas * areaHoja + 70 * s.cortes + 150 * s.hondas;
+    let c = s.afuera * 1e9 + s.hojas * 1e7 + (hojaDeMas ? 0 : (s.area - s.hojas * laChica) * (1e7 / laChica)) + s.area + 70 * s.cortes + 150 * s.hondas;
     for (const u of s.puestas) c -= u.p.extra ? u.p.valor : u.p.area;
     for (const r of s.sueltos) { const x = rendir(r.w / 10, r.h / 10); if (x) c -= 0.7 * x.valor; }
     return c;
   };
-  const azar = azarFijo(), tres = (n) => Math.floor(azar() * n);
+  let azar = azarFijo();
+  const tres = (n) => Math.floor(azar() * n);
   const claves = [(p) => p.area, (p) => Math.max(p.w, p.h), (p) => Math.min(p.w, p.h), (p) => p.w + p.h];
   const alAzar = (lista, valor, ruido, fijo) => lista
     .map((p) => ({ o: fijo ? { p, ...fijo } : { p, giro: tres(2), partir: tres(4) }, v: valor(p) * (1 + ruido * (azar() - 0.5)) }))
     .sort((a, b) => b.v - a.v).map((x) => x.o);
-  const deCero = (i) => ({
+  const deCero = (i, cuales) => ({
     criterio: tres(4),
     orden: [...alAzar(base, claves[i % 4], i < 16 ? 0 : 0.2 + 0.9 * azar(), azar() < 0.5 ? { giro: tres(2), partir: tres(4) } : null), ...alAzar(extras, (p) => p.valor, 0.8, null)],
+    cuales,
   });
   const retocar = (m) => {
     const orden = m.orden.slice(), n = orden.length;
@@ -10206,27 +10340,52 @@ function optimizarCortes(piezas, hojaAncho, hojaAlto, separacion = 0, medidasUti
       else if (que < 0.8) orden[i] = { ...orden[i], partir: tres(4) };
       else orden[i] = { ...orden[i], giro: 1 - orden[i].giro };
     }
-    return { orden, criterio: azar() < 0.1 ? tres(4) : m.criterio };
+    return { orden, cuales: m.cuales, criterio: azar() < 0.1 ? tres(4) : m.criterio };
   };
   const vueltas = Math.round(cuantas * Math.min(7000, Math.max(1500, 140000 / (base.length + extras.length + 5))));
-  let mejor = null, tope = Infinity;
-  for (let i = 0; i < vueltas; i++) {
-    if (soloContar && mejor && !mejor.s.afuera && mejor.s.hojas <= minimo) break;
-    // Un tercio de las pruebas arranca de cero; el resto retoca la mejor.
-    const prueba = !mejor || i < vueltas * 0.3 || azar() < 0.05 ? deCero(i) : retocar(mejor);
-    const s = pasadaDeCortes(prueba.orden, W, H, prueba.criterio, tope, hojaDeMas ? 1 : 0), c = costo(s);
-    if (!mejor || c <= mejor.c) {
+  const mezclas = mezclasDeHojas(tamanos.map((t) => t.area), base.reduce((t, p) => t + p.area, 0)), minimo = Math.min(...mezclas.map((m) => m.area));
+  const buscar = (vueltas, cuales) => {
+    let mejor = null, tope = Infinity;
+    azar = azarFijo();
+    for (let i = 0; i < vueltas; i++) {
+      if (soloContar && mejor && !mejor.s.afuera && mejor.s.area <= minimo + 1e-6) break;
+      // Un tercio de las pruebas arranca de cero; el resto retoca la mejor.
+      const prueba = !mejor || i < vueltas * 0.3 || azar() < 0.05 ? deCero(i, cuales) : retocar(mejor);
+      const s = pasadaDeCortes(prueba.orden, tamanos, prueba.criterio, tope, hojaDeMas ? 1 : 0, prueba.cuales), c = costo(s);
+      if (!mejor || c <= mejor.c) {
+        mejor = { ...prueba, s, c };
+        if (!s.afuera) tope = Math.min(tope, s.area);
+      }
+    }
+    return mejor;
+  };
+  // Con varias medidas: primero cada una sola, y después las mezclas con las que
+  // se gastaría menos que con la mejor.
+  let mejor = buscar(vueltas, []);
+  for (let k = 1; k < tamanos.length; k++) { const otra = buscar(vueltas, Array(40).fill(k)); if (otra.c < mejor.c) mejor = otra; }
+  if (varias && !hojaDeMas) {
+    let faltan = mezclas.filter((m) => m.area < mejor.s.area - 1);
+    for (let i = 0; i < 4 * vueltas && faltan.length; i++) {
+      const cuales = faltan[tres(faltan.length)].cuales.map((k) => [azar(), k]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+      const prueba = i % 3 ? { ...retocar(mejor), cuales } : deCero(i, cuales);
+      const s = pasadaDeCortes(prueba.orden, tamanos, prueba.criterio, mejor.s.area, 0, cuales), c = costo(s);
+      if (c >= mejor.c) continue;
       mejor = { ...prueba, s, c };
-      if (!s.afuera) tope = Math.min(tope, s.hojas);
+      faltan = faltan.filter((m) => m.area < s.area - 1);
+    }
+    // Ya se sabe con qué hojas: falta acomodar mejor lo que sobra.
+    for (let i = 0; i < vueltas && !soloContar; i++) {
+      const prueba = retocar(mejor), s = pasadaDeCortes(prueba.orden, tamanos, prueba.criterio, mejor.s.area, 0, prueba.cuales), c = costo(s);
+      if (c <= mejor.c) mejor = { ...prueba, s, c };
     }
   }
-  if (soloContar) return { ...nada, sinUbicar, cantidad: mejor.s.hojas };
+  if (soloContar) return { ...nada, sinUbicar, cantidad: mejor.s.hojas, superficie: mejor.s.area };
 
-  const hojas = dibujarHojas(mejor.s, W, H, sep, rendir);
+  const hojas = dibujarHojas(mejor.s, sep, rendir);
   const uno = (v) => Math.round(v * 10) / 10;
   const area = (lista) => lista.reduce((t, p) => t + p.anchoReal * p.altoReal, 0);
   const cuentas = (lista) => {
-    const total = areaHoja * lista.length || 1;
+    const total = lista.reduce((t, h) => t + h.W * h.H, 0) || 1;
     const aprovechado = uno((lista.reduce((t, h) => t + area(h.piezas), 0) / total) * 100);
     const recorteUtil = uno((lista.reduce((t, h) => t + area(h.recortes), 0) / total) * 100);
     return { aprovechado, recorteUtil, tirado: uno(100 - aprovechado - recorteUtil) };
@@ -10465,7 +10624,8 @@ function repartoParejo(total, porDia, dias) {
 // El plan de UNA lista: "simples", "esm_cortar" o "esm_armar".
 // trabas: los días trabados de esta lista (fecha → ids); por defecto, los
 // guardados. Ver «LISTAS TRABADAS».
-function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLista(listaId)) {
+function planTaller(todos, hoyIso, listaId = "simples", trabas = trabasDeLaLista(listaId)) {
+  const pedidos = (todos || []).filter((p) => !listoDesdeVentas(p));
   const primero = primerDiaTaller(hoyIso);
   // Ver diaDeLaLista: en una lista sin cupo solo cuenta el día puesto a mano.
   const diaDe = diaDeLaLista(listaId);
@@ -10651,7 +10811,7 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
   // hubiera tenido. Lo que se pone a mano entra igual. Si es una lista trabada
   // y en todo el día nadie abrió Fábrica (que les anota el día), se ve entera.
   const hoyCompleta = !listaSinTope(listaId) && yaCerroElTaller(hoyIso)
-    && (!trabas.has(hoyIso) || (pedidos || []).some((p) => p?.diaPlan === hoyIso));
+    && (!trabas.has(hoyIso) || (todos || []).some((p) => p?.diaPlan === hoyIso));
 
   const dias = [];
   let fecha = primero;
@@ -11715,18 +11875,65 @@ function TableroPendientes({ pedidos, reclamos, stockMateriales, session, onIrAS
 // grupo de 3 registros donde uno tiene cant=2 muestra "3 espejos" en vez de 4.
 function totalUnidades(lista) { return (lista || []).reduce((total, p) => total + (Number(p?.cant) || 1), 0); }
 
-function resumenPasoPedido(pedido) {
-  const conEnvio = esPedidoConEnvio(pedido);
-  const total = conEnvio ? 5 : 4;
-  if (pedido?.estado === "Cancelado") return { numero: 0, total, label: "Cancelado" };
-  if (pedido?.estado === "Entregado") return { numero: total, total, label: "Entregado" };
-  if (pedido?.estado === "Despachado") return { numero: total, total, label: "Despachado" };
-  if (!pedidoFueVerificado(pedido)) return { numero: 1, total, label: "Verificar pedido" };
-  if (!pedidoEstaListo(pedido)) return { numero: 2, total, label: proximoControlTaller(pedido) };
-  if (!pedido?.clienteAvisado || (conEnvio && !pedido?.envioConfirmado)) {
-    return { numero: 3, total, label: conEnvio ? "Confirmar cliente y envío" : "Coordinar retiro" };
+// En qué anda un pedido, para leerlo en la tarjeta cerrada (Facundo, 28/12/2026:
+// «que en las tarjetas de los pedidos nos avise si está verificado y el paso en
+// el que se encuentre, para no tener que clickear 2 veces el pedido»).
+// Con varios espejos manda el más atrasado. Devuelve { aviso } si falta
+// verificar; si no, lo último que se hizo y lo que falta: { hecho, falta, resto,
+// listos }. `resto` es la parte que no entra en el celular.
+function enQueAnda(espejos) {
+  const vivos = (espejos || []).filter((p) => p.estado !== "Cancelado");
+  if (!vivos.length) return { hecho: "Cancelado", cerrado: true };
+  const total = totalUnidades(vivos);
+  const sinVerificar = vivos.filter((p) => !pedidoFueVerificado(p));
+  if (sinVerificar.length) return { aviso: sinVerificar.length === vivos.length ? "Sin verificar" : `Sin verificar ${totalUnidades(sinVerificar)} de ${total}` };
+  const sinEntregar = vivos.filter((p) => p.estado !== "Entregado" && p.estado !== "Despachado");
+  if (!sinEntregar.length) return { hecho: vivos.some((p) => p.estado === "Despachado") ? "Despachado" : "Entregado", cerrado: true };
+  const haciendo = sinEntregar.filter((p) => !pedidoEstaListo(p));
+  if (!haciendo.length) {
+    const listo = { hecho: "Listo", listo: true };
+    if (sinEntregar.some((p) => !p.clienteAvisado)) return { ...listo, falta: "falta avisar", resto: " al cliente" };
+    if (sinEntregar.some((p) => esPedidoConEnvio(p) && !p.envioConfirmado)) return { ...listo, falta: "falta confirmar", resto: " el envío" };
+    return { ...listo, falta: sinEntregar.every((p) => p.metodo === "Interior") ? "falta despachar" : sinEntregar.some(esPedidoConEnvio) ? "falta entregar" : "falta retirar" };
   }
-  return { numero: total, total, label: "Confirmar entrega" };
+  const listos = total - totalUnidades(haciendo);
+  // Todos simples y a distinta altura: cuántos van.
+  if (!listos && total > 1 && haciendo.every((p) => pedidoProcesoTaller(p) === "simples")) {
+    const pasos = haciendo.flatMap((p) => espejosDelPedido(p).map((e) => e.pasos)), menos = Math.min(...pasos);
+    const van = pasos.filter((n) => n > menos).length;
+    if (van) return { hecho: `${van} de ${total} ${["cortados", "armados", "embalados"][menos]}` };
+  }
+  const masAtras = haciendo.map(faltaDelEspejo).reduce((a, b) => (b.faltan > a.faltan ? b : a));
+  return { ...masAtras, listos: listos ? `${listos} de ${total} listos` : "" };
+}
+function faltaDelEspejo(p) {
+  const pasos = pasosVisualesFabrica(p), faltan = pasos.filter((x) => !x.done).length, sigue = pasos.find((x) => !x.done)?.id;
+  const [hecho, falta, resto = ""] = biseladoPrearmado(p) && /bisel/.test(sigue) ? ["", "falta armar"] : {
+    cortado: ["", "falta cortar"],
+    mandar_grabar: ["Cortado", "falta grabar"],
+    en_grabado: ["En el grabador", ""],
+    pedir_biselado: ["", "falta pedir", " el biselado"],
+    en_biseladora: ["En la biseladora", ""],
+    armado: [{ esmerilados: "Grabado", biselados: "Biselado" }[pedidoProcesoTaller(p)] || "Cortado", "falta armar"],
+    embalado: ["Armado", esperaMadera(p) ? "falta madera" : "falta embalar"],
+  }[sigue] || ["Armado", ""];
+  return { hecho, falta, resto, faltan };
+}
+// «✓ Verificado · Cortado · falta armar». En el celular, donde no entra todo,
+// «Verificado» se ve mientras sea lo último que se hizo.
+function LineaDelPedido({ espejos }) {
+  const a = enQueAnda(espejos);
+  if (a.aviso) return <b className="dg-anda-aviso">{a.aviso}</b>;
+  if (a.cerrado) return <>{a.hecho}</>;
+  return (
+    <span className={`dg-anda ${a.listo ? "dg-anda-listo" : ""}`}>
+      <Check size={15} />
+      {!a.listo && <b className={`dg-anda-verificado ${a.hecho ? "dg-anda-pc" : ""}`}>Verificado</b>}
+      {a.hecho && <b className="dg-anda-hecho">{a.listo ? <><span className="dg-anda-pc">Pedido listo</span><span className="dg-anda-cel">Listo</span></> : a.hecho}</b>}
+      {a.falta && !(a.hecho && a.listos) && <span className={a.listos ? "dg-anda-pc" : ""}>{a.falta}{a.resto && <span className="dg-anda-pc">{a.resto}</span>}</span>}
+      {a.listos && <b className="dg-anda-listos">{a.listos}</b>}
+    </span>
+  );
 }
 
 function FichaEspejoPaso({ pedido }) {
@@ -13282,11 +13489,7 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
           const metodoLabel = metodos.length === 1 ? metodos[0] : "Entrega mixta";
           const fecha = fechaDeLaTarjeta(espejos);
           const medidas = [...new Set(espejos.map((e) => medidaEspejo(e, { cm: false })).filter(Boolean))];
-          const pasos = espejos.map(resumenPasoPedido);
-          const paso = pasos.reduce((anterior, actual) => {
-            if (!anterior) return actual;
-            return (actual.numero / actual.total) < (anterior.numero / anterior.total) ? actual : anterior;
-          }, null);
+
           const todosFacturados = espejos.every(pedidoFacturadoOEfectivo);
           return (
             <details
@@ -13298,11 +13501,7 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
                     nombre, los espejos, cómo se entrega y para cuándo. */}
                 <span className="dg-order-compact-item dg-order-compact-client">
                   <strong>{p.cliente || "Sin nombre"}<EtiquetaPrioridad pedido={p} /></strong>
-                  <span className="dg-order-compact-step">
-                    <i>#{p.orden}</i> {grupoCompletamenteListo
-                      ? <b className="dg-order-ready-label">✓ Pedido listo</b>
-                      : <>{paso?.label}{grupoTieneListos && <b className="dg-order-ready-label"> · ✓ {cantidadListos} de {cantidadEspejos} listos</b>}</>}
-                  </span>
+                  <span className="dg-order-compact-step"><i>#{p.orden}</i> <LineaDelPedido espejos={espejos} /></span>
                 </span>
                 <span className="dg-order-compact-item dg-order-compact-measure">
                   <strong>{cantidadEspejos === 1 ? medidaEspejo(p) : `${cantidadEspejos} espejos`}</strong>
@@ -13410,6 +13609,7 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
                   {espejos.map((espejo, index) => {
                     const espejoSaldo = Math.max(0, pedidoSaldo(espejo));
                     const espejoStage = ESTADO_STAGE[espejo.estado] || { stage: espejo.estado, color: "var(--dg-text-dim)" };
+                    const anda = enQueAnda([espejo]);
                     const funciones = funcionesPedido(espejo, true);
                     return (
                       <details className="dg-order-mirror" key={espejo.id}>
@@ -13419,7 +13619,7 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
                             <strong>{medidaEspejo(espejo)}</strong>
                             <small>{espejo.forma} · {espejo.tipo || "Simple"}</small>
                           </span>
-                          <span className="dg-order-mirror-state" style={{ "--mirror-color": espejoStage.color }}>{espejoStage.stage}</span>
+                          <span className="dg-order-mirror-state" style={{ "--mirror-color": espejoStage.color }}>{anda.aviso || [anda.hecho || "Verificado", anda.falta && anda.falta + (anda.resto || "")].filter(Boolean).join(" · ")}</span>
                           <span className={`dg-order-mirror-balance ${espejoSaldo > 0 ? "dg-order-balance-pending" : "dg-order-balance-paid"}`}>{espejoSaldo > 0 ? money(espejoSaldo) : "Saldado"}</span>
                           <ChevronRight size={16} />
                         </summary>
@@ -20168,10 +20368,50 @@ function leerHojaCruda() {
   try {
     const g = JSON.parse(localStorage.getItem("dg_hoja_corte") || "null");
     if (g && Number(g.ancho) > 0 && Number(g.alto) > 0) {
-      return { ancho: Number(g.ancho), alto: Number(g.alto), sep: Math.max(0, Number(g.sep) || 0) };
+      return { ancho: Number(g.ancho), alto: Number(g.alto), sep: Math.max(0, Number(g.sep) || 0), ...(Array.isArray(g.medidas) ? { medidas: g.medidas } : {}) };
     }
   } catch (e) {}
   return HOJA_POR_DEFECTO;
+}
+// Las medidas de hoja que cargaron (28/12/2026, Facundo: «agregá la opción de
+// cargar varias medidas de hojas»). `no`: está destildada, hoy no tienen de esa.
+// En `ancho` y `alto` queda siempre la primera que está en uso.
+function medidasDeHoja({ ancho, alto, medidas }) {
+  const lista = (Array.isArray(medidas) ? medidas : []).filter((m) => m?.ancho > 0 && m?.alto > 0);
+  const k = lista.findIndex((m) => !m.no);
+  if (k < 0) return [{ ancho, alto }, ...lista];
+  // Un teléfono sin actualizar cambia solo el ancho y el alto: vale ese cambio.
+  return lista[k].ancho === ancho && lista[k].alto === alto ? lista : lista.map((m, i) => (i === k ? { ancho, alto } : m));
+}
+function conEstasMedidas({ medidas, ...hoja }, lista) {
+  // Alguna tiene que quedar en uso.
+  const van = lista.some((m) => !m.no) ? lista : lista.map((m, i) => (i ? m : { ancho: m.ancho, alto: m.alto }));
+  const { ancho, alto } = van.find((m) => !m.no);
+  return { ...hoja, ancho, alto, ...(van.length > 1 ? { medidas: van } : {}) };
+}
+const mismaHoja = (a, b) => (a.ancho === b.ancho && a.alto === b.alto) || (a.ancho === b.alto && a.alto === b.ancho);
+const hojasEnUso = (hoja) => medidasDeHoja(hoja).filter((m) => !m.no).filter((m, i, l) => l.findIndex((x) => mismaHoja(x, m)) === i);
+const firmaDeHojas = (hoja) => hojasEnUso(hoja).map((m) => `${m.ancho}×${m.alto}`).sort().join("|");
+const entraEnAlguna = (q, hoja) => hojasEnUso(hoja).some((m) => (q.ancho <= m.ancho && q.alto <= m.alto) || (q.alto <= m.ancho && q.ancho <= m.alto));
+function cortarCon(hoja, piezas, medidas, adelantables, forma) {
+  const [una, ...otras] = hojasEnUso(hoja);
+  return optimizarCortes(piezas, una.ancho, una.alto, hoja.sep, medidas, adelantables, { ...forma, otras });
+}
+// Una hoja recién dibujada, para guardar. `con`: entre qué medidas se eligió, si
+// había varias; si después cambian, hay que elegir de nuevo.
+function hojaDibujada(h, numero, hoja) {
+  return { ...h, numero, sep: hoja.sep, ...(hojasEnUso(hoja).length > 1 ? { con: firmaDeHojas(hoja) } : {}) };
+}
+const medidaDeLaHoja = (h) => `${conComa(h.W)} × ${conComa(h.H)}`;
+// Cuántas hojas y, si hay de varias medidas, cuáles hay que traer: «3 hojas: 2 de
+// 321 × 225 y 1 de 250 × 180».
+function textoDeHojas(hojas, conMedida) {
+  const cuantas = `${hojas.length} hoja${hojas.length === 1 ? "" : "s"}`, m = new Map();
+  if (!conMedida || !hojas.length) return cuantas;
+  [...hojas].sort((a, b) => b.W * b.H - a.W * a.H).forEach((h) => m.set(medidaDeLaHoja(h), (m.get(medidaDeLaHoja(h)) || 0) + 1));
+  if (m.size === 1) return `${cuantas} de ${[...m.keys()][0]}`;
+  const partes = [...m].map(([medida, n]) => `${n} de ${medida}`), ultima = partes.pop();
+  return `${cuantas}: ${partes.join(", ")} y ${ultima}`;
 }
 const conComa = (n) => String(n).replace(".", ",");
 // Un circular se corta de un cuadrado de su diámetro.
@@ -20227,13 +20467,15 @@ function pareceMilimetros(p) {
 }
 
 // Qué pasó con un espejo del dibujo: «cortado», «anulado» (el pedido ya no va,
-// o le cambiaron la medida o la cantidad) o "" si falta cortarlo.
+// Ventas lo dio por listo sin cortarlo, o le cambiaron la medida o la cantidad)
+// o "" si falta cortarlo.
 function estadoDeCorte(z, porId) {
   const p = porId.get(z.id), e = p && espejosDelPedido(p)[z.i];
-  if (e?.pasos > 0) return "cortado";
+  const deVentas = listoDesdeVentas(p);
+  if (e?.pasos > 0 && (!deVentas || diasDeCadaPaso(e, p)[0])) return "cortado";
   const [a, b] = medidaDeCorte(p);
   const misma = (z.anchoReal === a && z.altoReal === b) || (z.anchoReal === b && z.altoReal === a);
-  return e && vaAlTaller(p) && misma ? "" : "anulado";
+  return e && !deVentas && vaAlTaller(p) && misma ? "" : "anulado";
 }
 const contarPorPedido = (piezas) => piezas.reduce((m, z) => m.set(z.id, (m.get(z.id) || 0) + 1), new Map());
 // La lista sin los espejos que ya están puestos en alguna hoja.
@@ -20243,7 +20485,7 @@ function sinEstos(lista, puestos) {
 }
 // Una hoja más, llena con espejos de los días que siguen.
 function hojaParaAdelantar(proximos, hoja, medidas) {
-  return optimizarCortes([], hoja.ancho, hoja.alto, hoja.sep, medidas, proximos, { hojaDeMas: true }).hojas.map((h) => ({ ...h, deMas: true }));
+  return cortarCon(hoja, [], medidas, proximos, { hojaDeMas: true }).hojas.map((h) => ({ ...h, deMas: true }));
 }
 // Una hoja con algo cortado, o ya impresa, no se toca más.
 const hojaEmpezada = (h, porId) => !!h.impresa || h.piezas.some((z) => estadoDeCorte(z, porId) === "cortado");
@@ -20252,11 +20494,10 @@ const hojaEmpezada = (h, porId) => !!h.impresa || h.piezas.some((z) => estadoDeC
 // alguno o cambiaron la hoja, se rehacen únicamente las hojas sin empezar: las
 // otras quedan como están y con su número.
 function cortesAlDia(previo, { piezas, proximos, porId, hoja, medidas, rehacer }) {
-  const { ancho: W, alto: H, sep } = hoja;
   const va = (z) => estadoDeCorte(z, porId), empezada = (h) => hojaEmpezada(h, porId);
   const fijas = (previo?.hojas || []).filter(empezada), libres = (previo?.hojas || []).filter((h) => !empezada(h));
   const porCortar = (hojas) => hojas.flatMap((h) => h.piezas).filter((z) => !va(z));
-  const deHoy = piezas.filter((q) => (q.ancho <= W && q.alto <= H) || (q.alto <= W && q.ancho <= H));
+  const deHoy = piezas.filter((q) => entraEnAlguna(q, hoja)), firma = firmaDeHojas(hoja);
   if (previo && !rehacer) {
     // Se compara cuántos van de cada pedido, no cuáles: en uno dividido en
     // días, al marcar uno se corre cuál es de cada día.
@@ -20265,14 +20506,14 @@ function cortesAlDia(previo, { piezas, proximos, porId, hoja, medidas, rehacer }
     const nuevos = descontar(descontar(deHoy, enFijas), enLibres);
     descontar(descontar(proximos, enFijas), enLibres);
     if (!nuevos.length && [...enLibres.values()].every((n) => !n)
-      && libres.every((h) => h.W === W && h.H === H && h.sep === sep && h.piezas.every((z) => va(z) !== "anulado"))) return previo;
+      && libres.every((h) => (h.con || `${h.W}×${h.H}`) === firma && h.sep === hoja.sep && h.piezas.every((z) => va(z) !== "anulado"))) return previo;
   }
   const otros = sinEstos(proximos, porCortar(fijas));
-  const nuevas = optimizarCortes(sinEstos(deHoy, porCortar(fijas)), W, H, sep, medidas, otros).hojas;
+  const nuevas = cortarCon(hoja, sinEstos(deHoy, porCortar(fijas)), medidas, otros).hojas;
   if (libres.some((h) => h.deMas)) nuevas.push(...hojaParaAdelantar(sinEstos(otros, porCortar(nuevas)), hoja, medidas));
   const numeros = new Set(fijas.map((h) => h.numero));
   let n = 0;
-  return { hojas: [...fijas, ...nuevas.map((h) => { do n++; while (numeros.has(n)); return { ...h, numero: n, W, H, sep }; })] };
+  return { hojas: [...fijas, ...nuevas.map((h) => { do n++; while (numeros.has(n)); return hojaDibujada(h, n, hoja); })] };
 }
 // Lo guardado vale por el día. El de la semana, si es el que están usando,
 // sigue hasta el sábado: lo que imprimieron el lunes tiene que servir el martes.
@@ -20284,27 +20525,34 @@ function cortesVigentes(dato, { fecha, sabado }) {
 // semana junta. La app lo calcula y lo muestra; deciden ellos.
 function ideasDeCorte({ cortes, piezas, proximos, porId, lista, hoja, medidas }) {
   const [deMas] = cortes.hojas.some((h) => h.deMas) ? [] : hojaParaAdelantar(sinEstos(proximos, cortes.hojas.flatMap((h) => h.piezas)), hoja, medidas);
-  const ideas = { deMas: deMas?.piezas.length >= 3 ? deMas : null, sueltas: 0, juntas: 0 };
+  const ideas = { deMas: deMas?.piezas.length >= 3 ? deMas : null, sueltas: 0, juntas: 0, ahorro: 0 };
   const semana = [...piezas, ...proximos.filter((q) => q.dia <= lista.sabado)].map((q) => ({ ...q, dia: q.dia > lista.fecha ? q.dia : lista.fecha }));
   const dias = [...new Set(semana.map((q) => q.dia))].sort();
   if (dias.length < 2 || cortes.hojas.some((h) => hojaEmpezada(h, porId))) return ideas;
-  const cortar = (van, otros, forma) => optimizarCortes(van, hoja.ancho, hoja.alto, hoja.sep, medidas, otros, forma);
+  const cortar = (van, otros, forma) => cortarCon(hoja, van, medidas, otros, forma);
   // Día por día, con cada día llenando lo que le sobra con los que siguen.
   const diaPorDia = (vueltas) => {
-    let quedan = semana, hojas = 0;
+    let quedan = semana, area = 0, hojas = 0;
     dias.forEach((dia) => {
       const resto = quedan.filter((q) => q.dia !== dia), r = cortar(quedan.filter((q) => q.dia === dia), resto, { vueltas });
       hojas += r.hojas.length;
+      area += r.hojas.reduce((t, h) => t + h.W * h.H, 0);
       quedan = sinEstos(resto, r.hojas.flatMap((h) => h.piezas));
     });
-    return hojas;
+    return { hojas, area };
   };
-  ideas.juntas = cortar(semana, [], { soloContar: true }).cantidad || 0;
+  const { cantidad = 0, superficie = 0 } = cortar(semana, [], { soloContar: true });
   // Son muchos espejos de golpe: se lo dice solo si de ninguna de las tres
-  // formas que prueba se llega con las mismas hojas yendo día por día.
-  ideas.sueltas = Infinity;
-  for (const vueltas of [0.3, 0.6, 1]) if (ideas.sueltas > ideas.juntas) ideas.sueltas = Math.min(ideas.sueltas, diaPorDia(vueltas));
-  return ideas;
+  // formas que prueba se llega con las mismas hojas yendo día por día (con
+  // varias medidas, si no ahorra por lo menos media hoja de las chicas).
+  const media = Math.min(...hojasEnUso(hoja).map((m) => m.ancho * m.alto)) / 2;
+  let mejor = { hojas: Infinity, area: Infinity };
+  for (const vueltas of [0.3, 0.6, 1]) {
+    if (mejor.area - superficie < media) break;
+    const r = diaPorDia(vueltas);
+    if (r.area < mejor.area) mejor = r;
+  }
+  return { ...ideas, juntas: cantidad, sueltas: mejor.hojas, ahorro: mejor.area - superficie < media ? 0 : mejor.area - superficie };
 }
 
 // Lo que comparten todos los teléfonos: la medida de la hoja, si van los
@@ -20514,15 +20762,60 @@ function diaCortito(iso) {
   return (DIAS_TALLER[new Date(y, m - 1, d).getDay()] || "").slice(0, 3).toLowerCase() + " " + d + "/" + m;
 }
 // Escribir la medida no rehace los cortes con cada tecla: recién al terminar.
-function MedidaDeHoja({ valor, onCambiar, minimo = 1, disabled, etiqueta }) {
+function MedidaDeHoja({ valor, onCambiar, minimo = 1, disabled, etiqueta, foco }) {
   const [texto, setTexto] = useState(null);
   const listo = () => {
     const n = Number(String(texto).replace(",", "."));
     if (texto !== null && texto.trim() !== "" && n >= minimo && n !== valor) onCambiar(n);
     setTexto(null);
   };
-  return <input type="text" inputMode="decimal" disabled={disabled} value={texto ?? conComa(valor)} aria-label={etiqueta}
+  return <input type="text" inputMode="decimal" autoFocus={foco} disabled={disabled} value={texto ?? conComa(valor)} aria-label={etiqueta}
     onChange={(e) => setTexto(e.target.value)} onFocus={(e) => e.target.select()} onBlur={listo} onKeyDown={(e) => e.key === "Enter" && e.target.blur()} />;
+}
+// Las medidas de hoja que hay. Con más de una, la app elige cuál usar para cada
+// parte; la que hoy no tienen se destilda y queda anotada para otro día.
+function HojasQueHay({ hoja, disabled, onCambiar }) {
+  const [nueva, setNueva] = useState(null); // la que están escribiendo
+  const lista = medidasDeHoja(hoja), varias = lista.length > 1, enUso = lista.filter((m) => !m.no).length;
+  const con = (i, cambio) => onCambiar(conEstasMedidas(hoja, lista.map((m, k) => (k === i ? { ...m, ...cambio } : m))));
+  const escribir = (cambio) => {
+    const m = { ...nueva, ...cambio };
+    if (!(m.ancho > 0 && m.alto > 0)) { setNueva(m); return; }
+    setNueva(null);
+    const ya = lista.findIndex((x) => mismaHoja(x, m));
+    if (ya < 0) onCambiar(conEstasMedidas(hoja, [...lista, m])); else if (lista[ya].no) con(ya, { no: undefined });
+  };
+  const medida = (m, al, foco) => (
+    <>
+      <MedidaDeHoja disabled={disabled} valor={m.ancho || ""} onCambiar={(ancho) => al({ ancho })} etiqueta="Largo de la hoja en cm" foco={foco} />
+      <i>×</i>
+      <MedidaDeHoja disabled={disabled} valor={m.alto || ""} onCambiar={(alto) => al({ alto })} etiqueta="Ancho de la hoja en cm" />
+    </>
+  );
+  return (
+    <div className={`dg-corte-hoja ${varias || nueva ? "dg-corte-hoja-varias" : ""}`}>
+      <span><Ruler size={13} /> {varias || nueva ? "Hojas, en cm" : "Hoja"}</span>
+      <div className={`dg-corte-hojas ${varias || nueva ? "dg-corte-hojas-varias" : ""}`}>
+        {lista.map((m, i) => (
+          <div key={i} className={`dg-corte-medidas ${m.no ? "dg-corte-medidas-no" : ""}`}>
+            {varias && <button type="button" role="checkbox" aria-checked={!m.no} aria-label={`Usar la de ${conComa(m.ancho)} × ${conComa(m.alto)}`} className="dg-corte-tilde" disabled={disabled || (!m.no && enUso < 2)} onClick={() => con(i, { no: m.no ? undefined : true })}>{!m.no && <Check size={16} />}</button>}
+            {medida(m, (cambio) => con(i, cambio))}
+            {varias ? <button type="button" className="dg-corte-quitar" aria-label={`Borrar la de ${conComa(m.ancho)} × ${conComa(m.alto)}`} disabled={disabled} onClick={() => onCambiar(conEstasMedidas(hoja, lista.filter((_, k) => k !== i)))}><X size={15} /></button>
+              : !nueva && <small>cm</small>}
+          </div>
+        ))}
+        {nueva ? (
+          <div className="dg-corte-medidas">
+            <span className="dg-corte-tilde" aria-hidden="true" />
+            {medida(nueva, escribir, true)}
+            <button type="button" className="dg-corte-quitar" aria-label="No agregarla" onClick={() => setNueva(null)}><X size={15} /></button>
+          </div>
+        ) : (
+          <button type="button" className="dg-btn-ghost dg-corte-otra" disabled={disabled} onClick={() => setNueva({})} aria-label="Agregar otra medida de hoja"><Plus size={15} /> <span>Otra medida</span></button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function OptimizadorCortePanel({ pedidos, onChange, session, onRegistrar, ordenFabrica, trabasTaller, canEdit }) {
@@ -20569,8 +20862,7 @@ function OptimizadorCortePanel({ pedidos, onChange, session, onRegistrar, ordenF
 
   // Lo que cambian a mano rehace todo lo que no esté cortado, aunque lo hayan impreso.
   const cambiar = (cambio) => guardar({ ...base, ...cambio, dia: soltar(base.dia), semana: soltar(base.semana) }, true);
-  const cambiarHoja = (cambio) => {
-    const nueva = { ...hoja, ...cambio };
+  const cambiarHoja = (nueva) => {
     try { localStorage.setItem("dg_hoja_corte", JSON.stringify(nueva)); } catch (e) {}
     cambiar({ hoja: nueva });
   };
@@ -20599,23 +20891,15 @@ function OptimizadorCortePanel({ pedidos, onChange, session, onRegistrar, ordenF
         if (cortes !== propio || base.enUso !== alcance || base[alcance === "dia" ? "semana" : "dia"]) usarEste(cortes.hojas);
         marcarDesdeCasilla(pedidos, f, paraAnotar);
       }}
-      onDeshacer={(f) => !toqueRepetido(`${f.clave}|${f.indices}`) && desmarcarUltimoPaso(pedidos, f.clave, paraAnotar)} />;
+      onDeshacer={(f) => !toqueRepetido(`${f.clave}|${f.indices}`) && desmarcarDesdeCasilla(pedidos, f, paraAnotar)} />;
   };
   const barra = (
     <div className="dg-corte-barra">
-      <div className="dg-corte-hoja">
-        <span><Ruler size={13} /> Hoja</span>
-        <div className="dg-corte-medidas">
-          <MedidaDeHoja disabled={dato === undefined} valor={hoja.ancho} onCambiar={(ancho) => cambiarHoja({ ancho })} etiqueta="Largo de la hoja en cm" />
-          <i>×</i>
-          <MedidaDeHoja disabled={dato === undefined} valor={hoja.alto} onCambiar={(alto) => cambiarHoja({ alto })} etiqueta="Ancho de la hoja en cm" />
-          <small>cm</small>
-        </div>
-      </div>
+      <HojasQueHay hoja={hoja} disabled={dato === undefined} onCambiar={cambiarHoja} />
       <div className="dg-corte-hoja">
         <span>Entre cortes</span>
         <div className="dg-corte-medidas">
-          <MedidaDeHoja disabled={dato === undefined} valor={hoja.sep} minimo={0} onCambiar={(sep) => cambiarHoja({ sep })} etiqueta="Separación entre cortes en cm" />
+          <MedidaDeHoja disabled={dato === undefined} valor={hoja.sep} minimo={0} onCambiar={(sep) => cambiarHoja({ ...hoja, sep })} etiqueta="Separación entre cortes en cm" />
           <small>cm</small>
         </div>
       </div>
@@ -20635,7 +20919,8 @@ function OptimizadorCortePanel({ pedidos, onChange, session, onRegistrar, ordenF
   const atrasados = conAtrasados ? lista.atrasados : sinEstos(lista.atrasados, todas);
   const superficie = hojas.reduce((s, h) => s + h.W * h.H, 0) || 1;
   const parte = (campo) => Math.round(hojas.reduce((s, h) => s + h[campo] * h.W * h.H, 0) / superficie);
-  const noEntran = [...new Map(piezas.filter((q) => !((q.ancho <= hoja.ancho && q.alto <= hoja.alto) || (q.alto <= hoja.ancho && q.ancho <= hoja.alto))).map((q) => [q.id, q])).values()];
+  const noEntran = [...new Map(piezas.filter((q) => !entraEnAlguna(q, hoja)).map((q) => [q.id, q])).values()];
+  const conMedida = medidasDeHoja(hoja).length > 1 || new Set(hojas.map(medidaDeLaHoja)).size > 1;
   const espejos = (n) => `${n} espejo${n === 1 ? "" : "s"}`, enHojas = (n) => `${n} hoja${n === 1 ? "" : "s"}`;
   const deLosDias = (h) => [...new Set(h.piezas.map((z) => z.dia).filter(Boolean))].sort().map(diaCortito).join(", ");
   return (
@@ -20664,7 +20949,7 @@ function OptimizadorCortePanel({ pedidos, onChange, session, onRegistrar, ordenF
         <div className="dg-corte-aviso">
           <AlertTriangle size={15} />
           <div>
-            {noEntran.length > 0 && <p><strong>No {noEntran.length === 1 ? "entra" : "entran"} en la hoja:</strong> {noEntran.map((q) => `${q.etiqueta} (${conComa(q.ancho)} × ${conComa(q.alto)})`).join(", ")}{noEntran.some(pareceMilimetros) ? ". Revisá la medida: parece estar en milímetros." : ""}</p>}
+            {noEntran.length > 0 && <p><strong>No {noEntran.length === 1 ? "entra" : "entran"} en {hojasEnUso(hoja).length > 1 ? "ninguna" : "la"} hoja:</strong> {noEntran.map((q) => `${q.etiqueta} (${conComa(q.ancho)} × ${conComa(q.alto)})`).join(", ")}{noEntran.some(pareceMilimetros) ? ". Revisá la medida: parece estar en milímetros." : ""}</p>}
             {lista.sinMedida.length > 0 && <p><strong>Sin medida:</strong> {lista.sinMedida.map((p) => "#" + (p.orden || "?")).join(", ")}</p>}
           </div>
         </div>
@@ -20673,13 +20958,13 @@ function OptimizadorCortePanel({ pedidos, onChange, session, onRegistrar, ordenF
         <>
           <div className="dg-corte-grupos">
             {grupos.map((g) => <span key={g.id} className={`dg-corte-chip dg-corte-${g.id}`}><b>{g.n}</b> {g.nombre}</span>)}
-            <span className="dg-corte-numeros"><b>{enHojas(hojas.length)}</b> · {parte("aprovechado")}% a pedidos{parte("recorteUtil") > 0 ? ` · ${parte("recorteUtil")}% para guardar` : ""} · {100 - parte("aprovechado") - parte("recorteUtil")}% se tira</span>
+            <span className="dg-corte-numeros"><b>{textoDeHojas(hojas, conMedida)}</b> · {parte("aprovechado")}% a pedidos{parte("recorteUtil") > 0 ? ` · ${parte("recorteUtil")}% para guardar` : ""} · {100 - parte("aprovechado") - parte("recorteUtil")}% se tira</span>
           </div>
           <div className="dg-hojas">
             {hojas.map((h) => (
               <article key={h.numero} className="dg-hoja">
-                <header className="dg-hoja-top">
-                  <h3>Hoja {h.numero}</h3><span>{comoArrancar(h)}</span>
+                <header className={`dg-hoja-top ${conMedida ? "dg-hoja-top-medida" : ""}`}>
+                  <h3>Hoja {h.numero}</h3>{conMedida && <b>{medidaDeLaHoja(h)}</b>}<span>{comoArrancar(h)}</span>
                   {h.piezas.every((z) => estadoDeCorte(z, porId)) ? <em className="dg-hoja-lista"><Check size={15} /> Cortada</em>
                     : h.deMas && !hojaEmpezada(h, porId) ? <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => conEstasHojas(cortes.hojas.filter((x) => x.numero !== h.numero))}>Sacarla</button>
                     : <em>{conComa(h.tirado)}% se tira</em>}
@@ -20689,27 +20974,27 @@ function OptimizadorCortePanel({ pedidos, onChange, session, onRegistrar, ordenF
               </article>
             ))}
           </div>
-          {alcance === "dia" && ideas && ideas.sueltas > ideas.juntas && (
+          {alcance === "dia" && ideas?.ahorro > 0 && (
             <div className="dg-corte-idea">
-              <div><strong>Conviene cortar toda la semana hoy</strong><span>{enHojas(ideas.juntas)} en vez de {ideas.sueltas}</span></div>
+              <div><strong>Conviene cortar toda la semana hoy</strong><span>{ideas.juntas < ideas.sueltas ? `${enHojas(ideas.juntas)} en vez de ${ideas.sueltas}` : `${conComa(Math.round(ideas.ahorro / 1000) / 10)} m² menos de hoja`}</span></div>
               <button type="button" className="dg-btn-ghost" onClick={() => setElegido("semana")}><CalendarDays size={15} /> Ver la semana</button>
             </div>
           )}
           {alcance === "dia" && ideas?.deMas && !hojas.some((h) => h.deMas) && (
             <div className="dg-corte-idea">
-              <div><strong>Con una hoja más adelantan {espejos(ideas.deMas.piezas.length)}</strong><span>{deLosDias(ideas.deMas)}</span></div>
-              <button type="button" className="dg-btn-ghost" onClick={() => conEstasHojas([...cortes.hojas, { ...ideas.deMas, numero: Math.max(...hojas.map((h) => h.numero)) + 1, W: hoja.ancho, H: hoja.alto, sep: hoja.sep }])}><Plus size={15} /> Sumar la hoja</button>
+              <div><strong>Con una hoja más adelantan {espejos(ideas.deMas.piezas.length)}</strong><span>{deLosDias(ideas.deMas)}{conMedida && ` · de ${medidaDeLaHoja(ideas.deMas)}`}</span></div>
+              <button type="button" className="dg-btn-ghost" onClick={() => conEstasHojas([...cortes.hojas, hojaDibujada(ideas.deMas, Math.max(...hojas.map((h) => h.numero)) + 1, hoja)])}><Plus size={15} /> Sumar la hoja</button>
             </div>
           )}
           <div className="dg-print-area dg-print-fabrica dg-corte-papel">
             <style>{"@media print { @page { size: A4 portrait; margin: 9mm; } html, body { background:#fff !important; color-scheme:light !important; } }"}</style>
             <div className="dg-corte-papel-cab">
               <strong>{alcance === "dia" ? "Cortes del" : "Cortes de la semana ·"} {nombreDiaTaller(lista.fecha, lista.fecha).replace("Hoy · ", "").toLowerCase()}</strong>
-              <span>{enHojas(hojas.length)} · {espejos(todas.length)}</span>
+              <span>{textoDeHojas(hojas, conMedida)} · {espejos(todas.length)}</span>
             </div>
             {hojas.map((h) => (
               <section key={h.numero} className="dg-corte-papel-hoja">
-                <div><h3>Hoja {h.numero} <small>{conComa(h.W)} × {conComa(h.H)} · {comoArrancar(h)}</small></h3><DibujoDeHoja hoja={h} porId={porId} fecha={lista.fecha} /></div>
+                <div><h3>Hoja {h.numero} <small>{medidaDeLaHoja(h)} · {comoArrancar(h)}</small></h3><DibujoDeHoja hoja={h} porId={porId} fecha={lista.fecha} /></div>
                 <EspejosDeLaHoja hoja={h} porId={porId} fecha={lista.fecha} />
               </section>
             ))}
@@ -21216,28 +21501,34 @@ function estadoCasillasTaller(p, indices) {
       id: paso.id, label: paso.label, total, indices: idx,
       hechos: idx.filter((i) => unidadPasosCompletados(unids[i]) > k).length,
       puede: sePuede && idx.some((i) => unidadPasosCompletados(unids[i]) === k),
+      vuelve: !!espejoParaDesmarcar(p, idx, paso.id),
     }));
   }
   const c = pedidoEstaListo(p) ? PRODUCCION_PASOS.length : pasosProduccionCompletados(p);
-  return PRODUCCION_PASOS.map((paso, k) => ({ id: paso.id, label: paso.label, total: 1, hechos: c > k ? 1 : 0, puede: sePuede && c === k }));
+  return PRODUCCION_PASOS.map((paso, k) => ({
+    id: paso.id, label: paso.label, total: 1, indices: [0], hechos: c > k ? 1 : 0, puede: sePuede && c === k,
+    vuelve: c === k + 1 && filaSePuedeVolver({ pedido: p, pasoId: paso.id, indices: [0], total: 1, hechos: 1 }),
+  }));
 }
 const LETRA_PASO = { cortado: "C", armado: "A", embalado: "E" };
-function CasillasTaller({ pasos, canEdit, onMarcar }) {
+function CasillasTaller({ pedido, pasos, canEdit, onMarcar, onDesmarcar }) {
+  const varios = (Number(pedido.cant) || 1) > 1;
   return (
-    <div className="dg-casillas" onClick={(ev) => ev.stopPropagation()}>
+    <div className={`dg-casillas ${varios ? "dg-casillas-varios" : ""}`} onClick={(ev) => ev.stopPropagation()}>
       {pasos.map((s) => {
         const lleno = s.hechos >= s.total;
         return (
           <button key={s.id} type="button"
             className={`dg-casilla ${lleno ? "dg-casilla-on" : s.hechos > 0 ? "dg-casilla-medio" : ""}`}
-            disabled={!canEdit || !s.puede}
-            onClick={() => onMarcar(s.id)}
+            disabled={!canEdit || !(lleno ? s.vuelve : s.puede)}
+            onClick={() => (lleno ? onDesmarcar({ clave: pedido.id, pasoId: s.id, indices: s.indices }, true) : onMarcar(s.id))}
             title={lleno ? s.label : s.puede ? `Marcar ${s.label.toLowerCase()}` : s.label}
             aria-label={`${s.label}${s.total > 1 ? ` ${s.hechos} de ${s.total}` : lleno ? ", hecho" : ""}`}>
             {LETRA_PASO[s.id]}{s.total > 1 && <small>{s.hechos}/{s.total}</small>}
           </button>
         );
       })}
+      {varios && canEdit && <MenosUno pedido={pedido} indices={pasos[0].indices} onMenos={onDesmarcar} />}
     </div>
   );
 }
@@ -22528,7 +22819,7 @@ function seccionesDeUnDia(pedidos, orden, hoyIso, fecha, copia, idsDemorados) {
   const ya = new Set(simples.map((x) => x.pedido.id));
   LISTAS_PARA_SUMAR.forEach((desde) => {
     const items = sumadosDelDia(orden, "simples", fecha).filter((x) => x.desde === desde && !ya.has(x.id))
-      .map((x) => (pedidos || []).find((p) => p.id === x.id)).filter((p) => p && p.estado !== "Cancelado")
+      .map((x) => (pedidos || []).find((p) => p.id === x.id)).filter((p) => p && p.estado !== "Cancelado" && !listoDesdeVentas(p))
       .map((p) => ({ pedido: p, unidades: Math.max(1, Number(p.cant) || 1), hecho: pedidoEstaListo(p) }));
     if (items.length) secciones.push({ id: desde, lista: desde, titulo: TITULO_SUMADOS[desde], dia: "", fecha, items });
   });
@@ -22868,10 +23159,53 @@ function filaDelPaso(p, pasoId, espejos) {
   fila.puede = fila.hechos < fila.total && enSuMano;
   return fila;
 }
-// ¿Tocar una casilla ya marcada la puede desmarcar? Solo si lo último que se le
-// hizo al pedido fue eso (ver «Volver un paso»).
+// ===== DESMARCAR DE A UNO, CUANDO SON VARIOS (28/12/2026) ====================
+// Facundo: «cuando son varios espejos, si marco alguno como cortado por error no
+// lo puedo deshacer». Cada toque en la casilla suma uno, y «Volver un paso» se
+// acuerda de los últimos tres: con ocho toques no alcanzaba, y para sacar los
+// otros había que reabrirlos con un motivo. El botón «−1» saca el último que
+// marcaron, sin límite de cuántos ni de cuándo. Es una equivocación, no un
+// retrabajo: no cuenta en los números del taller.
+//
+// ¿Se le puede sacar el paso en el que está? El corte, solo si lo hizo el taller
+// y todavía no salió a grabar. Lo que ya se entregó o se le avisó al cliente, no.
+function sePuedeDesmarcar(p, pasos) {
+  if (!p || pasos < 1 || p.estado === "Cancelado" || p.estado === "Sin pasar a fábrica" || listoDesdeVentas(p)) return false;
+  if (pedidoEstaListo(p) && (p.estado !== "Espejo listo" || p.clienteAvisado || p.envioConfirmado)) return false;
+  if (pasos > 1) return pedidoListaFabrica(p) === "armar";
+  const proceso = pedidoProcesoTaller(p);
+  return proceso === "simples" || (proceso === "esmerilados" && (p.estado === "Mandar a grabar" || (pedidoListaFabrica(p) === "armar" && grupoListaArmar(p) === "esmerilados_cortar")));
+}
+const cuandoSeMarco = (e) => String(e.u?.[PRODUCCION_PASOS[e.pasos - 1]?.fechaCampo] || "");
+// De esos espejos, el último que marcaron: en ese paso o, sin `pasoId`, en
+// cualquiera.
+function espejoParaDesmarcar(p, indices, pasoId) {
+  const n = pasoId ? PRODUCCION_PASOS.findIndex((x) => x.id === pasoId) + 1 : 0;
+  return espejosDelPedido(p).filter((e) => (!indices || indices.includes(e.i)) && (n ? e.pasos === n : e.pasos > 0) && sePuedeDesmarcar(p, e.pasos))
+    .sort((a, b) => cuandoSeMarco(b).localeCompare(cuandoSeMarco(a)) || b.pasos - a.pasos || b.i - a.i)[0] || null;
+}
+// El pedido con ese espejo un paso atrás (dos, si los marcaron de un solo toque).
+function desmarcarEspejo(p, e, ahora) {
+  const cuando = cuandoSeMarco(e);
+  let quedan = e.pasos - 1;
+  while (quedan > 0 && cuando && e.u[PRODUCCION_PASOS[quedan - 1].fechaCampo] === cuando) quedan -= 1;
+  const pasos = PRODUCCION_PASOS.slice(quedan, e.pasos);
+  const u = { ...e.u, etapa: quedan ? PRODUCCION_PASOS[quedan - 1].id : "" };
+  pasos.forEach((x) => { u[x.fechaCampo] = ""; u[x.responsableCampo] = ""; });
+  let nuevo = sincronizarPedidoConUnidades(p, espejosDelPedido(p).map((x) => (x.i === e.i ? u : x.u)), ahora);
+  // Un esmerilado que ya no está cortado entero no va a grabar, y un simple
+  // está «Verificado» hasta que queda listo.
+  if (p.estado === "Mandar a grabar" ? nuevo.produccionEtapa !== "cortado" : p.estado === "Espejo listo" && pedidoProcesoTaller(p) === "simples") nuevo = { ...nuevo, estado: "Verificado" };
+  // Si fue lo último que se le hizo al pedido, queda exactamente como estaba.
+  const previo = volverUnPaso(p, Date.parse(ahora));
+  const enQueEstan = (x) => espejosDelPedido(x).map((y) => y.pasos).join();
+  return { pedido: previo !== p && enQueEstan(previo) === enQueEstan(nuevo) ? previo : nuevo, pasos };
+}
+// ¿Tocar una casilla ya marcada la puede desmarcar? Con un solo espejo, si lo
+// último que se le hizo al pedido fue eso (ver «Volver un paso»).
 function filaSePuedeVolver(fila) {
   if (!fila.hechos) return false;
+  if ((Number(fila.pedido.cant) || 1) > 1 && fila.pasoId !== "grabado") return !!espejoParaDesmarcar(fila.pedido, fila.indices, fila.pasoId);
   const previo = volverUnPaso(fila.pedido);
   return previo !== fila.pedido && hechosDeLaFila(previo, fila) < fila.hechos;
 }
@@ -22896,6 +23230,29 @@ function desmarcarUltimoPaso(pedidos, id, { onChange, onRegistrar }) {
   onChange(pedidos.map((x) => (x.id === id ? volverUnPaso(x) : x)));
   if (onRegistrar) onRegistrar("Volvió un paso", `#${p.orden} — ${p.cliente || "Sin nombre"} — deshizo «${u.etiqueta}»`);
 }
+// Tocar una casilla llena la desmarca (y pregunta). `fila` sin pasoId: el
+// último que marcaron de esos espejos, sea del paso que sea.
+function desmarcarDesdeCasilla(pedidos, fila, acciones, preguntar = true) {
+  const p = pedidos.find((x) => x.id === fila.clave);
+  if (!p) return;
+  if (!((Number(p.cant) || 1) > 1) || fila.pasoId === "grabado") { desmarcarUltimoPaso(pedidos, p.id, acciones); return; }
+  const e = espejoParaDesmarcar(p, fila.indices, fila.pasoId);
+  if (!e) return;
+  const { pedido, pasos } = desmarcarEspejo(p, e, new Date().toISOString());
+  const que = pasos.map((x) => x.label).join(" y ");
+  if (preguntar && !window.confirm(`¿Desmarcar un «${que}» del #${p.orden}?`)) return;
+  acciones.onChange(pedidos.map((x) => (x.id === p.id ? pedido : x)));
+  if (acciones.onRegistrar) acciones.onRegistrar("Volvió un paso", `#${p.orden} — ${p.cliente || "Sin nombre"} — deshizo «1 unidad(es): ${que}»`);
+}
+// El botón está siempre en su lugar, aunque no se vea: al marcar el primero no
+// se corre nada.
+function MenosUno({ pedido: p, indices, pasoId, onMenos }) {
+  const hay = !!espejoParaDesmarcar(p, indices, pasoId);
+  return (
+    <button type="button" className={`dg-menos ${hay ? "" : "dg-menos-no"}`} disabled={!hay} aria-hidden={!hay} title="Desmarcar el último"
+      onClick={() => onMenos({ clave: p.id, indices, pasoId }, false)} aria-label={`Desmarcar uno · #${p.orden} ${p.cliente || ""}`}>−1</button>
+  );
+}
 // Un segundo toque sin querer en la misma casilla no cuenta.
 function useToqueRepetido() {
   const ultimo = useRef({ clave: "", cuando: 0 });
@@ -22912,12 +23269,12 @@ function idsEnOtroDia(plan, fecha) {
 }
 // Un demorado pasa a la lista de un día. Si el pedido está dividido en días,
 // solo pasan los espejos que quedaron sin hacer: los otros días no se tocan.
-function traidoAlDia(p, dia, quien, extra, primero) {
+function traidoAlDia(p, dia, quien, extra, primero, desde = "") {
   const r = repartoTaller(p);
   if (!r) return { ...p, diaTaller: dia, diaTallerPor: quien, diaTallerExtra: extra, diaPlan: "", repartoDias: [], repartoHechosAntes: 0 };
   const falta = (i) => espejosDelPedido(p)[i].pasos < 2;
   const deAntes = r.dias.filter((d) => d.dia < primero && d.espejos.some(falta));
-  const origen = deAntes.length ? deAntes : r.dias.filter((d) => d.dia !== dia && d.espejos.some(falta)).slice(0, 1);
+  const origen = desde ? r.dias.filter((d) => d.dia === desde) : deAntes.length ? deAntes : r.dias.filter((d) => d.dia !== dia && d.espejos.some(falta)).slice(0, 1);
   const porDia = new Map();
   r.dias.forEach((d) => d.espejos.forEach((i) => {
     const va = origen.includes(d) && falta(i) ? dia : d.dia;
@@ -22943,6 +23300,147 @@ function sumadoAlDia(orden, id, desde, dia, hoyIso) {
 function conDemoradoDeHoy(orden, id, era, fecha) {
   const previos = orden?.demoradosHoy?.fecha === fecha && Array.isArray(orden.demoradosHoy.items) ? orden.demoradosHoy.items : [];
   return { ...orden, demoradosHoy: { fecha, items: [...previos.filter((x) => x.id !== id), { id, era: era || previos.find((x) => x.id === id)?.era || "" }] } };
+}
+// ===== DESLIZAR UNA TARJETA (28/12/2026) =====================================
+// Facundo: «Yo haría una función para mí solo, para deslizar la tarjeta para la
+// izquierda y derecha, un lado para sacarlo de la vista y otro lado para alguna
+// otra función». Para la izquierda sale de la lista; para la derecha pasa a otro
+// día, que es lo que más hace a mano en Fábrica, sin tener que destrabarla.
+// Solo para el editor de las listas. Nada sin hacer se pierde de vista: si
+// todavía falta, para los dos lados pregunta a qué día va.
+//
+// Lo sacado se guarda en «orden-fabrica».fuera = { fecha, claves: ["cortar:id"] }
+// y deja de verse en todos los aparatos, solo mientras siga hecho: si lo
+// desmarcan, vuelve. La cuenta del paso, la hoja y el registro no cambian.
+const CAMPOS_DEL_DIA = ["diaTaller", "diaTallerPor", "diaTallerExtra", "diaPlan", "repartoDias", "repartoHechosAntes"];
+const sumadoEn = (orden, id) => Object.entries(orden?.sumados || {}).filter(([k, l]) => k.startsWith("simples|") && Array.isArray(l) && l.some((x) => x.id === id)).map(([k, l]) => [k, l.find((x) => x.id === id)])[0] || null;
+const anotadoDeHoy = (orden, id) => (orden?.demoradosHoy?.items || []).find((x) => x.id === id) || null;
+// Pasa un espejo a otro día: { pedido, orden, antes }. `desde`: el día del que
+// sale, si el pedido está dividido en varios. `era`: el día del que quedó, si
+// es un demorado. `antes` es lo que hace falta para deshacerlo.
+function pasadoADia(p, orden, { dia, desde = "", era = "", quien, extra, hoyIso }) {
+  const tab = pestanaTaller(p), primero = primerDiaTaller(hoyIso), sumado = sumadoEn(orden, p.id), anotado = anotadoDeHoy(orden, p.id);
+  const antes = { id: p.id, campos: Object.fromEntries(CAMPOS_DEL_DIA.map((c) => [c, p[c]])), sumado, anotado };
+  let nuevo = orden;
+  if (tab === "esm_armar" || (tab === "esm_cortar" && sumado)) nuevo = sumadoAlDia(nuevo, p.id, tab, dia, hoyIso);
+  if (dia === primero && !desde) nuevo = conDemoradoDeHoy(nuevo, p.id, era, dia);
+  else if (anotado) nuevo = { ...nuevo, demoradosHoy: { ...nuevo.demoradosHoy, items: nuevo.demoradosHoy.items.filter((x) => x.id !== p.id) } };
+  return { pedido: traidoAlDia(p, dia, quien, extra, primero, desde), orden: nuevo, antes };
+}
+function devueltoASuDia(p, orden, { campos, sumado, anotado }) {
+  const pedido = { ...p, ...campos };
+  CAMPOS_DEL_DIA.forEach((c) => { if (campos[c] === undefined) delete pedido[c]; });
+  let nuevo = orden;
+  if (sumado || sumadoEn(orden, p.id)) {
+    const sumados = Object.fromEntries(Object.entries(orden.sumados).map(([k, l]) => [k, k.startsWith("simples|") && Array.isArray(l) ? l.filter((x) => x.id !== p.id) : l]));
+    if (sumado) sumados[sumado[0]] = [...(sumados[sumado[0]] || []), sumado[1]];
+    nuevo = { ...nuevo, sumados };
+  }
+  if (anotado || anotadoDeHoy(orden, p.id)) nuevo = { ...nuevo, demoradosHoy: { ...nuevo.demoradosHoy, items: [...nuevo.demoradosHoy.items.filter((x) => x.id !== p.id), ...(anotado ? [anotado] : [])] } };
+  return { pedido, orden: nuevo };
+}
+// Lo que está fuera de la lista de ese día: ids enteros («Terminado») o de un
+// solo paso («cortar:id»).
+function fueraDeLaLista(orden, fecha) {
+  return new Set([...sacadosDelDia(orden, "simples", fecha), ...(orden?.fuera?.fecha === fecha && Array.isArray(orden.fuera.claves) ? orden.fuera.claves : [])]);
+}
+const filaTerminada = (f) => f.anulado || f.hechos >= f.total;
+const filaALaVista = (f, paso, fuera) => !filaTerminada(f) || !(fuera.has(`${paso}:${f.clave}`) || fuera.has(f.clave));
+// ¿Le queda algo por hacer en su día? Entonces se puede pasar a otro.
+function filaConDia(f, paso) {
+  if (f.anulado || !["cortar", "armar", "demorados"].includes(paso) || !puedeVolverAUnDia(f.pedido)) return false;
+  const todos = espejosDelPedido(f.pedido);
+  return (f.casillas ? f.casillas[0] : f).indices.some((i) => todos[i]?.pasos < 2);
+}
+// Qué pasa para cada lado. Sin `hacer`, avisa por qué no y vuelve a su lugar.
+function ladosParaDeslizar({ hecha, conDia, falta, sacar, elegir }) {
+  return {
+    izq: hecha ? { texto: "Sacar de la lista", Icono: Check, saca: true, hacer: sacar }
+      : conDia ? { texto: "¿A qué día pasa?", Icono: CalendarDays, hacer: () => elegir(true) }
+      : { texto: falta || "Falta hacerlo", Icono: AlertCircle },
+    der: conDia ? { texto: "A otro día", Icono: CalendarDays, hacer: () => elegir(false) } : null,
+  };
+}
+const DESLIZ_MINIMO = 90; // cuánto hay que correrla para que cuente
+function Deslizable({ izq, der, conMouse = true, children }) {
+  const caja = useRef(null), carta = useRef(null);
+  const dedo = useRef(null);       // dónde apoyó y cuánto se corrió
+  const arrastro = useRef(false);  // al soltar, que no cuente como un toque
+  const lados = useRef(null);
+  lados.current = { izq, der };
+  const [lado, setLado] = useState("");
+  const [alto, setAlto] = useState(null); // en una tarjeta larga, el texto va a la altura del dedo
+  const poner = (x, suave) => {
+    const s = carta.current?.style;
+    if (!s) return;
+    s.transition = suave ? "transform .18s ease-out" : "none";
+    s.transform = x ? `translateX(${x}px)` : "";
+  };
+  const empezar = (e) => {
+    arrastro.current = false;
+    if (!e.isPrimary || e.button > 0 || (e.pointerType === "mouse" && !conMouse) || e.target.closest("input, select, textarea")) return;
+    dedo.current = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, va: false, cuando: Date.now() };
+  };
+  const seguir = (e) => {
+    const a = dedo.current;
+    if (!a || a.id !== e.pointerId) return;
+    const dx = e.clientX - a.x, dy = Math.abs(e.clientY - a.y);
+    if (!a.va) {
+      if (dy > 12 && dy > Math.abs(dx)) { dedo.current = null; return; } // está bajando la pantalla
+      if (Math.abs(dx) < 12) return;
+      a.va = arrastro.current = true;
+      const c = caja.current.getBoundingClientRect();
+      setAlto(c.height > 180 ? Math.max(14, Math.min(c.height - 40, a.y - c.top - 12)) : null);
+      try { caja.current.setPointerCapture(a.id); } catch (err) {}
+      window.getSelection()?.removeAllRanges();
+    }
+    const que = dx < 0 ? izq : der;
+    a.dx = dx;
+    a.lado = que ? (dx < 0 ? "izq" : "der") : "";
+    setLado(a.lado);
+    // Para el lado que no hace nada, se mueve apenas.
+    poner(que?.hacer ? dx : Math.sign(dx) * Math.min(que ? 170 : 14, Math.abs(dx)));
+    caja.current.classList.toggle("dg-desliz-ya", !!que?.hacer && Math.abs(dx) >= DESLIZ_MINIMO);
+  };
+  const soltar = (cancelado) => {
+    const a = dedo.current;
+    dedo.current = null;
+    if (!a?.va) return;
+    const que = lados.current[a.lado], rapido = Math.abs(a.dx) > 45 && Math.abs(a.dx) / (Date.now() - a.cuando) > 0.6;
+    const va = !cancelado && !!que?.hacer && (rapido || Math.abs(a.dx) >= DESLIZ_MINIMO), seVa = va && que.saca;
+    poner(seVa ? Math.sign(a.dx) * (carta.current?.offsetWidth || 400) : 0, true);
+    if (va && !seVa) que.hacer();
+    setTimeout(() => {
+      caja.current?.classList.remove("dg-desliz-ya");
+      if (!seVa) { setLado(""); return; }
+      lados.current[a.lado]?.hacer?.();
+      setTimeout(() => { poner(0); setLado(""); }, 500); // si la tarjeta sigue ahí, vuelve a su lugar
+    }, 190);
+  };
+  const que = lado ? { izq, der }[lado] : null;
+  return (
+    <div ref={caja} className={`dg-desliz ${que ? `dg-desliz-va dg-desliz-${lado} ${que.saca ? "dg-desliz-saca" : ""}` : ""}`}
+      onPointerDown={empezar} onPointerMove={seguir} onPointerUp={() => soltar(false)} onPointerCancel={() => soltar(true)}
+      onClickCapture={(e) => { if (arrastro.current) { arrastro.current = false; e.preventDefault(); e.stopPropagation(); } }}>
+      {que && <div className="dg-desliz-fondo" style={alto === null ? undefined : { alignItems: "flex-start", paddingTop: alto }}><que.Icono size={20} /><b>{que.texto}</b></div>}
+      <div ref={carta} className="dg-desliz-carta">{children}</div>
+    </div>
+  );
+}
+// `dias`: [{ fecha, nombre, n, lleno }].
+function ElegirDia({ titulo, dias, onElegir, onCerrar }) {
+  const caja = useRef(null);
+  useEffect(() => { caja.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, []);
+  return (
+    <div className="dg-elegir-dia" ref={caja}>
+      <div className="dg-elegir-dia-cab"><strong>{titulo}</strong><button type="button" aria-label="Cerrar" onClick={onCerrar}><X size={19} /></button></div>
+      <div className="dg-elegir-dia-dias">
+        {dias.map((d) => (
+          <button type="button" key={d.fecha} onClick={() => onElegir(d.fecha)}><b>{d.nombre}</b><small className={d.lleno ? "dg-elegir-dia-lleno" : ""}>{d.lleno ? `Lleno · ${d.n}` : d.n ? `${d.n} espejo${d.n === 1 ? "" : "s"}` : "Libre"}</small></button>
+        ))}
+      </div>
+    </div>
+  );
 }
 // Qué insumos se cuentan cada día (de la hoja del taller): lunes espejo,
 // aluminio y LED; martes transformadores, touch y paneles; miércoles módulos,
@@ -22984,7 +23482,7 @@ function materialContado(m, n, fecha, quien) {
 function pasosDelDiaTaller({ pedidos, hoyIso, orden, copia, materiales, demorados }) {
   const fecha = primerDiaTaller(hoyIso); // el domingo se ve lo del lunes
   const porId = new Map((pedidos || []).map((p) => [p.id, p]));
-  const enFabrica = (p) => !!p && p.estado !== "Cancelado" && p.estado !== "Sin pasar a fábrica";
+  const enFabrica = (p) => !!p && p.estado !== "Cancelado" && p.estado !== "Sin pasar a fábrica" && !listoDesdeVentas(p);
   // Los que tienen algo para hacer, y los que se terminaron hoy.
   const vigentes = (pedidos || []).filter((p) => enFabrica(p) && (!pedidoEstaListo(p) || [p.produccionListaFecha, p.produccionEmbaladoFecha].some((f) => diaLocalDe(f) === hoyIso)));
   const hoy = (e, campo) => diaLocalDe(e.u?.[campo]) === hoyIso;
@@ -23160,7 +23658,8 @@ function DetalleDelPaso({ fila: f, paso }) {
   );
 }
 // Un renglón. Tocarlo (fuera de la casilla) abre abajo la tarjeta de siempre.
-function FilaDelPaso({ fila: f, paso, esHoy, canEdit, abierta, onAbrir, onMarcar, onDeshacer, onSumar, tarjeta, reclamos }) {
+const filaDeVarios = (f) => (Number(f.pedido?.cant) || 1) > 1 && f.pasoId !== "grabado" && (f.casillas ? f.casillas[0] : f).indices.length > 1;
+function FilaDelPaso({ fila: f, paso, esHoy, canEdit, abierta, onAbrir, onMarcar, onDeshacer, onSumar, tarjeta, reclamos, deslizar }) {
   const p = f.pedido;
   const deReclamo = esPedidoDeReclamo(p);
   const apagada = f.anulado || (!f.casillas && f.hechos >= f.total);
@@ -23172,14 +23671,16 @@ function FilaDelPaso({ fila: f, paso, esHoy, canEdit, abierta, onAbrir, onMarcar
     </button>
   );
   const que = <DetalleDelPaso fila={f} paso={paso} />;
-  return (
+  const varios = !f.anulado && canEdit && filaDeVarios(f);
+  const renglon = (
     <>
       <FranjaReclamo pedido={p} reclamos={reclamos} apagada={apagada} onClick={onAbrir} />
-      <div className={`dg-fpaso dg-fpaso-${paso} ${!f.casillas && (f.anulado || f.hechos >= f.total) ? "dg-fpaso-hecha" : ""} ${abierta ? "dg-fpaso-abierta" : ""} ${f.anulado ? "dg-fpaso-anulada" : ""} ${deReclamo ? "dg-fpaso-reclamo" : ""}`}
+      <div className={`dg-fpaso dg-fpaso-${paso} ${!f.casillas && (f.anulado || f.hechos >= f.total) ? "dg-fpaso-hecha" : ""} ${abierta ? "dg-fpaso-abierta" : ""} ${f.anulado ? "dg-fpaso-anulada" : ""} ${varios && !f.casillas ? "dg-fpaso-varios" : ""} ${deReclamo ? "dg-fpaso-reclamo" : ""}`}
         onClick={(ev) => { if (!ev.target.closest("button, a, input, select")) onAbrir(); }}>
         {f.casillas
-          ? <div className="dg-fpaso-cajas">{f.casillas.map((c) => <CajaDelPaso key={c.pasoId} fila={c} canEdit={canEdit} onMarcar={onMarcar} onDeshacer={onDeshacer} />)}</div>
+          ? <div className={`dg-fpaso-cajas ${varios ? "dg-fpaso-cajas-menos" : ""}`}>{f.casillas.map((c) => <CajaDelPaso key={c.pasoId} fila={c} canEdit={canEdit} onMarcar={onMarcar} onDeshacer={onDeshacer} />)}{varios && <MenosUno pedido={p} indices={f.casillas[0].indices} onMenos={onDeshacer} />}</div>
           : f.anulado ? <span className="dg-fpaso-caja dg-fpaso-caja-no" aria-hidden="true">–</span>
+          : varios ? <div className="dg-fpaso-conmenos"><CajaDelPaso fila={f} canEdit={canEdit} onMarcar={onMarcar} onDeshacer={onDeshacer} /><MenosUno pedido={p} indices={f.indices} pasoId={f.pasoId} onMenos={onDeshacer} /></div>
           : <CajaDelPaso fila={f} canEdit={canEdit} onMarcar={onMarcar} onDeshacer={onDeshacer} />}
         <div className="dg-fpaso-med">
           <span className="dg-fpaso-forma"><FormaDibujo pedido={p} /></span>
@@ -23196,6 +23697,12 @@ function FilaDelPaso({ fila: f, paso, esHoy, canEdit, abierta, onAbrir, onMarcar
           </div>
         </div>
       </div>
+    </>
+  );
+  return (
+    <>
+      {deslizar ? <Deslizable {...deslizar.lados(f, paso)}>{renglon}</Deslizable> : renglon}
+      {deslizar?.elegir(f, paso)}
       {abierta && <div className="dg-fpaso-tarjeta">{tarjeta()}</div>}
     </>
   );
@@ -23221,7 +23728,7 @@ function FilaDeInsumo({ fila: f, canEdit, onContar }) {
     </div>
   );
 }
-function HoyPasoAPaso({ dia, hoyIso, canEdit, onMarcar, onDeshacer, onSumar, onLlevar, onContar, onVerCortes, onImprimir, renderTarjeta, hojaDelDia, hojaRemito, reclamos }) {
+function HoyPasoAPaso({ dia, hoyIso, canEdit, onMarcar, onDeshacer, onSumar, onLlevar, onContar, onVerCortes, onImprimir, renderTarjeta, hojaDelDia, hojaRemito, reclamos, fuera, deslizar }) {
   // Abre en lo primero que falta. Una vez elegido el paso, solo cambia si lo
   // tocan: terminar una lista no la saca de la vista.
   const [elegido, setElegido] = useState({ fecha: "", id: "" });
@@ -23234,6 +23741,9 @@ function HoyPasoAPaso({ dia, hoyIso, canEdit, onMarcar, onDeshacer, onSumar, onL
   const espejos = (n) => `${n} espejo${n === 1 ? "" : "s"}`;
   const porLlevar = actual.id === "grabar" ? actual.filas.filter((f) => f.puede) : [];
   const uPorLlevar = porLlevar.reduce((t, f) => t + f.total, 0);
+  // Lo que Facundo sacó deslizando no se ve; en la cuenta del paso sigue estando.
+  const grupos = actual.grupos.map((g) => ({ ...g, filas: g.filas.filter((f) => filaALaVista(f, actual.id, fuera)) })).filter((g) => g.filas.length);
+  const sacadas = actual.filas.filter((f) => !filaALaVista(f, actual.id, fuera));
   return (
     <>
       <section className="dg-camino">
@@ -23246,7 +23756,7 @@ function HoyPasoAPaso({ dia, hoyIso, canEdit, onMarcar, onDeshacer, onSumar, onL
             const { nombre, corto, Icono, palabra } = PASOS_DEL_DIA[p.id];
             const listo = p.total > 0 && !falta(p);
             return (
-              <button key={p.id} type="button" role="tab" aria-selected={p === actual} onClick={() => { setElegido({ fecha: dia.fecha, id: p.id }); setAbierta(""); }}
+              <button key={p.id} type="button" role="tab" aria-selected={p === actual} onClick={() => { setElegido({ fecha: dia.fecha, id: p.id }); setAbierta(""); deslizar?.cerrar(); }}
                 className={`dg-paso dg-paso-${p.id} ${!p.total ? "dg-paso-nada" : listo ? "dg-paso-listo" : p.id === "demorados" ? "dg-paso-rojo" : ""} ${p === actual ? "dg-paso-on" : ""} ${(i + 1) % (dia.pasos.length > 6 ? 4 : 3) === 0 ? "dg-paso-fin" : ""}`}>
                 <span className="dg-paso-aro" style={{ "--p": p.total ? Math.round((p.hecho / p.total) * 100) : 0 }}>{listo ? <Check /> : <Icono />}</span>
                 <strong><b>{nombre}</b><span>{corto || nombre}</span></strong>
@@ -23255,7 +23765,7 @@ function HoyPasoAPaso({ dia, hoyIso, canEdit, onMarcar, onDeshacer, onSumar, onL
             );
           })}
         </div>
-        <div className="dg-plis" role="tabpanel" aria-label={info.nombre}>
+        <div className={`dg-plis ${canEdit && grupos.some((g) => g.filas.some((f) => (f.indices || f.casillas) && filaDeVarios(f))) ? "dg-plis-varios" : ""}`} role="tabpanel" aria-label={info.nombre}>
           <div className="dg-plis-cab">
             <h4>{info.nombre}{actual.total > 0 && <span>{["demorados", "grabar"].includes(actual.id) ? espejos(actual.total) : `${actual.hecho} de ${actual.total}`}</span>}</h4>
             <div className="dg-plis-acc">
@@ -23264,17 +23774,18 @@ function HoyPasoAPaso({ dia, hoyIso, canEdit, onMarcar, onDeshacer, onSumar, onL
               {porLlevar.length > 1 && canEdit && <button type="button" className="dg-fpaso-btn dg-fpaso-btn-lleno" onClick={() => onLlevar(porLlevar.map((f) => f.clave), uPorLlevar)}><Check size={16} /> Se llevaron los {uPorLlevar}</button>}
             </div>
           </div>
-          {actual.grupos.map((g) => (
+          {grupos.map((g) => (
             <Fragment key={g.id}>
               {g.titulo && <div className={`dg-plis-grupo ${g.urgente ? "dg-plis-grupo-hoy" : ""}`}>{g.titulo}</div>}
               {g.filas.map((f) => (actual.id === "insumos"
                 ? <FilaDeInsumo key={`${dia.fecha}|${f.clave}`} fila={f} canEdit={canEdit} onContar={onContar} />
                 : <FilaDelPaso key={f.clave} fila={f} paso={actual.id} esHoy={dia.esHoy} canEdit={canEdit}
                     abierta={!f.anulado && abierta === f.clave} onAbrir={() => !f.anulado && setAbierta(abierta === f.clave ? "" : f.clave)}
-                    onMarcar={onMarcar} onDeshacer={onDeshacer} onSumar={onSumar} tarjeta={() => renderTarjeta(f.pedido, actual.id)} reclamos={reclamos} />))}
+                    onMarcar={onMarcar} onDeshacer={onDeshacer} onSumar={onSumar} tarjeta={() => renderTarjeta(f.pedido, actual.id)} reclamos={reclamos} deslizar={deslizar} />))}
             </Fragment>
           ))}
-          {!actual.grupos.length && <p className="dg-plis-vacio">{info.vacio}</p>}
+          {!grupos.length && <p className="dg-plis-vacio">{sacadas.length ? "Todo listo." : info.vacio}</p>}
+          {deslizar && sacadas.length > 0 && <div className="dg-plis-fuera"><span>{sacadas.length} fuera de la lista</span><button type="button" onClick={() => deslizar.volver(sacadas, actual.id)}>Volver a {sacadas.length === 1 ? "ponerlo" : "ponerlos"}</button></div>}
         </div>
       </section>
       {actual.id === "grabar" ? hojaRemito : hojaDelDia}
@@ -23296,13 +23807,14 @@ const REGISTRO_DESDE = "2026-11-20"; // la primera foto de las listas
 const CONTEO_DESDE = "2026-12-28";   // el primer día que el taller cuenta insumos
 
 // Qué día se hizo cada paso de un espejo. Si el paso está hecho y nadie lo
-// marcó (el pedido se dio por listo entero), vale el día del paso que sigue o
-// el día en que quedó listo.
+// marcó, vale el día del paso que sigue o el día en que quedó listo. Si lo dio
+// por listo Ventas, cuentan solo los que marcó el taller.
 function diasDeCadaPaso(e, p) {
   const dias = PRODUCCION_PASOS.map((x) => diaLocalDe(e.u?.[x.fechaCampo]));
-  let despues = diaLocalDe(p.produccionListaFecha) || String(p.entregadoFecha || "").slice(0, 10);
+  const deVentas = listoDesdeVentas(p);
+  let despues = deVentas ? "" : diaLocalDe(p.produccionListaFecha) || String(p.entregadoFecha || "").slice(0, 10);
   for (let k = dias.length - 1; k >= 0; k -= 1) {
-    dias[k] = k < e.pasos ? dias[k] || despues || "0000-00-00" : "";
+    dias[k] = k < e.pasos ? dias[k] || despues || (deVentas ? "" : "0000-00-00") : "";
     despues = dias[k] || despues;
   }
   return dias;
@@ -23361,7 +23873,7 @@ function listaDelRegistro({ pedidos, fecha, hoyIso, foto, orden, ahora }) {
     const p = porId.get(x.id);
     if (!p || vistos.has(p.id) || pedidoProcesoTaller(p) !== "simples") return;
     const va = diaAlQuePaso(p, fecha);
-    if (trabajando) { if (va) poner(p, deEseDia(p, 0), 2, va); return; } // solo falta lo que pasaron a otro día
+    if (trabajando) { if (va || listoDesdeVentas(p)) poner(p, deEseDia(p, 0), 2, va); return; } // solo falta lo que salió de la lista
     if (entroTarde(x)) { vistos.add(p.id); return; }
     // Un aparato que quedó abierto de un día para el otro puede haber anotado
     // espejos de otra lista. Se conoce porque tienen puesto su propio día.
@@ -23380,7 +23892,7 @@ function listaDelRegistro({ pedidos, fecha, hoyIso, foto, orden, ahora }) {
     const p = porId.get(x.id);
     if (!p || vistos.has(p.id)) return;
     const va = trabajando ? diaSumadoDe(orden, p.id, fecha) : "";
-    if (trabajando ? !x.pasado && !(va > fecha) : entroTarde(x)) return;
+    if (trabajando ? !x.pasado && !(va > fecha) && !listoDesdeVentas(p) : entroTarde(x)) return;
     const corta = x.desde === "esm_cortar";
     poner(p, corta ? espejosDelPedido(p) : deEseDia(p, 0), corta ? 1 : 2, va || x.pasado);
   });
@@ -23394,10 +23906,15 @@ function filaDelRegistro({ pedido: p, espejos, meta, pasado }, fecha, hoyIso, ce
   const hechos = pasos.filter((n) => n >= meta).length;
   const completo = hechos === espejos.length;
   const anulado = !completo && (p.estado === "Cancelado" || p.estado === "Sin pasar a fábrica");
-  const fuera = anulado || (!!pasado && !completo);
+  // Lo que Ventas dio por listo ese día, o antes, no es algo que les faltó: se
+  // cuenta lo que el taller llegó a hacer.
+  const deVentas = completo ? "" : listoEnVentasEl(p);
+  const yaNoIba = !!deVentas && deVentas <= fecha;
+  const fuera = anulado || (!!pasado && !completo) || (yaNoIba && !hechos);
   let nota = "";
   let sigue = false;
   if (anulado) nota = p.estado === "Cancelado" ? "Cancelado" : "Volvió a Ventas";
+  else if (deVentas) nota = "Listo desde Ventas";
   else if (fuera) nota = /^\d/.test(pasado) ? `Pasó al ${fechaCortita(pasado)}` : "Lo sacaron de la lista";
   else if (!completo) {
     const despues = espejos.filter((e, i) => pasos[i] < meta).map((e) => diasDeCadaPaso(e, p)[meta - 1]);
@@ -23407,7 +23924,7 @@ function filaDelRegistro({ pedido: p, espejos, meta, pasado }, fecha, hoyIso, ce
     else if (cerrado) { sigue = true; nota = fecha < hoyIso ? `Sigue sin ${meta === 1 ? "cortar" : "armar"}` : ""; }
   }
   const cuenta = [0, 1, 2, 3].map((k) => pasos.filter((n) => n === k).length);
-  return { clave: p.id, pedido: p, espejos, meta, cuenta, total: fuera ? 0 : espejos.length, hechos: fuera ? 0 : hechos, anulado, fuera, nota, sigue };
+  return { clave: p.id, pedido: p, espejos, meta, cuenta, total: fuera ? 0 : yaNoIba ? hechos : espejos.length, hechos: fuera ? 0 : hechos, anulado, fuera, nota, sigue };
 }
 // Lo que hicieron ese día y no era de la lista: lo atrasado que se pusieron al
 // día y lo que adelantaron. Cortar un biselado no cuenta: es la fecha en que
@@ -23433,7 +23950,8 @@ function interiorDelRegistro(pedidos, fecha, hoyIso) {
   const filas = (pedidos || []).filter((p) => p && esEnvioInterior(p) && p.estado !== "Cancelado" && p.estado !== "Sin pasar a fábrica").map((p) => {
     const todos = espejosDelPedido(p).map((e) => ({ e, dias: diasDeCadaPaso(e, p) }));
     if (!todos.every((x) => x.dias[1] && x.dias[1] <= fecha)) return null; // todavía faltaba armar
-    const suyos = todos.filter(({ dias }) => dias[2] === fecha || (dias[1] < fecha && (!dias[2] || dias[2] > fecha)));
+    const deVentas = listoEnVentasEl(p);
+    const suyos = todos.filter(({ dias }) => dias[2] === fecha || (!(deVentas && deVentas <= fecha) && dias[1] < fecha && (!dias[2] || dias[2] > fecha)));
     if (!suyos.length) return null;
     const hechos = suyos.filter((x) => x.dias[2] === fecha).length;
     const armado = suyos.map((x) => x.dias[1]).sort()[0];
@@ -23441,8 +23959,8 @@ function interiorDelRegistro(pedidos, fecha, hoyIso) {
     const dias = /^2/.test(armado) ? Math.round((new Date(`${fecha}T12:00:00`) - new Date(`${armado}T12:00:00`)) / 86400000) : 0;
     const pendiente = fecha < hoyIso && hechos < suyos.length && !luego.every(Boolean);
     return {
-      clave: p.id, pedido: p, armado, dias, total: suyos.length, hechos, sigue: hechos < suyos.length && !luego.every(Boolean) && dias > 9,
-      nota: hechos >= suyos.length ? "" : pendiente ? "Sigue sin embalar" : fecha < hoyIso ? `Se embaló el ${fechaCortita([...luego].sort().pop())}` : p.esperandoMadera ? "Falta madera" : dias > 0 ? `Hace ${dias} ${dias === 1 ? "día" : "días"}` : "",
+      clave: p.id, pedido: p, armado, dias, total: suyos.length, hechos, sigue: hechos < suyos.length && !deVentas && !luego.every(Boolean) && dias > 9,
+      nota: hechos >= suyos.length ? "" : deVentas ? "Listo desde Ventas" : pendiente ? "Sigue sin embalar" : fecha < hoyIso ? `Se embaló el ${fechaCortita([...luego].sort().pop())}` : p.esperandoMadera ? "Falta madera" : dias > 0 ? `Hace ${dias} ${dias === 1 ? "día" : "días"}` : "",
     };
   }).filter(Boolean).sort((a, b) => a.armado.localeCompare(b.armado) || (Number(a.pedido.orden) || 0) - (Number(b.pedido.orden) || 0));
   return reclamosAlFinal(filas);
@@ -23873,6 +24391,81 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     if (onRegistrar) onRegistrar("Trajo un espejo demorado a un día",
       `#${p.orden} — ${p.cliente} — ${nombreDiaTaller(dia, isoLocal(new Date()))}${trabado ? " (extra, arriba del cupo)" : ""}`);
   }
+  // Deslizar una tarjeta: solo el editor de las listas (ver «DESLIZAR UNA
+  // TARJETA»). `pasando`: a cuál le está eligiendo el día.
+  const puedeDeslizar = soyEditorUnico && canEdit && !!onChangeOrdenFabrica;
+  const [pasando, setPasando] = useState(null);
+  const [recien, setRecien] = useState(null); // lo último que hizo, por si se equivocó
+  const soloElDia = (fecha) => nombreDiaTaller(fecha, hoyTaller).replace(/^(Hoy|Mañana) · /, "");
+  useEffect(() => {
+    if (!recien) return undefined;
+    const t = window.setTimeout(() => setRecien(null), 9000);
+    return () => window.clearTimeout(t);
+  }, [recien]);
+  function pasarDeDia(p, dia, desde) {
+    const tab = pestanaTaller(p), trabado = trabasTaller?.[claveTraba(tab, dia)]?.estado === "trabada";
+    const r = pasadoADia(p, ordenFabrica, { dia, desde, era: sinHacerDe.get(p.id) || "", quien: session?.nombre || "Administrador", extra: trabado, hoyIso: hoyTaller });
+    onChange(pedidos.map((x) => (x.id === p.id ? r.pedido : x)));
+    if (r.orden !== ordenFabrica) onChangeOrdenFabrica(r.orden);
+    setPasando(null);
+    setRecien({ texto: `#${p.orden} pasó ${dia === hoyTaller ? "a hoy" : `al ${soloElDia(dia).toLowerCase()}`}`, antes: r.antes });
+    if (onRegistrar) onRegistrar("Movió un espejo de día", `#${p.orden} — ${p.cliente} — ${nombreDiaTaller(dia, hoyTaller)}${trabado ? " (extra, arriba del cupo)" : ""}`);
+  }
+  // `filas`: [{ clave, pedido }]. Los días de antes se limpian solos.
+  function sacarDelPaso(filas, paso, volver = false) {
+    const fecha = diaPasos.fecha, suyas = filas.map((f) => `${paso}:${f.clave}`), ids = filas.map((f) => f.clave);
+    const ya = (ordenFabrica.fuera?.fecha === fecha ? ordenFabrica.fuera.claves || [] : []).filter((c) => !suyas.includes(c));
+    const deTodos = sacadosDelDia(ordenFabrica, "simples", fecha);
+    onChangeOrdenFabrica({ ...ordenFabrica, fuera: { fecha, claves: volver ? ya : [...ya, ...suyas] },
+      ...(volver && deTodos.some((id) => ids.includes(id)) ? { terminados: { ...ordenFabrica.terminados, [claveSumados("simples", fecha)]: deTodos.filter((id) => !ids.includes(id)) } } : {}) });
+    setRecien(volver ? null : { texto: `#${filas[0].pedido.orden} fuera de la lista`, filas, paso });
+    const cual = filas.length > 1 ? `${filas.length} espejos` : `#${filas[0].pedido.orden} — ${filas[0].pedido.cliente}`;
+    if (onRegistrar) onRegistrar(volver ? "Volvió a poner un espejo en la lista" : "Sacó un espejo terminado de la lista", `${cual} — ${PASOS_DEL_DIA[paso].nombre}, ${nombreDiaTaller(fecha, hoyTaller)}`);
+  }
+  function deshacerDeslizar() {
+    const { antes, filas, paso, dia } = recien;
+    if (filas) { sacarDelPaso(filas, paso, true); return; }
+    const p = pedidos.find((x) => x.id === (antes ? antes.id : recien.id));
+    setRecien(null);
+    if (!p) return;
+    if (dia) { marcarTerminadoEnLista(dia, p, true); return; }
+    const r = devueltoASuDia(p, ordenFabrica, antes);
+    onChange(pedidos.map((x) => (x.id === p.id ? r.pedido : x)));
+    if (r.orden !== ordenFabrica) onChangeOrdenFabrica(r.orden);
+    if (onRegistrar) onRegistrar("Movió un espejo de día", `#${p.orden} — ${p.cliente} — lo dejó donde estaba`);
+  }
+  // Los días a los que puede ir, con cuántos espejos tiene cada uno.
+  function diasParaPasar(p, menos) {
+    const plan = new Map(planTaller(pedidos, hoyTaller, "simples").map((d) => [d.fecha, d]));
+    const porId = new Map(pedidos.map((x) => [x.id, x]));
+    return diasParaTraerDemorado(p, hoyTaller, trabasTaller, true, 9).filter((d) => d.fecha !== menos).slice(0, 8).map(({ fecha }) => {
+      const d = plan.get(fecha), simples = d ? d.espejos : 0;
+      const otros = sumadosDelDia(ordenFabrica, "simples", fecha).reduce((t, x) => t + (porId.has(x.id) ? Math.max(1, Number(porId.get(x.id).cant) || 1) : 0), 0);
+      return { fecha, nombre: fecha === hoyTaller ? "Hoy" : soloElDia(fecha), n: simples + otros, lleno: !!d && d.max > 0 && simples >= d.max };
+    });
+  }
+  const preguntarDia = (clave, falta) => { setRecien(null); setPasando({ clave, falta }); }; // el cartel de antes taparía los días
+  const elegirDia = (clave, p, desde) => (puedeDeslizar && pasando?.clave === clave
+    ? <ElegirDia titulo={pasando.falta ? `El #${p.orden} todavía no está hecho. ¿A qué día pasa?` : `¿A qué día pasa el #${p.orden}?`}
+        dias={diasParaPasar(p, desde)} onElegir={(dia) => pasarDeDia(p, dia, desde)} onCerrar={() => setPasando(null)} /> : null);
+  // En «Hoy, paso a paso». Un demorado que no está en la lista no sale de hoy.
+  const saleDe = (f, paso) => (paso === "demorados" && !f.enLista ? "" : diaPasos.fecha);
+  const deslizarPasos = !puedeDeslizar ? null : {
+    lados: (f, paso) => ladosParaDeslizar({
+      hecha: filaTerminada(f), conDia: filaConDia(f, paso), falta: { embalar: "Falta embalarlo", interior: "Falta embalarlo", grabar: "Falta llevarlo" }[paso],
+      sacar: () => sacarDelPaso([f], paso), elegir: (falta) => preguntarDia(`${paso}|${f.clave}`, falta),
+    }),
+    elegir: (f, paso) => elegirDia(`${paso}|${f.clave}`, f.pedido, saleDe(f, paso)),
+    volver: (filas, paso) => sacarDelPaso(filas, paso, true),
+    cerrar: () => setPasando(null),
+  };
+  // En «Todas las listas», con el dedo: con el mouse ya se arrastran a otro día.
+  const conDesliz = (clave, p, { hecha, desde = "", falta, sacar }, tarjeta) => (!puedeDeslizar ? tarjeta : (
+    <Fragment key={clave}>
+      <Deslizable conMouse={false} {...ladosParaDeslizar({ hecha, conDia: !hecha && !falta && puedeVolverAUnDia(p), falta, sacar, elegir: (f) => preguntarDia(clave, f) })}>{tarjeta}</Deslizable>
+      {elegirDia(clave, p, desde)}
+    </Fragment>
+  ));
   function moverADia(pedidoId, dia, comoExtra = false) {
     // A un día trabado solo le entra un extra del editor único.
     if (dia && estaTrabado(dia) && !comoExtra) return;
@@ -24340,7 +24933,12 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     if (fila.pasoId === "embalado" && !confirmarEmbaladoInterior(p)) return;
     marcarDesdeCasilla(pedidos, fila, { onChange, onRegistrar, session });
   }
-  function deshacerEnPaso(fila) { if (canEdit && !toqueRepetido(fila)) volverPasoFabrica(fila.clave); }
+  // Con «−1» no pregunta y se puede tocar seguido.
+  function deshacerEnPaso(fila, preguntar = true) {
+    if (!canEdit || (preguntar && toqueRepetido(fila))) return;
+    setMenuAbierto(null);
+    desmarcarDesdeCasilla(pedidos, fila, { onChange, onRegistrar }, preguntar);
+  }
   function llevarAGrabar(ids, espejos) {
     if (!canEdit || !window.confirm(`¿Se llevaron los ${espejos} espejos a grabar?`)) return;
     const ahora = new Date().toISOString();
@@ -24574,7 +25172,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
       {g.items.map((p) => {
         const cant = Math.max(1, Number(p.cant) || 1);
         const motivo = motivosDemora(p, sinHacerDe.get(p.id) || "").join(" · ");
-        return (
+        return conDesliz(`dem|${p.id}`, p, { hecha: false, falta: puedeVolverAUnDia(p) ? "" : "Falta terminarlo" },
           <div className="dg-dia-item dg-demorados-item" key={`dem-item-${p.id}`}>
             {(motivo || (canEdit && puedeVolverAUnDia(p))) && (
               <div className="dg-dia-item-bar">
@@ -24710,6 +25308,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                     <div className="dg-fab-multi-paso-top">
                       <strong>{paso.hecho}</strong>
                       <span className="dg-fab-multi-frac">{done}/{cant}</span>
+                      {canEdit && <MenosUno pedido={p} indices={indices} pasoId={paso.id} onMenos={deshacerEnPaso} />}
                     </div>
                     <div className="dg-fab-multi-barra"><i style={{ width: `${Math.round((done / cant) * 100)}%` }} /></div>
                     {canEdit && listas > 0 && (
@@ -24733,6 +25332,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                     <div className="dg-fab-multi-uni" key={i}>
                       <span className="dg-fab-multi-uni-n">#{i + 1}</span>
                       <span className="dg-fab-multi-uni-est">{textoDeEspera(pasosDeUnaUnidad(u, p), p)}</span>
+                      {canEdit && c > 0 && espejoParaDesmarcar(p, [indices[i]]) && <button type="button" className="dg-fab-multi-uni-btn dg-fab-multi-uni-reab" onClick={() => deshacerEnPaso({ clave: p.id, indices: [indices[i]] }, false)}>Desmarcar</button>}
                       {canEdit && sig && <button type="button" className="dg-fab-multi-uni-btn" onClick={() => avanzarUnidad(p.id, indices[i])}><Check size={11} /> {sig.label}</button>}
                       {canEdit && c >= 3 && <button type="button" className="dg-fab-multi-uni-btn dg-fab-multi-uni-reab" onClick={() => reabrirUnidad(p.id, indices[i])}><RotateCcw size={11} /></button>}
                     </div>
@@ -24819,11 +25419,13 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
         <button type="button" role="tab" aria-selected={enPasos} className={enPasos ? "dg-hoy-modo-on" : ""} onClick={() => cambiarVista("pasos")}><ListChecks size={18} /> Hoy, paso a paso</button>
         <button type="button" role="tab" aria-selected={!enPasos} className={enPasos ? "" : "dg-hoy-modo-on"} onClick={() => cambiarVista("listas")}><LayoutList size={18} /> Todas las listas</button>
       </div>
+      {recien && <div className="dg-recien" role="status"><span>{recien.texto}</span><button type="button" onClick={deshacerDeslizar}><Undo2 size={16} /> Deshacer</button></div>}
       {imprimiendo && <ImprimirListasModal pedidos={pedidos} ordenFabrica={ordenFabrica} hoyIso={hoyTaller} copiaHoy={copiaHoy} idsDemorados={idsDemorados} demorados={demorados} unidadesDemorado={unidadesDemorado} onCerrar={() => setImprimiendo(false)} />}
       {enPasos ? (
         <HoyPasoAPaso dia={diaPasos} hoyIso={hoyTaller} canEdit={canEdit} onMarcar={marcarEnPaso} onDeshacer={deshacerEnPaso}
           onSumar={(f) => traerDemorado(f.clave, diaPasos.fecha)} onLlevar={llevarAGrabar} onContar={contarInsumo} onVerCortes={onVerCortes}
           onImprimir={() => setImprimiendo(true)} renderTarjeta={tarjetaDelPaso} reclamos={reclamos} hojaDelDia={hojaDeHoy("simples")}
+          fuera={fueraDeLaLista(ordenFabrica, diaPasos.fecha)} deslizar={deslizarPasos}
           hojaRemito={<RemitoGrabado pedidos={(diaPasos.pasos.find((x) => x.id === "grabar")?.filas || []).map((f) => f.pedido)} lineas={lineasRemitoHoy} />} />
       ) : (<>
       {filtroEstado !== "historial" && filtroEstado !== "demorados" ? (
@@ -24980,7 +25582,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                 const yaEnFilas = new Set(filas.map((x) => x.pedido.id));
                 const sumadosHoy = sumadosDelDia(ordenFabrica, "simples", hoyPlan.fecha)
                   .map((s) => ({ ...s, pedido: pedidos.find((p) => p.id === s.id) }))
-                  .filter((s) => s.pedido && s.pedido.estado !== "Cancelado" && !yaEnFilas.has(s.pedido.id) && coincide(s.pedido))
+                  .filter((s) => s.pedido && s.pedido.estado !== "Cancelado" && !listoDesdeVentas(s.pedido) && !yaEnFilas.has(s.pedido.id) && coincide(s.pedido))
                   .map((s) => ({ pedido: s.pedido, desde: s.desde, unidades: Math.max(1, Number(s.pedido.cant) || 1), estadoQuieto: pedidoEstaListo(s.pedido) ? "hecho" : "" }));
                 const gruposTabla = gruposConReclamosAlFinal([
                   ...GRUPOS_TABLA_DIA.map((g) => ({ ...g, filas: filas.filter((x) => grupoListaArmar(x.pedido) === g.id) })),
@@ -25049,7 +25651,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                                     onClick={() => setFilaDiaAbierta(abierta ? null : p.id)}
                                     aria-expanded={abierta}>
                                     <td className="dg-tdia-marcar">
-                                      <CasillasTaller pasos={estadoCasillasTaller(p, indicesDeFila(x))} canEdit={canEdit} onMarcar={(pasoId) => marcarCasilla(p, pasoId, indicesDeFila(x))} />
+                                      <CasillasTaller pedido={p} pasos={estadoCasillasTaller(p, indicesDeFila(x))} canEdit={canEdit} onMarcar={(pasoId) => marcarCasilla(p, pasoId, indicesDeFila(x))} onDesmarcar={deshacerEnPaso} />
                                     </td>
                                     <td className="dg-tdia-medida">{diametroDe(p) ? `Ø ${diametroDe(p)}` : medidaEspejo(p, { cm: false })}{x.unidades > 1 && <span className="dg-tdia-cant">{`${x.unidades}u.${x.partes > 1 ? ` de ${x.total}` : ""}`}</span>}<span className="dg-tdia-solo-celu dg-tdia-forma-celu">{diametroDe(p) ? "Circular" : (p.forma || "—")}</span></td>
                                     <td className="dg-tdia-col-forma">{diametroDe(p) ? "Circular" : (p.forma || <span className="dg-tdia-falta">—</span>)}</td>
@@ -25116,7 +25718,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                 // otro día o lo que marcaron «Terminado»).
                 const quietaDia = dia.pasado ? null : (diaHoyPlan && dia.fecha === diaHoyPlan.fecha) ? quietaHoy : quietaDe(dia, null);
                 const quieta = quietaDia ? quietaDia.filter((x) => coincide(x.pedido) && !idsDemorados.has(x.pedido.id)) : null;
-                const sacadosDia = dia.pasado ? [] : sacadosDelDia(ordenFabrica, "simples", dia.fecha).map((id) => pedidos.find((p) => p.id === id)).filter(Boolean);
+                const sacadosDia = dia.pasado ? [] : sacadosDelDia(ordenFabrica, "simples", dia.fecha).map((id) => pedidos.find((p) => p.id === id)).filter((p) => p && !listoDesdeVentas(p));
                 const espejosDia = dia.espejos - dia.items.filter((x) => idsDemorados.has(x.pedido.id)).reduce((t, x) => t + x.unidades, 0);
                 const sinHacerVisible = dia.pasado ? dia.items.filter((x) => !idsDemorados.has(x.pedido.id)).reduce((t, x) => t + x.unidades, 0) : 0;
                 if (dia.pasado && items.length === 0 && dia.porEmbalarU === 0) return null;
@@ -25124,7 +25726,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                 // embalar, esmerilados para armar…): aparte, con su color.
                 const sumados = dia.pasado ? [] : sumadosDelDia(ordenFabrica, lista, dia.fecha)
                   .map((x) => ({ ...x, pedido: pedidos.find((p) => p.id === x.id) }))
-                  .filter((x) => x.pedido && x.pedido.estado !== "Cancelado" && coincide(x.pedido));
+                  .filter((x) => x.pedido && x.pedido.estado !== "Cancelado" && !listoDesdeVentas(x.pedido) && coincide(x.pedido));
                 if (items.length === 0 && hechosDia.length === 0 && dia.porEmbalarU === 0 && sumados.length === 0 && !diasAbiertos.has(dia.fecha)) return null;
                 // A un día que ya pasó no se le puede mandar trabajo nuevo, y
                 // a uno trabado tampoco (ni sacarle lo suyo).
@@ -25143,7 +25745,10 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                     {cartas({ ...x, desde: 0, total: Math.max(1, Number(x.pedido.cant) || 1) }, dia.fecha)}
                   </div>
                 );
-                const tarjetaDelDia = (x) => (
+                const tarjetaDelDia = (x) => conDesliz(`${dia.fecha}|${x.pedido.id}`, x.pedido, {
+                  hecha: x.estadoQuieto === "hecho", falta: x.estadoQuieto === "embalar" ? "Falta embalarlo" : "", desde: dia.pasado ? "" : dia.fecha,
+                  sacar: () => { marcarTerminadoEnLista(dia.fecha, x.pedido); setRecien({ texto: `#${x.pedido.orden} fuera de la lista`, id: x.pedido.id, dia: dia.fecha }); },
+                },
                   <div
                     className={`dg-dia-item ${x.clase === "simple" ? "dg-dia-item-simple" : "dg-dia-item-especial"} ${tarjetaMarcada === x.pedido.id ? "dg-tarjeta-marcada" : ""} ${x.estadoQuieto === "hecho" ? "dg-dia-item-hecho" : ""}`}
                     id={`taller-${dia.fecha}-${x.pedido.id}`}
@@ -25177,7 +25782,10 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
                     {cartas(x, dia.fecha)}
                   </div>
                 );
-                const tarjetaSumada = (x) => (
+                const tarjetaSumada = (x) => conDesliz(`${dia.fecha}|${x.desde}|${x.id}`, x.pedido, {
+                  hecha: pedidoEstaListo(x.pedido) || pestanaTaller(x.pedido) !== x.desde, falta: x.desde === "int_embalar" ? "Falta embalarlo" : "", desde: dia.fecha,
+                  sacar: () => terminadoSumado(dia.fecha, x),
+                },
                   <div className="dg-dia-item dg-dia-item-sumado" key={`sum-${x.desde}-${x.id}`}>
                     <div className="dg-dia-item-bar">
                       <span className="dg-dia-item-tipo">{x.desde === "esm_armar" ? (grupoListaArmar(x.pedido) === "biselados_armar" ? "Biselado · para armar" : "Esmerilado · para armar") : infoPestana(x.desde)?.label}</span>
@@ -31998,7 +32606,18 @@ function Style() {
       .dg-corte-barra { display:flex; align-items:flex-end; gap:16px; flex-wrap:wrap; padding:12px 14px; margin-bottom:14px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); border:1px solid rgba(var(--dg-line-rgb),.1); }
       .dg-corte-hoja { display:flex; flex-direction:column; gap:5px; }
       .dg-corte-hoja > span { display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600; color:var(--dg-text-dim); }
+      .dg-corte-hoja-varias { flex:1 1 100%; }
+      .dg-corte-hoja-varias + .dg-corte-hoja { flex-direction:row; align-items:center; gap:10px; }
+      .dg-corte-hojas { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+      .dg-corte-hojas-varias .dg-corte-medidas { padding:3px 2px 3px 8px; border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:var(--dg-r-control); }
       .dg-corte-medidas { display:flex; align-items:center; gap:6px; }
+      .dg-corte-medidas-no input { opacity:.45; text-decoration:line-through; }
+      .dg-corte-tilde { flex:none; display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; padding:0; border:2px solid rgba(var(--dg-line-rgb),.32); border-radius:var(--dg-r-detalle); background:var(--dg-surface); color:var(--dg-bg); cursor:pointer; }
+      .dg-corte-tilde[aria-checked="true"] { background:var(--dg-accent); border-color:var(--dg-accent); }
+      .dg-corte-tilde:disabled { cursor:default; }
+      .dg-corte-quitar { display:inline-flex; align-items:center; justify-content:center; width:30px; height:36px; padding:0; border:0; background:none; color:var(--dg-text-dim); cursor:pointer; }
+      .dg-corte-quitar:hover { color:var(--dg-danger); }
+      .dg-corte-otra { display:inline-flex; align-items:center; gap:5px; height:39px; padding:0 12px; font-size:13px; }
       .dg-corte-medidas input { width:70px; background:var(--dg-surface); border:1px solid rgba(var(--dg-line-rgb),.18); border-radius:var(--dg-r-control); padding:8px 6px; color:var(--dg-text); font-size:16px; font-weight:700; font-variant-numeric:tabular-nums; text-align:center; }
       .dg-corte-medidas i { font-style:normal; color:var(--dg-text-dim); }
       .dg-corte-medidas small { font-size:12px; color:var(--dg-text-dim); }
@@ -32035,6 +32654,7 @@ function Style() {
       .dg-hoja { min-width:0; padding:14px; border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); border:1px solid rgba(var(--dg-line-rgb),.14); }
       .dg-hoja-top { display:flex; align-items:baseline; gap:10px; margin-bottom:10px; }
       .dg-hoja-top h3 { margin:0; font-family:'Jost',sans-serif; font-size:20px; font-weight:700; color:var(--dg-text); }
+      .dg-hoja-top > b { padding:2px 9px; border-radius:var(--dg-r-detalle); background:var(--dg-accent); color:var(--dg-bg); font-size:15px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
       .dg-hoja-top > span { font-size:15px; font-weight:600; color:var(--dg-text); }
       .dg-hoja-top em { margin-left:auto; font-style:normal; font-size:12.5px; color:var(--dg-text-dim); font-variant-numeric:tabular-nums; }
       .dg-hoja-top button { margin-left:auto; }
@@ -32088,6 +32708,12 @@ function Style() {
       @media (max-width:640px) {
         .dg-corte-barra { gap:10px 14px; padding:11px 12px; }
         .dg-corte-medidas input { width:62px; }
+        .dg-corte-hojas:not(.dg-corte-hojas-varias) .dg-corte-otra { width:40px; padding:0; justify-content:center; }
+        .dg-corte-hojas:not(.dg-corte-hojas-varias) .dg-corte-otra span { display:none; }
+        .dg-corte-tilde { width:32px; height:32px; }
+        .dg-corte-quitar { width:36px; }
+        .dg-hoja-top-medida { flex-wrap:wrap; gap:4px 10px; }
+        .dg-hoja-top-medida > span { order:3; flex-basis:100%; }
         .dg-corte-print { display:none; }
         .dg-corte-que { flex:1 1 100%; }
         .dg-corte-que button { flex:1; padding-left:6px; padding-right:6px; }
@@ -32298,7 +32924,9 @@ function Style() {
         background:rgba(var(--dg-accent-rgb),0.1); border-radius:100px; padding:3px 9px; }
       .dg-fab-multi-body { background:var(--dg-bg); padding:12px 15px 14px; border-top:1px solid rgba(var(--dg-line-rgb),0.09); border-radius:0 0 8px 8px; }
       .dg-fab-multi-pasos { display:flex; flex-direction:column; gap:13px; margin:8px 0 4px; }
-      .dg-fab-multi-paso-top { display:flex; align-items:baseline; justify-content:space-between; margin-bottom:5px; }
+      .dg-fab-multi-paso-top { display:flex; align-items:center; gap:10px; margin-bottom:5px; }
+      .dg-fab-multi-paso-top strong { flex:1; }
+      .dg-fab-multi-paso-top .dg-menos { height:36px; }
       .dg-fab-multi-paso-top strong { font-family:'Jost',sans-serif; font-size:13px; color:var(--dg-text); }
       .dg-fab-multi-frac { font-family:'JetBrains Mono',monospace; font-size:13px; color:var(--dg-text-dim); }
       .dg-fab-multi-barra { height:6px; border-radius:100px; background:rgba(var(--dg-line-rgb),0.1); overflow:hidden; }
@@ -32622,6 +33250,27 @@ function Style() {
       .dg-fpaso-abierta { background:rgba(var(--dg-accent-rgb),.07); }
       .dg-fpaso-tarjeta { padding:2px 14px 14px; background:rgba(var(--dg-accent-rgb),.07); }
       .dg-fpaso-tarjeta .dg-fab-card { margin-bottom:0; }
+      .dg-desliz { position:relative; touch-action:pan-y pinch-zoom; }
+      .dg-desliz-va { overflow:hidden; -webkit-user-select:none; user-select:none; }
+      .dg-desliz-va .dg-desliz-carta { position:relative; background:var(--dg-surface); }
+      .dg-desliz-fondo { position:absolute; top:0; right:0; bottom:0; left:0; display:flex; align-items:center; gap:9px; padding:0 18px; background:rgba(var(--dg-line-rgb),.15); color:var(--dg-text); font-size:15px; }
+      .dg-desliz-izq .dg-desliz-fondo { justify-content:flex-end; }
+      .dg-desliz-ya .dg-desliz-fondo { background:var(--dg-accent-solido); color:var(--dg-on-accent); }
+      .dg-desliz-ya.dg-desliz-saca .dg-desliz-fondo { background:var(--dg-success); color:var(--dg-bg); }
+      .dg-elegir-dia { padding:8px 14px 14px 20px; border-top:1px solid rgba(var(--dg-line-rgb),.12); background:rgba(var(--dg-accent-rgb),.09); }
+      .dg-elegir-dia-cab { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:6px; font-size:16px; color:var(--dg-text); }
+      .dg-elegir-dia-cab button { flex:none; width:42px; height:42px; display:inline-flex; align-items:center; justify-content:center; padding:0; border:0; background:none; color:var(--dg-text-dim); cursor:pointer; }
+      .dg-elegir-dia-dias { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; padding-right:6px; }
+      .dg-elegir-dia-dias button { min-height:54px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; padding:5px 4px; border:1.5px solid var(--dg-accent); border-radius:var(--dg-r-control); background:var(--dg-surface); color:var(--dg-text); font-family:inherit; cursor:pointer; }
+      .dg-elegir-dia-dias b { font-size:15.5px; font-weight:700; white-space:nowrap; }
+      .dg-elegir-dia-dias small { font-size:13px; color:var(--dg-text-dim); }
+      .dg-elegir-dia-dias .dg-elegir-dia-lleno { color:var(--dg-warning); font-weight:700; }
+      .dg-dia-taller-body .dg-elegir-dia { padding-left:14px; border:1.5px solid var(--dg-accent); border-radius:var(--dg-r-bloque); }
+      .dg-dia-taller-body .dg-desliz + .dg-elegir-dia { margin-top:6px; }
+      .dg-plis-fuera { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:2px 10px; padding:9px 20px 11px; border-top:1px solid rgba(var(--dg-line-rgb),.12); font-size:14px; color:var(--dg-text-dim); }
+      .dg-plis-fuera button { min-height:36px; padding:0 4px; border:0; background:none; color:var(--dg-accent); font-family:inherit; font-size:14px; font-weight:700; cursor:pointer; }
+      .dg-recien { position:fixed; left:50%; bottom:26px; z-index:60; transform:translateX(-50%); display:flex; align-items:center; gap:14px; max-width:calc(100vw - 24px); padding:6px 8px 6px 18px; border-radius:var(--dg-r-tarjeta); background:var(--dg-text); color:var(--dg-bg); font-size:15px; font-weight:600; box-shadow:0 10px 30px -8px rgba(0,0,0,.6); }
+      .dg-recien button { display:inline-flex; align-items:center; gap:6px; min-height:42px; padding:0 13px; border:0; border-radius:var(--dg-r-control); background:var(--dg-accent-solido); color:var(--dg-on-accent); font-family:inherit; font-size:14.5px; font-weight:700; white-space:nowrap; cursor:pointer; }
       .dg-plis-vacio { margin:0; padding:22px 20px 24px; border-top:1px solid rgba(var(--dg-line-rgb),.12); font-size:15px; color:var(--dg-text-dim); }
       .dg-fpaso-caja { width:54px; height:52px; padding:0; display:inline-flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; border:2.5px solid rgba(var(--dg-line-rgb),.42); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); color:var(--dg-text); font-size:21px; font-weight:800; line-height:1; cursor:pointer; }
       .dg-fpaso-caja small { font-size:12px; font-weight:700; line-height:1; }
@@ -32630,6 +33279,13 @@ function Style() {
       .dg-fpaso-caja-medio { border-color:var(--dg-success); color:var(--dg-success); }
       .dg-fpaso-caja-no { opacity:.35; }
       .dg-fpaso-caja:disabled { cursor:default; }
+      .dg-menos { flex:none; width:40px; height:40px; padding:0; border:2px solid rgba(var(--dg-line-rgb),.32); border-radius:var(--dg-r-control); background:var(--dg-surface); color:var(--dg-text); font-family:inherit; font-size:16px; font-weight:800; line-height:1; cursor:pointer; }
+      .dg-menos:not(:disabled):hover { border-color:var(--dg-danger); color:var(--dg-danger); }
+      .dg-menos-no { opacity:0; cursor:default; }
+      .dg-fpaso-conmenos { display:flex; align-items:center; gap:7px; }
+      .dg-plis-varios .dg-fpaso > .dg-fpaso-caja { margin-right:47px; }
+      .dg-plis-varios .dg-fpaso > .dg-fpaso-cajas { margin-right:45px; }
+      .dg-plis-varios .dg-fpaso > .dg-fpaso-cajas-menos { margin-right:0; align-items:center; }
       .dg-fpaso-armar { grid-template-columns:auto 250px minmax(0,1fr) minmax(0,190px) 150px; }
       .dg-fpaso-info { display:contents; }
       .dg-fpaso-sale { justify-self:end; }
@@ -32671,6 +33327,10 @@ function Style() {
       @media (max-width:1020px) {
         .dg-fpaso { grid-template-columns:auto minmax(0,1fr) auto; gap:2px 11px; min-height:64px; padding:8px 20px; }
         .dg-fpaso > .dg-fpaso-caja, .dg-fpaso > .dg-fpaso-cajas { grid-row:1 / span 2; align-self:center; }
+        .dg-plis-varios .dg-fpaso > .dg-fpaso-caja, .dg-plis-varios .dg-fpaso > .dg-fpaso-cajas { margin-right:0; }
+        .dg-fpaso-conmenos { display:contents; }
+        .dg-fpaso-conmenos > .dg-fpaso-caja { grid-column:1; grid-row:1 / span 2; align-self:center; }
+        .dg-fpaso-conmenos > .dg-menos { grid-column:3; grid-row:1 / span 2; align-self:center; width:44px; height:44px; }
         .dg-fpaso-med { grid-column:2 / 4; gap:8px; }
         .dg-fpaso-med > div { white-space:nowrap; }
         .dg-fpaso-med .dg-fpaso-forma { flex-basis:26px; }
@@ -32678,6 +33338,9 @@ function Style() {
         .dg-fpaso-med > div { display:flex; align-items:baseline; gap:0 8px; }
         .dg-fpaso-med b { font-size:19px; }
         .dg-fpaso-info { grid-column:2 / 4; display:flex; flex-wrap:wrap; align-items:center; gap:4px 9px; min-width:0; }
+        .dg-fpaso-varios > .dg-fpaso-med, .dg-fpaso-varios > .dg-fpaso-info { grid-column:2; }
+        .dg-fpaso-varios > .dg-fpaso-med > div { min-width:0; overflow:hidden; }
+        .dg-fpaso-varios > .dg-fpaso-med > div > span { overflow:hidden; text-overflow:ellipsis; }
         .dg-fpaso-armar .dg-fpaso-que { flex:1 1 100%; }
         .dg-fpaso-sale .dg-emb-pill { padding:2px 7px; font-size:11px; }
         .dg-fpaso-que { gap:4px 6px; font-size:13px; }
@@ -32717,6 +33380,9 @@ function Style() {
         .dg-paso em { font-size:13px; }
         .dg-paso strong { padding:2px 7px; font-size:13.5px; }
         .dg-paso-on::after { display:none; }
+        .dg-elegir-dia { padding:6px 7px 13px 13px; }
+        .dg-elegir-dia-dias { grid-template-columns:repeat(2,minmax(0,1fr)); }
+        .dg-recien { bottom:calc(84px + env(safe-area-inset-bottom, 0px)); width:calc(100vw - 24px); justify-content:space-between; }
         .dg-plis-cab { padding:10px 13px 9px; }
         .dg-plis-cab h4 { font-size:17px; }
         .dg-plis-grupo { padding:7px 13px 5px; }
@@ -32813,6 +33479,7 @@ function Style() {
         .dg-tdia-solo-celu { display:block; }
         .dg-casillas { gap:3px; }
         .dg-tdia-tabla .dg-casilla { min-width:30px; height:36px; padding:0 3px; font-size:13px; }
+        .dg-tdia-tabla .dg-casillas .dg-menos { height:36px; font-size:13px; }
         .dg-tdia-fila > td { height:auto; }
         .dg-tdia-fila > td.dg-tdia-medida { font-size:13.5px; }
         .dg-tdia-cant { margin-left:4px; padding:0 4px; font-size:11px; }
@@ -32829,7 +33496,14 @@ function Style() {
       .dg-casilla:disabled { cursor:default; opacity:.45; }
       .dg-app[data-theme="light"] .dg-casilla:disabled { opacity:.62; }
       .dg-casilla-on, .dg-casilla-on:disabled { opacity:1; background:var(--dg-success); border-color:var(--dg-success); color:var(--dg-bg); }
+      .dg-casilla-on:not(:disabled):hover { color:var(--dg-bg); }
       .dg-casilla-medio { border-color:var(--dg-success); color:var(--dg-success); }
+      .dg-casillas .dg-menos { width:38px; height:38px; font-size:14px; }
+      /* Con varios espejos, la cuenta va abajo de la letra: así entra el «−1» sin
+         ensanchar la columna. */
+      .dg-tdia-tabla .dg-casillas-varios .dg-casilla { flex-direction:column; min-width:30px; width:36px; gap:2px; padding:0 2px; line-height:1; }
+      .dg-tdia-tabla .dg-casillas .dg-menos { width:30px; }
+      @media (max-width: 640px) { .dg-tdia-tabla .dg-casillas-varios .dg-casilla { width:30px; } }
       .dg-fab-menu-danger:hover { background: rgba(var(--dg-danger-rgb),0.12) !important; }
 
       @media (max-width:680px) {
@@ -34066,7 +34740,21 @@ function Style() {
       .dg-order-card.dg-order-group-listo { border:2px solid var(--dg-success); box-shadow:0 0 0 1px rgba(var(--dg-success-rgb),.12),0 10px 26px -20px rgba(var(--dg-success-rgb),.85); }
       .dg-order-card.dg-order-group-listo:hover { border-color:var(--dg-success); }
       .dg-order-group-listo > .dg-order-compact { background:linear-gradient(90deg,rgba(var(--dg-success-rgb),.105),var(--dg-order-info) 38%); }
-      .dg-order-ready-label { color:var(--dg-success) !important; }
+      .dg-order-compact-client > .dg-order-compact-step:not(.dg-ent) { font-size:14px; }
+      .dg-anda svg { margin-right:4px; vertical-align:-2.5px; stroke-width:3; }
+      .dg-anda svg, .dg-anda-verificado, .dg-anda-listo b, .dg-anda-listos { color:var(--dg-success); }
+      .dg-anda b { font-weight:700; }
+      .dg-anda-hecho { color:var(--dg-text); }
+      .dg-anda > * + b::before, .dg-anda > * + span::before { content:" · "; color:var(--dg-text-dim); font-weight:400; }
+      .dg-anda > svg + *::before { content:none; }
+      .dg-anda-cel { display:none; }
+      @media (max-width:1060px) {
+        .dg-order-compact-client > .dg-order-compact-step:not(.dg-ent) { font-size:13px; }
+        .dg-anda-pc { display:none; }
+        .dg-anda-cel { display:inline; }
+        .dg-anda > .dg-anda-verificado.dg-anda-pc + *::before { content:none; }
+      }
+      .dg-anda-aviso { display:inline-block; padding:0 9px; border-radius:var(--dg-r-detalle); background:var(--dg-warning); color:var(--dg-bg); font-size:12px; font-weight:800; line-height:17px; letter-spacing:.4px; text-transform:uppercase; }
       .dg-pedido-flag { display:inline-block; margin-left:7px; padding:1px 6px; border-radius:var(--dg-r-control); font-family:'JetBrains Mono',monospace; font-size:11px; font-weight:700; letter-spacing:0.3px; background:var(--dg-danger); color:#fff; vertical-align:middle; }
       .dg-urgente-toggle { display:flex; align-items:center; gap:7px; margin:0 0 12px; padding:8px 11px; border:1px solid rgba(var(--dg-danger-rgb),.3); border-radius:var(--dg-r-control); background:rgba(var(--dg-danger-rgb),.05); font-size:13px; font-weight:600; color:var(--dg-text); cursor:pointer; }
       .dg-urgente-toggle input { width:15px; height:15px; flex:none; }
@@ -34332,6 +35020,8 @@ function Style() {
         .dg-order-compact-client, .dg-order-compact-plata { display:contents; }
         .dg-order-compact-client strong { grid-column:1 / 3; grid-row:1; align-self:center; font-size:18px; line-height:1.2; white-space:normal; }
         .dg-order-compact-client > .dg-order-compact-step:not(.dg-ent) { grid-column:1 / 3; grid-row:2; align-self:center; line-height:1.25; white-space:normal; }
+
+        .dg-anda-aviso { line-height:16px; }
         .dg-order-compact-method { grid-column:3; grid-row:1; align-items:flex-end; }
         .dg-order-compact-method .dg-ent { padding:3px 10px; font-size:13px; }
         .dg-order-compact-balance { grid-column:3; grid-row:2; justify-self:end; font-size:12px; }
