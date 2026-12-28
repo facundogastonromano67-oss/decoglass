@@ -829,6 +829,22 @@ function marcarOrdenFabricaLeido() { ORDEN_FABRICA_LEIDO = true; }
 // que la app guarda sola espera a esto: hecho sobre la copia, no se guardaría
 // y quedaría anotado como hecho.
 let DATOS_FRESCOS = false;
+// Y si la pantalla se durmió, espera de nuevo (28/12/2026). Al volver a mirar
+// una app que quedó abierta, los pedidos y las listas llegan por separado: por
+// un segundo hay pedidos de hoy con listas de ayer. Con esa mezcla, el 18/12 a
+// las 21:50 la app metió dos espejos en una lista que ya estaba cerrada, y
+// amanecieron demorados sin que el taller los hubiera visto. Ahora lo que se
+// guarda solo espera a haber vuelto a leer todo; lo que toca una persona, no.
+//   VECES_DORMIDA: cuántas veces dejó de estar al día.
+//   LEIDO_HASTA: con cuál de esas veces se leyó lo que se ve (lo fija App).
+//   LATIDO: cuándo anduvo por última vez. Una computadora que se suspende con
+//   la app a la vista no avisa: se nota porque dejó de latir.
+let VECES_DORMIDA = 0, LEIDO_HASTA = 0, LATIDO = Date.now();
+const SIN_LATIR_MS = 30000;
+function fijarLeidoHasta(vez) { LEIDO_HASTA = vez; }
+function puedeGuardarSola(leidoHasta) {
+  return DATOS_FRESCOS && leidoHasta === VECES_DORMIDA && Date.now() - LATIDO < SIN_LATIR_MS;
+}
 function claveClienteVuelta(p) {
   if (p?.grupoId) return "g:" + p.grupoId;
   const c = String(p?.cliente || "").trim().toLowerCase();
@@ -841,6 +857,8 @@ function martesDesde(iso) {
 }
 function repartoAutomaticoSumados(pedidos, orden, hoyIso, trabas = {}) {
   const primero = primerDiaTaller(hoyIso);
+  // Con el taller cerrado, nada entra a la lista de hoy: va al día que sigue.
+  const primeroLibre = yaCerroElTaller(hoyIso) ? siguienteDiaTaller(primero) : primero;
   const sumados = {};
   const deAntes = new Set();
   let quitados = 0;
@@ -866,14 +884,14 @@ function repartoAutomaticoSumados(pedidos, orden, hoyIso, trabas = {}) {
     agregados.push({ id: p.id, fecha, desde });
   };
   // Lo que era de un día que ya pasó y no se hizo: hoy, esté trabado o no.
-  ["esm_cortar", "esm_armar"].forEach((desde) => candidatos(desde).filter((p) => deAntes.has(`${desde}|${p.id}`)).forEach((p) => poner(primero, p, desde)));
+  ["esm_cortar", "esm_armar"].forEach((desde) => candidatos(desde).filter((p) => deAntes.has(`${desde}|${p.id}`)).forEach((p) => poner(primeroLibre, p, desde)));
   const unidades = (p) => Math.max(1, Number(p.cant) || 1);
   const porId = new Map(vivos.map((p) => [p.id, p]));
   const usadoVueltas = (fecha) => (sumados[claveSumados("simples", fecha)] || [])
     .filter((x) => x.desde === "esm_armar").reduce((t, x) => t + (porId.has(x.id) ? unidades(porId.get(x.id)) : 1), 0);
   // Hoy, si ya está trabado, no recibe nada nuevo (es la lista que se entregó).
   const hoyTrabado = trabas?.[claveTraba("simples", primero)]?.estado === "trabada";
-  const dias = proximosDiasTaller(hoyIso, 40).filter((f) => !(f === primero && hoyTrabado));
+  const dias = proximosDiasTaller(hoyIso, 40).filter((f) => f >= primeroLibre && !(f === primero && hoyTrabado));
   // Vueltas del grabador y la biseladora, por cliente, la más vieja primero.
   const grupos = new Map();
   candidatos("esm_armar").sort((a, b) => fechaVuelta(a).localeCompare(fechaVuelta(b)) || (Number(a.orden) || 0) - (Number(b.orden) || 0))
@@ -888,7 +906,7 @@ function repartoAutomaticoSumados(pedidos, orden, hoyIso, trabas = {}) {
   });
   // Esmerilados para cortar: al martes (hoy, si es martes).
   const martes = martesDesde(primero);
-  candidatos("esm_cortar").sort(ordenPorDefectoPlana).forEach((p) => poner(martes, p, "esm_cortar"));
+  candidatos("esm_cortar").sort(ordenPorDefectoPlana).forEach((p) => poner(martes < primeroLibre ? primeroLibre : martes, p, "esm_cortar"));
   if (!agregados.length && !quitados) return null;
   return { sumados, agregados, quitados };
 }
@@ -2275,6 +2293,9 @@ function App() {
   const [saveState, setSaveState] = useState({ estado: "idle" });
   // Se está mostrando la copia del teléfono (null cuando ya llegó lo fresco).
   const [modoCopia, setModoCopia] = useState(null);
+  // Hasta qué vuelta está al día lo que se ve (ver puedeGuardarSola).
+  const [leidoHasta, setLeidoHasta] = useState(0);
+  fijarLeidoHasta(leidoHasta);
   const modoCopiaRef = useRef(null);
   const copiaProbadaRef = useRef(false);
   const [syncState, setSyncState] = useState("connecting");
@@ -2322,25 +2343,26 @@ function App() {
   // al entrar y cada 10 minutos. turnosConCierreAutomatico devuelve null si no
   // hay nada que cerrar, para no escribirle a la base en cada vuelta.
   useEffect(() => {
-    // Con la copia del teléfono en pantalla no: espera los datos nuevos (18/12/2026).
-    if (modoCopia) return undefined;
+    // Con datos viejos no: ni con la copia del teléfono ni recién despertada.
+    if (modoCopia || !puedeGuardarSola(leidoHasta)) return undefined;
     if (!Array.isArray(turnos) || !turnos.length) return undefined;
     const revisar = () => {
+      if (!puedeGuardarSola(leidoHasta)) return;
       const cerrados = turnosConCierreAutomatico(turnos);
       if (cerrados) persistTurnos(cerrados);
     };
     revisar();
     const id = window.setInterval(revisar, 10 * 60 * 1000);
     return () => window.clearInterval(id);
-  }, [turnos, modoCopia]);
+  }, [turnos, modoCopia, leidoHasta]);
 
   // La foto de las listas del día (20/11/2026): se lee una vez por día y por
   // sesión, y solo se escribe cuando hay algo que agregar. Antes de escribir se
   // vuelve a leer, para no pisar lo que haya agregado otro.
   const fotoListasHoy = useRef({ fecha: "", foto: undefined, guardando: false });
   useEffect(() => {
-    // Con la copia del teléfono en pantalla no: espera los datos nuevos (18/12/2026).
-    if (modoCopia) return undefined;
+    // Con datos viejos no: ni con la copia del teléfono ni recién despertada.
+    if (modoCopia || !puedeGuardarSola(leidoHasta)) return undefined;
     if (!session || !Array.isArray(pedidos) || !pedidos.length || !trabasTaller) return;
     const hoyIso = isoLocal(new Date());
     if (primerDiaTaller(hoyIso) !== hoyIso) return;
@@ -2364,7 +2386,7 @@ function App() {
       finally { ref.guardando = false; }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, pedidos, trabasTaller, ordenFabrica, modoCopia]);
+  }, [session, pedidos, trabasTaller, ordenFabrica, modoCopia, leidoHasta]);
 
   // Las listas del taller se traban solas (ver trabasAutomaticas): la de hoy
   // al abrir la app y las que vienen cuando llegan a su tope. Se revisa al
@@ -2374,10 +2396,11 @@ function App() {
   // día que se le anota a cada espejo).
   const trabasIntentadas = useRef(new Set());
   useEffect(() => {
-    // Con la copia del teléfono en pantalla no: espera los datos nuevos (18/12/2026).
-    if (modoCopia) return undefined;
+    // Con datos viejos no: ni con la copia del teléfono ni recién despertada.
+    if (modoCopia || !puedeGuardarSola(leidoHasta)) return undefined;
     if (!session || !Array.isArray(pedidos) || !pedidos.length || !trabasTaller) return undefined;
     const revisar = () => {
+      if (!puedeGuardarSola(leidoHasta)) return;
       const nuevo = trabasAutomaticas(pedidos, trabasTaller);
       if (!nuevo) return;
       // Cada cambio (trabar o destrabar) se intenta una sola vez por sesión.
@@ -2391,15 +2414,15 @@ function App() {
     revisar();
     const id = window.setInterval(revisar, 5 * 60 * 1000);
     return () => window.clearInterval(id);
-  }, [session, pedidos, trabasTaller, modoCopia]);
+  }, [session, pedidos, trabasTaller, modoCopia, leidoHasta]);
 
   // La fecha de la venta como fecha de salida, para los pedidos con envío ya
   // cargados (12/11/2026). Solo un admin o un encargado, una vez por sesión.
   // Es seguro aunque lo hagan dos a la vez: solo completa lo que está vacío.
   const fechaEnvioCopiada = useRef(false);
   useEffect(() => {
-    // Con la copia del teléfono en pantalla no: espera los datos nuevos (18/12/2026).
-    if (modoCopia) return undefined;
+    // Con datos viejos no: ni con la copia del teléfono ni recién despertada.
+    if (modoCopia || !puedeGuardarSola(leidoHasta)) return undefined;
     if (fechaEnvioCopiada.current || !session || !Array.isArray(pedidos) || !pedidos.length) return;
     const puede = session.role === "admin" || (session.role === "sector" && session.tipo !== "operario");
     if (!puede) return;
@@ -2410,21 +2433,21 @@ function App() {
     persistPedidos(nuevos);
     try { registrarActividad("Copió la fecha de entrega a los envíos", `${cuantos} pedido(s) con envío ya cargados: la fecha de la venta quedó como fecha de salida`); } catch (e) {}
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, pedidos, modoCopia]);
+  }, [session, pedidos, modoCopia, leidoHasta]);
 
   // Reclamos con espejo nuevo (20/11/2026): sus pasos siguen al pedido de
   // cambio (fábrica → listo → fecha de salida → entregado). Solo escribe si
   // algo cambió, y solo un admin o un encargado.
   useEffect(() => {
-    // Con la copia del teléfono en pantalla no: espera los datos nuevos (18/12/2026).
-    if (modoCopia) return undefined;
+    // Con datos viejos no: ni con la copia del teléfono ni recién despertada.
+    if (modoCopia || !puedeGuardarSola(leidoHasta)) return undefined;
     if (!session || !Array.isArray(pedidos) || !Array.isArray(reclamos)) return;
     const puede = session.role === "admin" || (session.role === "sector" && session.tipo !== "operario");
     if (!puede) return;
     const nuevos = sincronizarReclamosNuevos(reclamos, pedidos, isoLocal(new Date()));
     if (nuevos) persistReclamos(nuevos);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, pedidos, reclamos, modoCopia]);
+  }, [session, pedidos, reclamos, modoCopia, leidoHasta]);
 
   // Lo que hacen los demás llega en vivo (si la tabla del registro existe).
   useEffect(() => {
@@ -2603,31 +2626,71 @@ function App() {
     try { return document.visibilityState !== "hidden"; } catch (e) { return true; }
   };
 
+  // Las tres lecturas (esta, pedidos y reclamos) devuelven true si lo que se
+  // ve quedó al día.
   async function refreshSharedData(full = false) {
-    if (syncRefreshingRef.current) return;
+    if (syncRefreshingRef.current) return false;
     syncRefreshingRef.current = true;
     try {
       if (full) {
         const rows = await storage.getMany(SHARED_SYNC_KEYS);
         rows.forEach(applySharedRow);
-        return;
+        return true;
       }
 
       const versions = await storage.getVersions(SHARED_SYNC_KEYS);
       const changedKeys = versions
         .filter((row) => !syncVersionsRef.current[row.key] || row.updated_at > syncVersionsRef.current[row.key])
         .map((row) => row.key);
-      if (!changedKeys.length) return;
+      if (!changedKeys.length) return true;
 
       const rows = await storage.getMany(changedKeys);
       rows.forEach(applySharedRow);
+      return true;
     } catch (error) {
       // Si no hay conexión, conserva la información ya visible y vuelve a
       // intentar en el siguiente ciclo automático.
+      VECES_DORMIDA += 1;
+      return false;
     } finally {
       syncRefreshingRef.current = false;
     }
   }
+
+  // Al volver a mirarla, primero ponerse al día (28/12/2026, ver
+  // puedeGuardarSola). Si no se pudo leer, prueba de nuevo en cada latido.
+  const cargandoRef = useRef(0);
+  const poniendoseAlDiaRef = useRef(false);
+  async function ponerseAlDia() {
+    if (!DATOS_FRESCOS || cargandoRef.current || poniendoseAlDiaRef.current || !pestanaVisible()) return;
+    poniendoseAlDiaRef.current = true;
+    // Una lectura que ya venía en camino pudo salir antes de dormirse: se la
+    // deja terminar y se lee de nuevo.
+    const enCamino = () => syncRefreshingRef.current || pedidosRefreshingRef.current || reclamosRefreshingRef.current;
+    for (let i = 0; i < 20 && enCamino(); i++) await new Promise((listo) => setTimeout(listo, 200));
+    const vez = VECES_DORMIDA;
+    const leidos = await Promise.all([refreshSharedData(false), refreshPedidos(), refreshReclamos()]);
+    poniendoseAlDiaRef.current = false;
+    if (leidos.every(Boolean)) setLeidoHasta(vez);
+  }
+  useEffect(() => {
+    const latir = () => {
+      if (Date.now() - LATIDO > SIN_LATIR_MS) VECES_DORMIDA += 1;
+      LATIDO = Date.now();
+      if (LEIDO_HASTA !== VECES_DORMIDA) ponerseAlDia();
+    };
+    const alCambiar = () => { if (pestanaVisible()) latir(); else VECES_DORMIDA += 1; };
+    const conInternet = () => { VECES_DORMIDA += 1; latir(); };
+    latir();
+    const id = window.setInterval(latir, 4000);
+    document.addEventListener("visibilitychange", alCambiar);
+    window.addEventListener("online", conInternet);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", alCambiar);
+      window.removeEventListener("online", conInternet);
+    };
+  }, [loading]);
 
   useEffect(() => {
     if (loading) return undefined;
@@ -2671,14 +2734,19 @@ function App() {
   // siempre trae la versión real de todos — nunca puede "perder" el cambio de
   // otra persona, porque nadie reescribe el conjunto entero al guardar.
   async function refreshPedidos(forzar = false) {
-    if (pedidosRefreshingRef.current) return;
+    if (pedidosRefreshingRef.current) return false;
     pedidosRefreshingRef.current = true;
     try {
-      if (!forzar && !(await tablaCambio("pedidos", pedidosStore))) return;
+      if (!forzar && !(await tablaCambio("pedidos", pedidosStore))) return true;
       const frescos = normalizarOrdenesPorGrupo(await pedidosStore.getAll());
       setPedidos(frescos);
+      return true;
     } catch (e) {
-      // sin conexión: se mantiene lo que ya está visible
+      // sin conexión: se mantiene lo que ya está visible. La huella se olvida:
+      // si no, la próxima vez parecería que ya los había bajado.
+      delete huellasRef.current.pedidos;
+      VECES_DORMIDA += 1;
+      return false;
     } finally {
       pedidosRefreshingRef.current = false;
     }
@@ -2686,13 +2754,16 @@ function App() {
 
   function crearRefrescador(store, setter, refreshingRef, nombre) {
     return async function refrescar(forzar = false) {
-      if (refreshingRef.current) return;
+      if (refreshingRef.current) return false;
       refreshingRef.current = true;
       try {
-        if (!forzar && !(await tablaCambio(nombre, store))) return;
+        if (!forzar && !(await tablaCambio(nombre, store))) return true;
         setter(await store.getAll());
+        return true;
       } catch (e) {
-        // sin conexión: se mantiene lo que ya está visible
+        // sin conexión: se mantiene lo que ya está visible (y se olvida la huella)
+        delete huellasRef.current[nombre];
+        return false;
       } finally {
         refreshingRef.current = false;
       }
@@ -2833,6 +2904,7 @@ function App() {
     }
     // Si tarda demasiado, tampoco dejamos la pantalla colgada.
     const reloj = setTimeout(() => avisarError("La base de datos no respondió a tiempo."), 25000);
+    cargandoRef.current += 1;
     try {
       const crudo = await cargarTodo();
       setErrorCarga("");
@@ -2845,6 +2917,7 @@ function App() {
       const detalle = String((e && (e.message || e.name)) || e || "").slice(0, 160);
       avisarError(detalle || "No se pudo conectar con la base de datos.");
     } finally {
+      cargandoRef.current -= 1;
       clearTimeout(reloj);
     }
   }
@@ -2855,6 +2928,7 @@ function App() {
     // puede escribir (pasa «permiso») aunque la base esté pausada.
     const permiso = copia ? undefined : { forzar: true };
     const crudo = {};
+    const vez = copia ? 0 : (VECES_DORMIDA += 1);
     if (copia) {
       precargarDesdeCopia(copia.kv, [...CLAVES_DEL_ARRANQUE, ...CLAVES_VIEJAS_DE_MIGRACION]);
     } else {
@@ -3145,6 +3219,7 @@ function App() {
       pausarEscrituras(false);
       modoCopiaRef.current = null;
       setModoCopia(null);
+      setLeidoHasta(vez);
     }
     setLoading(false);
     return crudo;
@@ -4643,7 +4718,7 @@ function useMercadoLibre(session, pedidos, onChangePedidos, onRegistrar) {
       setVentas(d.ventas || []);
       setError("");
       const actuales = pedidosRef.current;
-      if (Array.isArray(actuales)) {
+      if (Array.isArray(actuales) && puedeGuardarSola(LEIDO_HASTA)) {
         const nuevos = pedidosNuevosDeVentasML(d.ventas, actuales, d.desde || est.desde);
         if (nuevos.length) {
           cambiarRef.current([...actuales, ...nuevos]);
@@ -4665,7 +4740,7 @@ function useMercadoLibre(session, pedidos, onChangePedidos, onRegistrar) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [habilitado]);
   // Cuando llegan los pedidos por primera vez, se arman los que falten.
-  const pedidosCargados = Array.isArray(pedidos) && DATOS_FRESCOS;
+  const pedidosCargados = Array.isArray(pedidos) && puedeGuardarSola(LEIDO_HASTA);
   useEffect(() => {
     if (!pedidosCargados || !Array.isArray(ventas) || !estado?.conectado) return;
     const nuevos = pedidosNuevosDeVentasML(ventas, pedidosRef.current, estado.desde);
@@ -10262,6 +10337,16 @@ function primerDiaTaller(hoyIso) {
   const f = new Date(y, m - 1, d);
   return f.getDay() === 0 ? siguienteDiaTaller(hoyIso) : hoyIso;
 }
+// El taller termina a las 17, y los sábados a las 13.
+const horaDeCierre = (fecha) => (new Date(`${fecha}T12:00:00`).getDay() === 6 ? 13 : 17);
+function jornadaTerminada(fecha, ahora) {
+  const hoy = isoLocal(ahora);
+  return fecha === hoy ? ahora.getHours() >= horaDeCierre(fecha) : fecha < hoy;
+}
+// ¿Hoy se trabajó y ya cerraron? Un domingo no: la lista que sigue es la del lunes.
+function yaCerroElTaller(hoyIso, ahora = new Date()) {
+  return hoyIso === isoLocal(ahora) && primerDiaTaller(hoyIso) === hoyIso && jornadaTerminada(hoyIso, ahora);
+}
 // Un día fijado a mano que cae en domingo pasa al lunes; uno que ya pasó, a hoy.
 function diaFijadoValido(dia, primero) {
   if (!dia || !/^\d{4}-\d{2}-\d{2}$/.test(dia)) return "";
@@ -10560,6 +10645,13 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
   // prometido: puede entrar en el día trabado siguiente.
   const fechasTrabadas = [...trabas.keys()].sort();
   const prometidoAntesDe = (fecha, id) => fechasTrabadas.some((f) => f < fecha && trabas.get(f).has(id));
+  // Con el taller cerrado, la lista de hoy se queda con lo que tenía
+  // (28/12/2026). Antes, si a la noche Facundo pasaba un espejo a otro día, el
+  // que seguía ocupaba su lugar y amanecía demorado sin que el taller lo
+  // hubiera tenido. Lo que se pone a mano entra igual. Si es una lista trabada
+  // y en todo el día nadie abrió Fábrica (que les anota el día), se ve entera.
+  const hoyCompleta = !listaSinTope(listaId) && yaCerroElTaller(hoyIso)
+    && (!trabas.has(hoyIso) || (pedidos || []).some((p) => p?.diaPlan === hoyIso));
 
   const dias = [];
   let fecha = primero;
@@ -10617,7 +10709,7 @@ function planTaller(pedidos, hoyIso, listaId = "simples", trabas = trabasDeLaLis
       else tomar(x, x.partible ? Math.min(x.restantes, Math.max(1, libre())) : x.restantes, x.aMano);
       x.fijado = "";
     });
-    const candidatos = quedan
+    const candidatos = hoyCompleta && fecha === hoyIso ? [] : quedan
       .filter((x) => !x.fijado && x.restantes > 0
         && (!trabada || trabada.has(x.pedido.id) || prometidoAntesDe(fecha, x.pedido.id)))
       .sort(ordenDelDia);
@@ -20462,11 +20554,12 @@ function OptimizadorCortePanel({ pedidos, onChange, session, onRegistrar, ordenF
     : cortesAlDia(propio || soltar(deHoy?.[deHoy.enUso]), { piezas, proximos, porId, hoja, medidas, rehacer: !propio })),
     [dato, piezas, proximos, porId, hoja, medidas, DATOS_FRESCOS]);
   const base = { hoja, atrasados: conAtrasados, fecha: lista.fecha, enUso: deHoy?.enUso || "", dia: deHoy?.dia || null, semana: deHoy?.semana || null };
+  const alDia = LEIDO_HASTA;
   useEffect(() => {
-    if (!cortes || cortes === propio || !DATOS_FRESCOS || !(cortes.hojas.length || propio)) return undefined;
-    const t = setTimeout(() => guardar({ ...base, [alcance]: cortes }), 1200);
+    if (!cortes || cortes === propio || !puedeGuardarSola(alDia) || !(cortes.hojas.length || propio)) return undefined;
+    const t = setTimeout(() => { if (puedeGuardarSola(alDia)) guardar({ ...base, [alcance]: cortes }); }, 1200);
     return () => clearTimeout(t);
-  }, [cortes, propio, alcance]);
+  }, [cortes, propio, alcance, alDia]);
   const queFalta = [...piezas, ...proximos].map((q) => q.id + q.i + q.dia).join();
   useEffect(() => {
     if (!cortes?.hojas.length || alcance !== "dia") return undefined;
@@ -23202,12 +23295,6 @@ function HoyPasoAPaso({ dia, hoyIso, canEdit, onMarcar, onDeshacer, onSumar, onL
 const REGISTRO_DESDE = "2026-11-20"; // la primera foto de las listas
 const CONTEO_DESDE = "2026-12-28";   // el primer día que el taller cuenta insumos
 
-// El taller termina a las 17, y los sábados a las 13.
-const horaDeCierre = (fecha) => (new Date(`${fecha}T12:00:00`).getDay() === 6 ? 13 : 17);
-function jornadaTerminada(fecha, ahora) {
-  const hoy = isoLocal(ahora);
-  return fecha === hoy ? ahora.getHours() >= horaDeCierre(fecha) : fecha < hoy;
-}
 // Qué día se hizo cada paso de un espejo. Si el paso está hecho y nadie lo
 // marcó (el pedido se dio por listo entero), vale el día del paso que sigue o
 // el día en que quedó listo.
@@ -23739,8 +23826,9 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
   // Las vueltas del grabador y los esmerilados para cortar entran solos a un día.
   // Solo cuando el orden de fábrica se leyó bien, para no pisarlo.
   const firmaRepartoAuto = useRef("");
+  const alDia = LEIDO_HASTA;
   useEffect(() => {
-    if (!onChangeOrdenFabrica || !canEdit || !ORDEN_FABRICA_LEIDO || !DATOS_FRESCOS) return;
+    if (!onChangeOrdenFabrica || !canEdit || !ORDEN_FABRICA_LEIDO || !puedeGuardarSola(alDia)) return;
     const nuevo = repartoAutomaticoSumados(pedidos, ordenFabrica, hoyTaller, trabasTaller);
     if (!nuevo) return;
     const firma = JSON.stringify([nuevo.agregados, nuevo.quitados]);
@@ -23751,7 +23839,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
       const p = pedidos.find((x) => x.id === a.id);
       if (p) onRegistrar("La app sumó un espejo a un día", `#${p.orden} — ${p.cliente || "Sin nombre"} — ${a.desde === "esm_cortar" ? "esmerilado para cortar" : "volvió para armar"} → ${nombreDiaTaller(a.fecha, hoyTaller)}`);
     });
-  }, [pedidos, ordenFabrica, hoyTaller, trabasTaller]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pedidos, ordenFabrica, hoyTaller, trabasTaller, alDia]); // eslint-disable-line react-hooks/exhaustive-deps
   // Los espejos sumados a mano al remito del grabador (ver AgregarAlRemitoGrabado).
   const lineasRemitoHoy = lineasRemitoGrabadoDeHoy(ordenFabrica, hoyTaller);
   const [diasAbiertos, setDiasAbiertos] = useState(() => new Set([primerDiaTaller(isoLocal(new Date())), "demorados"]));
@@ -23843,7 +23931,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
   // se fije, que es como funcionaba antes.
   const diasYaEscritos = useRef(new Set());
   useEffect(() => {
-    if (!canEdit || !pedidos.length || !DATOS_FRESCOS) return;
+    if (!canEdit || !pedidos.length || !puedeGuardarSola(alDia)) return;
     const hoy = primerDiaTaller(hoyTaller);
     const sinDia = new Set();
     ["simples", "esm_cortar"].forEach((id) => {
@@ -23855,7 +23943,7 @@ function FabricaPedidosPage({ pedidos, onChange: onChangeSinDia, canEdit, puedeB
     if (!sinDia.size) return;
     sinDia.forEach((id) => diasYaEscritos.current.add(id));
     onChange(pedidos.map((p) => (sinDia.has(p.id) ? { ...p, diaPlan: hoy } : p)));
-  }, [pedidos, canEdit, hoyTaller, DATOS_FRESCOS]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pedidos, canEdit, hoyTaller, alDia]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Tabla del día: abierta de entrada, porque es lo primero que mira el taller.
   const [tablaDiaAbierta, setTablaDiaAbierta] = useState(true);
@@ -29571,13 +29659,14 @@ function SectorPage({
   const yaTuvoHoy = (Array.isArray(turnos) ? turnos : []).some((t) => String(t.persona || "") === personaAuto && sectorDelTurno(t) === sector.id && t.fecha === hoyTurno);
   const horaAhora = new Date().getHours();
   const enHorario = horaAhora >= HORA_APERTURA_AUTOMATICA && horaAhora < HORA_CIERRE_AUTOMATICO;
+  const alDia = LEIDO_HASTA;
   useEffect(() => {
-    if (!entradaAuto || !personaAuto || !esSuSector || yaTieneTurno || yaTuvoHoy || !enHorario || !DATOS_FRESCOS) return;
+    if (!entradaAuto || !personaAuto || !esSuSector || yaTieneTurno || yaTuvoHoy || !enHorario || !puedeGuardarSola(alDia)) return;
     onChangeTurnos([nuevoTurno(personaAuto, sector.id, true), ...(Array.isArray(turnos) ? turnos : [])]);
     // La lista de turnos queda fuera de las dependencias a propósito: con ella
     // adentro el efecto se volvería a disparar y abriría un segundo turno.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entradaAuto, personaAuto, esSuSector, yaTieneTurno, yaTuvoHoy, enHorario, sector.id, DATOS_FRESCOS]);
+  }, [entradaAuto, personaAuto, esSuSector, yaTieneTurno, yaTuvoHoy, enHorario, sector.id, alDia]);
   const Icon = ICONS[sector.icon];
   const esEncargado = session?.role === "sector" && session.tipo !== "operario";
   const puedeBorrar = isAdmin || esEncargado; // los operarios no borran registros
