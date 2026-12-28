@@ -18123,29 +18123,84 @@ function RendicionFletePanel({ pedidos, onChange, canEdit, onRegistrar }) {
   );
 }
 
+// ===== RETIROS EN EL LOCAL (rehecho el 28/12/2026) ==========================
+// Pedido de Facundo: «en Retiros que ya vengan las fechas cargadas, las del
+// pedido». Cada venta va en el día que dijo el cliente y, si todavía no dijo
+// nada, en la fecha del pedido. La del pedido no se copia: se lee, así que si
+// la cambian en Ventas acá cambia sola.
+function filasDeRetiro(pedidos) {
+  const porVenta = new Map();
+  (pedidos || []).forEach((p) => {
+    if (!p || p.metodo !== "Retira" || p.estado === "Entregado" || p.estado === "Cancelado") return;
+    const clave = p.grupoId || p.id;
+    if (!porVenta.has(clave)) porVenta.set(clave, []);
+    porVenta.get(clave).push(p);
+  });
+  const filas = [...porVenta.entries()].map(([clave, suyos]) => {
+    const items = suyos.slice().sort((a, b) => (a.orden || 0) - (b.orden || 0));
+    const p = items[0];
+    const listosN = items.filter(pedidoEstaListo).length;
+    const dijo = items.map((x) => x.fechaEnvio).filter(Boolean).sort()[0] || "";
+    // Se lo llevan todo junto: vale la fecha del último espejo.
+    const delPedido = items.map((x) => x.listo).filter(Boolean).sort().pop() || "";
+    return {
+      clave, p, items, listosN, dijo, delPedido, fecha: dijo || delPedido,
+      // Con algún espejo en fábrica todavía no se avisa: vendría a buscar la mitad.
+      enProduccion: listosN < items.length,
+      cliente: p.cliente || "Sin nombre",
+      horario: p.horarioEntrega || "",
+      productos: items.map((x) => [cantU(x).trim(), x.ancho && x.alto ? medidaEspejo(x, { cm: false }) : "", formaAparte(x)].filter(Boolean).join(" ")).join(", "),
+      avisado: items.every((x) => x.clienteAvisado),
+      avisadoEl: diaDeFecha(p.clienteAvisadoFecha),
+      listoDesde: items.map((x) => diaDeFecha(x.produccionListaFecha)).filter(Boolean).sort().pop() || "",
+      saldo: items.reduce((t, x) => t + Math.max(0, pedidoSaldo(x)), 0),
+    };
+  });
+  const turno = (f) => { const i = TURNOS_ENVIO.findIndex((t) => t.id === f.horario); return i < 0 ? 9 : i; };
+  // Adentro del día: primero los que ya se pueden llevar.
+  return filas.sort((a, b) => (a.fecha || "9999").localeCompare(b.fecha || "9999")
+    || Number(a.enProduccion) - Number(b.enProduccion) || turno(a) - turno(b) || (a.p.orden || 0) - (b.p.orden || 0));
+}
+// El mensaje no puede esperarlo un día que ya pasó: ahí le vuelve a preguntar.
+const mensajeDeRetiro = (f, hoy) => mensajeRetiro(f.dijo && f.dijo < hoy ? f.items.map((x) => ({ ...x, fechaEnvio: "" })) : f.items);
+
+// El día se guarda un momento después de elegirlo: si guardara con cada número
+// que escriben, la tarjeta saltaría de día a mitad de camino.
+function DiaDelRetiro({ valor, disabled, onGuardar }) {
+  const [texto, setTexto] = useState(null);
+  const pendiente = useRef(null);
+  const guardarYa = useRef(null);
+  guardarYa.current = () => {
+    const v = pendiente.current;
+    pendiente.current = null;
+    if (v === null) return;
+    setTexto(null);
+    if (v !== valor && (!v || v >= "2020-01-01")) onGuardar(v);
+  };
+  useEffect(() => {
+    if (texto === null) return;
+    const t = setTimeout(() => guardarYa.current(), 900);
+    return () => clearTimeout(t);
+  }, [texto]);
+  useEffect(() => () => guardarYa.current(), []);
+  return <input type="date" disabled={disabled} value={texto === null ? valor : texto} onChange={(e) => { pendiente.current = e.target.value; setTexto(e.target.value); }} onBlur={() => guardarYa.current()} />;
+}
+
 function RetirosPanel({ pedidos, onChange, canEdit, onCreateIncome, onRegistrar }) {
   const [busqueda, setBusqueda] = useState("");
   const [filaAbierta, setFilaAbierta] = useState(null);
   const [copiado, setCopiado] = useState(null);
+  const [diasCerrados, setDiasCerrados] = useState(() => new Set());
+  const hoy = isoLocal(new Date());
+  const buscando = !!busqueda.trim();
+  const filas = filasDeRetiro(filtrarPedidosConSuGrupo((pedidos || []).filter((p) => p.metodo === "Retira"), busqueda));
+  const cajas = cajasDeSalidas(filas, hoy);
+  const listos = filas.filter((f) => !f.enProduccion).length;
+  const totalSaldo = filas.reduce((t, f) => t + f.saldo, 0);
 
-  const deRetiro = (pedidos || []).filter((p) => p.metodo === "Retira" && p.estado !== "Entregado" && p.estado !== "Cancelado");
-  // Un pedido = una fila, aunque tenga varios espejos.
-  const agrupar = (lista) => {
-    const m = new Map();
-    lista.forEach((p) => {
-      const clave = p.grupoId || p.id;
-      if (!m.has(clave)) m.set(clave, []);
-      m.get(clave).push(p);
-    });
-    return [...m.values()].map((items) => items.slice().sort((a, b) => (a.orden || 0) - (b.orden || 0)));
-  };
-  // Para retirar: los que tienen TODO listo. Los que todavía tienen algo en
-  // fábrica se cuentan arriba, pero no se avisan: el cliente vendría a buscar
-  // la mitad.
-  const grupos = agrupar(filtrarPedidosConSuGrupo(deRetiro, busqueda));
-  const listos = grupos.filter((items) => items.every(pedidoEstaListo));
-  const enFabrica = grupos.length - listos.length;
-
+  function alternarDia(id) {
+    setDiasCerrados((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  }
   function updateGrupo(p, patch) {
     const grupo = p.grupoId || p.id;
     onChange(pedidos.map((x) => ((x.grupoId || x.id) === grupo ? { ...x, ...patch } : x)));
@@ -18168,182 +18223,170 @@ ${preguntaDeEntrega(prep)}`)) return;
     if (onRegistrar) onRegistrar("Marcó retirado", `#${items[0].orden} — ${items[0].cliente} — ${prep.cuantos} espejo(s)`);
     setFilaAbierta(null);
   }
-  function copiarMensaje(items) {
-    const texto = mensajeRetiro(items);
+  function copiarMensaje(f) {
     if (!navigator.clipboard) return;
-    navigator.clipboard.writeText(texto).then(() => {
-      setCopiado(items[0].grupoId || items[0].id);
+    navigator.clipboard.writeText(mensajeDeRetiro(f, hoy)).then(() => {
+      setCopiado(f.clave);
       window.setTimeout(() => setCopiado(null), 2000);
     });
   }
 
-  const hoy = isoLocal(new Date());
-  const filas = listos.map((items) => {
-    const p = items[0];
-    return {
-      clave: p.grupoId || p.id, p, items,
-      cliente: p.cliente || "Sin nombre",
-      listoDesde: items.map((x) => String(x.produccionListaFecha || "").slice(0, 10)).filter(Boolean).sort().pop() || "",
-      productos: items.map((x) => [cantU(x).trim(), x.ancho && x.alto ? medidaEspejo(x, { cm: false }) : "", formaAparte(x)].filter(Boolean).join(" ")).join(", "),
-      avisado: items.every((x) => x.clienteAvisado),
-      viene: p.fechaEnvio || "",
-      saldo: items.reduce((t, x) => t + Math.max(0, pedidoSaldo(x)), 0),
-    };
-  })
-    // Primero los que vienen (por día), después los que todavía no dijeron cuándo.
-    .sort((a, b) => (a.viene || "9999").localeCompare(b.viene || "9999") || a.listoDesde.localeCompare(b.listoDesde));
-  const sinAvisar = filas.filter((f) => !f.avisado).length;
-  const vienenHoy = filas.filter((f) => f.viene === hoy).length;
-  const totalSaldo = filas.reduce((t, f) => t + f.saldo, 0);
+  // Todo lo del retiro, al tocar la tarjeta.
+  function detalle(f) {
+    const tel = soloDigitos(f.p.celular).length >= 6;
+    return (
+      <div className="dg-salida-panel" onClick={(ev) => ev.stopPropagation()}>
+        <div className="dg-salida-bloque">
+          <div className="dg-salida-tit">En qué anda</div>
+          <ul className="dg-salida-checks">
+            <li className={f.enProduccion ? "" : "dg-salida-ok"}>
+              <span className="dg-salida-marca" aria-hidden="true">{f.enProduccion ? null : <Check size={13} />}</span>
+              {f.enProduccion ? (f.listosN > 0 ? `${f.listosN} de ${f.items.length} espejos listos` : "Todavía en fábrica") : f.items.length > 1 ? `Los ${f.items.length} espejos listos` : "Espejo listo"}{!f.enProduccion && f.listoDesde && <small> · {fechaEntregaCorta(f.listoDesde)}</small>}
+            </li>
+            <li className={f.avisado ? "dg-salida-ok" : ""}>
+              <span className="dg-salida-marca" aria-hidden="true">{f.avisado ? <Check size={13} /> : null}</span>
+              Cliente avisado{f.avisado && f.avisadoEl && <small> · {fechaEntregaCorta(f.avisadoEl)}</small>}
+            </li>
+            <li><span className="dg-salida-marca" aria-hidden="true" />Retirado</li>
+          </ul>
+        </div>
+        <div className="dg-salida-bloque">
+          <div className="dg-salida-tit">Cuándo viene</div>
+          {aclaracionEntregaDe(f.items) && <div className="dg-aclaracion dg-aclaracion-entrega" style={{ marginBottom: 8 }}><span>Aclaración</span>{aclaracionEntregaDe(f.items)}</div>}
+          <div className="dg-salida-campos">
+            <label>
+              <span>{f.dijo ? `Día (el pedido decía ${fechaEntregaCorta(f.delPedido) || "sin fecha"})` : f.delPedido ? "Día (el del pedido)" : "Día"}</span>
+              <DiaDelRetiro valor={f.fecha} disabled={!canEdit} onGuardar={(v) => updateGrupo(f.p, { fechaEnvio: v === f.delPedido ? "" : v })} />
+            </label>
+            <label>
+              <span>Horario</span>
+              <select disabled={!canEdit} value={TURNOS_ENVIO.some((t) => t.id === f.horario) ? f.horario : ""} onChange={(e) => updateGrupo(f.p, { horarioEntrega: e.target.value })}>
+                <option value="">A coordinar</option>
+                {TURNOS_ENVIO.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+              </select>
+            </label>
+          </div>
+        </div>
+        <div className="dg-salida-bloque">
+          <div className="dg-salida-tit">La plata</div>
+          <ul className="dg-salida-plata">
+            <li><span>Total</span><b>{money(f.items.reduce((t, x) => t + (Number(x.monto) || 0), 0))}</b></li>
+            <li><span>Pagó</span><b>{money(f.items.reduce((t, x) => t + (Number(x.anticipo) || 0), 0))}</b></li>
+            <li className="dg-salida-plata-total"><span>Cobrar cuando retira</span><b>{money(f.saldo)}</b></li>
+          </ul>
+        </div>
+        <div className="dg-salida-bloque dg-salida-bloque-ancho">
+          <div className="dg-form-actions">
+            {tel && <a className="dg-btn-ghost dg-mini-btn" href={`tel:${soloDigitos(f.p.celular)}`}><Phone size={13} /> {f.p.celular}</a>}
+            {!f.enProduccion && (
+              <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => copiarMensaje(f)}>
+                {copiado === f.clave ? <Check size={13} /> : <Copy size={13} />} {copiado === f.clave ? "Copiado" : "Copiar el mensaje"}
+              </button>
+            )}
+            {canEdit && !f.enProduccion && !f.avisado && (
+              <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => marcarAvisado(f.items)}><Check size={13} /> Ya le avisé por otro lado</button>
+            )}
+            {canEdit && !f.enProduccion && f.avisado && (
+              <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => updateGrupo(f.p, { clienteAvisado: false, clienteAvisadoFecha: "" })}><RotateCcw size={13} /> Todavía no le avisé</button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function tarjeta(f, pasado) {
+    const abierta = filaAbierta === f.clave;
+    const wa = waLink(f.p.celular);
+    const nota = aclaracionEntregaDe(f.items);
+    return (
+      <article key={f.clave} className={`dg-sal dg-ret dg-fila-ent-retira ${f.enProduccion ? "dg-sal-fabrica" : ""} ${abierta ? "dg-sal-abierta" : ""}`}>
+        <div className="dg-sal-fila" onClick={() => setFilaAbierta(abierta ? null : f.clave)}>
+          <span className="dg-sal-quien">
+            <button type="button" className="dg-sal-nombre" aria-expanded={abierta}>{f.cliente}</button>
+            <span className="dg-sal-marcas">
+              {pasado && <span className="dg-envios-chip-tipo dg-sal-era">era para el {fechaLargaCorta(f.fecha)}</span>}
+              {f.enProduccion && (
+                <span className="dg-envios-chip-tipo dg-chip-fabrica">
+                  {f.listosN > 0 ? `${f.listosN} de ${f.items.length} listos` : f.items.every((x) => x.estado === "Sin pasar a fábrica") ? "Sin pasar a fábrica" : "En fábrica"}
+                </span>
+              )}
+              {!f.enProduccion && (f.avisado
+                ? <span className="dg-envios-chip-tipo dg-sal-confirmo"><Check size={11} /> Avisado{f.avisadoEl && ` ${fechaEntregaCorta(f.avisadoEl)}`}</span>
+                : <span className="dg-envios-chip-tipo dg-ret-falta">Falta avisarle</span>)}
+              {!pasado && (f.dijo || f.horario) && <span className="dg-envios-chip-tipo dg-ret-viene">{f.horario ? `Viene ${f.horario.toLowerCase()}` : "Viene este día"}</span>}
+              {transferenciaSinAcreditar(f.items) && <span className="dg-envios-chip-tipo dg-chip-transf">Falta acreditar la transferencia</span>}
+              {nota && <span className="dg-envios-chip-tipo dg-chip-nota" title={nota}>Nota</span>}
+            </span>
+          </span>
+          <span className="dg-sal-espejos">{f.productos}</span>
+          <span className="dg-ret-tel">{f.p.celular || "sin teléfono"}</span>
+          <span className={`dg-ret-plata ${f.saldo > 0 ? "" : "dg-ret-pagado"}`}>{f.saldo > 0 ? <>cobrar <b>{money(f.saldo)}</b></> : "pagado"}</span>
+          <span className="dg-sal-botones" onClick={(ev) => ev.stopPropagation()}>
+            {wa ? (
+              <a className={`dg-sal-btn dg-sal-msj ${f.enProduccion || f.avisado ? "dg-sal-msj-ya" : ""}`} target="_blank" rel="noopener noreferrer"
+                href={f.enProduccion ? wa : `${wa}?text=${encodeURIComponent(mensajeDeRetiro(f, hoy))}`}
+                title={f.enProduccion ? `Escribirle a ${f.cliente} por WhatsApp` : f.avisado ? "Mandarle el mensaje de nuevo" : "Avisarle que está listo y dejarlo avisado"}
+                onClick={() => { if (canEdit && !f.enProduccion && !f.avisado) marcarAvisado(f.items); }}>
+                <MessageCircle size={15} /> {f.enProduccion || f.avisado ? "Mensaje" : "Avisarle"}
+              </a>
+            ) : f.enProduccion || f.avisado ? <span className="dg-sal-btn dg-sal-sintel dg-ret-sintel">Sin teléfono</span> : (
+              <button type="button" className="dg-sal-btn dg-sal-sintel" disabled={!canEdit} title="No tiene teléfono cargado" onClick={() => marcarAvisado(f.items)}><Check size={14} /> Ya le avisé</button>
+            )}
+            {!f.enProduccion && (
+              <button type="button" className={`dg-sal-btn dg-sal-hecho ${f.avisado ? "" : "dg-sal-hecho-off"}`} disabled={!canEdit}
+                title={f.avisado ? "Se lo llevó" : "Antes de entregar, avisá al cliente que el pedido está listo."} onClick={() => retiro(f.items)}>
+                <Check size={15} /> Retirado
+              </button>
+            )}
+          </span>
+        </div>
+        {abierta && <div className="dg-sal-detalle">{detalle(f)}</div>}
+      </article>
+    );
+  }
 
   return (
     <div className="dg-page">
-      <div className="dg-crm-filters">
+      <div className="dg-crm-filters dg-ret-buscar">
         <Filter size={14} />
         <input className="dg-pedido-search" placeholder={PISTA_BUSCAR_PEDIDO} value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
       </div>
-
-      <div className="dg-section-card dg-envios-tabla-card dg-envios-tabla-abierta">
-        <div className="dg-envios-tabla-head dg-retiros-head">
-          <span className="dg-envios-tabla-tit">
-            <strong><Building2 size={14} /> Para retirar en el local</strong>
-            <small>
-              {filas.length} {filas.length === 1 ? "pedido listo" : "pedidos listos"}
-              {sinAvisar > 0 && <span className="dg-envios-tabla-atraso"> · {sinAvisar} sin avisar</span>}
-              {vienenHoy > 0 && ` · ${vienenHoy} ${vienenHoy === 1 ? "viene" : "vienen"} hoy`}
-              {enFabrica > 0 && ` · ${enFabrica} todavía en fábrica`}
-            </small>
-          </span>
+      {filas.length === 0 ? (
+        <div className="dg-empty">{buscando ? "Ningún retiro coincide con la búsqueda." : "No hay pedidos para retirar."}</div>
+      ) : (
+        <div className="dg-sdias">
+          <p className="dg-sdias-total">
+            <strong>{filas.length} {filas.length === 1 ? "retiro" : "retiros"}</strong>
+            <span>{listos} {listos === 1 ? "ya está listo" : "ya están listos"}</span>
+            {totalSaldo > 0 && <span>falta cobrar {money(totalSaldo)}</span>}
+          </p>
+          {cajas.map((caja) => {
+            const pasado = caja.id === DIA_PASADOS;
+            const t = tituloDeCaja(caja.id, hoy);
+            const cerrado = !buscando && diasCerrados.has(caja.id);
+            const enFabrica = caja.filas.filter((f) => f.enProduccion).length;
+            const sinAvisar = caja.filas.filter((f) => !f.enProduccion && !f.avisado).length;
+            const cobrar = caja.filas.reduce((n, f) => n + f.saldo, 0);
+            return (
+              <section key={caja.id} className={`dg-sdia ${t.cerca ? "dg-sdia-cerca" : ""} ${pasado ? "dg-sdia-pasados" : ""} ${caja.id === SIN_DIA ? "dg-sdia-sindia" : ""}`}>
+                <div className="dg-sdia-arriba">
+                  <button type="button" className="dg-sdia-cab" aria-expanded={!cerrado} title={cerrado ? "Mostrar este día" : "Esconder este día"} onClick={() => alternarDia(caja.id)}>
+                    <span className="dg-sdia-tit"><strong>{t.titulo}</strong> <span>{pasado ? "todavía no los retiraron" : t.detalle}</span></span>
+                    <span className="dg-sdia-cuenta">
+                      <span>{caja.filas.length} {caja.filas.length === 1 ? "retiro" : "retiros"}{enFabrica > 0 && ` · ${enFabrica} en fábrica`}</span>
+                      {cobrar > 0 && <span className="dg-sdia-plata">falta cobrar {money(cobrar)}</span>}
+                      {sinAvisar > 0 && <b className="dg-sdia-falta">Falta avisarle a {sinAvisar} {sinAvisar === 1 ? "cliente" : "clientes"}</b>}
+                    </span>
+                    <ChevronRight size={17} className={`dg-sdia-flecha ${cerrado ? "" : "dg-presu-chevron-on"}`} aria-hidden="true" />
+                  </button>
+                </div>
+                {!cerrado && caja.filas.map((f) => tarjeta(f, pasado))}
+              </section>
+            );
+          })}
         </div>
-        {filas.length === 0 ? (
-          <div className="dg-empty" style={{ margin: 14 }}>{enFabrica > 0 ? "Ninguno está listo todavía: los que se retiran siguen en fábrica." : "No hay pedidos para retirar."}</div>
-        ) : (
-          <div className="dg-envios-tabla-scroll">
-            <table className="dg-envios-tabla dg-retiros-tabla">
-              <thead>
-                <tr>
-                  <th>Listo</th><th>Nombre</th><th>Teléfono</th><th>Productos</th>
-                  <th>Avisado</th><th>Viene</th><th className="dg-num">Saldo</th><th className="dg-envios-hecho-col">Retiró</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filas.map((f) => {
-                  const abierta = filaAbierta === f.clave;
-                  const wa = waLink(f.p.celular);
-                  const vieneHoy = f.viene === hoy;
-                  const vencido = f.viene && f.viene < hoy;
-                  return (
-                    <Fragment key={f.clave}>
-                      <tr
-                        className={`dg-envios-fila dg-fila-ent-retira ${abierta ? "dg-envios-fila-abierta" : ""} ${vencido ? "dg-envios-fila-atrasada" : vieneHoy ? "dg-envios-fila-semana" : ""}`}
-                        onClick={() => setFilaAbierta(abierta ? null : f.clave)}
-                        aria-expanded={abierta}>
-                        <td className="dg-envios-fecha" data-label="Listo">{f.listoDesde ? fechaEntregaCorta(f.listoDesde) : <span className="dg-envios-falta">listo</span>}</td>
-                        <td className="dg-envios-nombre"><button type="button" className="dg-envios-nombre-btn" title={abierta ? "Cerrar" : "Ver todo el retiro"}>{f.cliente}</button></td>
-                        <td className="dg-retiros-tel">{f.p.celular || <span className="dg-envios-falta">sin teléfono</span>}</td>
-                        <td className="dg-envios-productos">{f.productos}</td>
-                        <td>{f.avisado
-                          ? <span className="dg-retiro-chip dg-retiro-chip-ok"><Check size={11} /> avisado</span>
-                          : <span className="dg-retiro-chip dg-retiro-chip-falta">sin avisar</span>}</td>
-                        <td className="dg-envios-fecha" data-label="Viene">{f.viene
-                          ? `${vieneHoy ? "hoy" : fechaEntregaCorta(f.viene)}${f.p.horarioEntrega ? ` · ${TURNOS_ENVIO.find((t) => t.id === f.p.horarioEntrega)?.label || f.p.horarioEntrega}` : ""}`
-                          : <span className="dg-envios-falta">a coordinar</span>}</td>
-                        <td className="dg-num" data-label="Saldo">{f.saldo > 0 ? money(f.saldo) : <span className="dg-envios-pagado">pagado</span>}</td>
-                        <td className="dg-envios-hecho-col">
-                          <button
-                            type="button"
-                            className={`dg-envios-hecho ${f.avisado ? "" : "dg-envios-hecho-off"}`}
-                            disabled={!canEdit}
-                            title={f.avisado ? "Lo retiró" : "Antes de entregar, avisá al cliente que el pedido está listo."}
-                            onClick={(ev) => { ev.stopPropagation(); retiro(f.items); }}>
-                            <Check size={15} />
-                          </button>
-                        </td>
-                      </tr>
-                      {abierta && (
-                        <tr className="dg-envios-detalle">
-                          <td colSpan={8}>
-                            <div className="dg-salida-panel" onClick={(ev) => ev.stopPropagation()}>
-                              <div className="dg-salida-bloque">
-                                <div className="dg-salida-tit">En qué anda</div>
-                                <ul className="dg-salida-checks">
-                                  <li className="dg-salida-ok">
-                                    <span className="dg-salida-marca" aria-hidden="true"><Check size={13} /></span>
-                                    {f.items.length > 1 ? `Los ${f.items.length} espejos listos` : "Espejo listo"}{f.listoDesde && <small> · {fechaEntregaCorta(f.listoDesde)}</small>}
-                                  </li>
-                                  <li className={f.avisado ? "dg-salida-ok" : ""}>
-                                    <span className="dg-salida-marca" aria-hidden="true">{f.avisado ? <Check size={13} /> : null}</span>
-                                    Cliente avisado{f.avisado && f.p.clienteAvisadoFecha && <small> · {fechaEntregaCorta(String(f.p.clienteAvisadoFecha).slice(0, 10))}</small>}
-                                  </li>
-                                  <li>
-                                    <span className="dg-salida-marca" aria-hidden="true" />
-                                    Retirado
-                                  </li>
-                                </ul>
-                              </div>
-                              <div className="dg-salida-bloque">
-                                <div className="dg-salida-tit">Cuándo viene</div>
-                                {aclaracionEntregaDe(f.items) && <div className="dg-aclaracion dg-aclaracion-entrega" style={{ marginBottom: 8 }}><span>Aclaración</span>{aclaracionEntregaDe(f.items)}</div>}
-                                <div className="dg-salida-campos">
-                                  <label>
-                                    <span>Día</span>
-                                    <input type="date" disabled={!canEdit} value={f.p.fechaEnvio || ""} onChange={(e) => updateGrupo(f.p, { fechaEnvio: e.target.value })} />
-                                  </label>
-                                  <label>
-                                    <span>Horario</span>
-                                    <select disabled={!canEdit} value={TURNOS_ENVIO.some((t) => t.id === f.p.horarioEntrega) ? f.p.horarioEntrega : ""} onChange={(e) => updateGrupo(f.p, { horarioEntrega: e.target.value })}>
-                                      <option value="">A coordinar</option>
-                                      {TURNOS_ENVIO.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
-                                    </select>
-                                  </label>
-                                </div>
-                              </div>
-                              <div className="dg-salida-bloque">
-                                <div className="dg-salida-tit">La plata</div>
-                                <ul className="dg-salida-plata">
-                                  <li><span>Total</span><b>{money(f.items.reduce((t, x) => t + (Number(x.monto) || 0), 0))}</b></li>
-                                  <li><span>Pagó</span><b>{money(f.items.reduce((t, x) => t + (Number(x.anticipo) || 0), 0))}</b></li>
-                                  <li className="dg-salida-plata-total"><span>Cobrar cuando retira</span><b>{money(f.saldo)}</b></li>
-                                </ul>
-                              </div>
-                              <div className="dg-salida-bloque dg-salida-bloque-ancho">
-                                <div className="dg-form-actions">
-                                  {wa && (
-                                    <a className="dg-btn-primary dg-mini-btn" href={`${wa}?text=${encodeURIComponent(mensajeRetiro(f.items))}`} target="_blank" rel="noopener noreferrer"
-                                      onClick={() => { if (canEdit && !f.avisado) marcarAvisado(f.items); }}>
-                                      <MessageCircle size={13} /> {f.avisado ? "Mandarle el mensaje de nuevo" : "Avisarle que está listo"}
-                                    </a>
-                                  )}
-                                  {canEdit && !f.avisado && (
-                                    <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => marcarAvisado(f.items)}>
-                                      <Check size={13} /> Ya le avisé por otro lado
-                                    </button>
-                                  )}
-                                  {soloDigitos(f.p.celular).length >= 6 && <a className="dg-btn-ghost dg-mini-btn" href={`tel:${soloDigitos(f.p.celular)}`}><Phone size={13} /> Llamar</a>}
-                                  <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => copiarMensaje(f.items)}>
-                                    {copiado === f.clave ? <Check size={13} /> : <Copy size={13} />} {copiado === f.clave ? "Copiado" : "Copiar el mensaje"}
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td colSpan={6}>Total a cobrar en los retiros</td>
-                  <td className="dg-num" data-label="Saldo">{money(totalSaldo)}</td>
-                  <td />
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 }
@@ -32200,22 +32243,6 @@ function Style() {
       .dg-dia-sacados li { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
       .dg-cargar-salida { margin-left:auto; }
       .dg-salida-form { margin-bottom:14px; scroll-margin-top:150px; }
-      /* Retiros en el local: misma tabla que Envíos, columnas propias. Los
-         nth-child son el ORDEN de las columnas. */
-      .dg-retiros-head { cursor:default; grid-template-columns:minmax(0,1fr); }
-      .dg-envios-tabla.dg-retiros-tabla { table-layout:fixed; min-width:720px; }
-      .dg-retiros-tabla thead th:nth-child(1) { width:72px; }
-      .dg-retiros-tabla thead th:nth-child(2) { width:20%; }
-      .dg-retiros-tabla thead th:nth-child(3) { width:118px; }
-      .dg-retiros-tabla thead th:nth-child(5) { width:104px; }
-      .dg-retiros-tabla thead th:nth-child(6) { width:118px; }
-      .dg-retiros-tabla thead th:nth-child(7) { width:104px; }
-      .dg-retiros-tabla thead th:nth-child(8) { width:62px; }
-      .dg-retiros-tabla .dg-envios-fila > td { max-width:none; }
-      .dg-retiros-tel { font-family:'JetBrains Mono', monospace; font-size:12px; color:var(--dg-text-dim); }
-      .dg-retiro-chip { display:inline-flex; align-items:center; gap:3px; padding:1px 8px; border-radius:100px; font-size:11px; font-weight:700; white-space:nowrap; }
-      .dg-retiro-chip-ok { background:rgba(var(--dg-success-rgb),.16); color:color-mix(in srgb, var(--dg-success) 55%, var(--dg-text)); }
-      .dg-retiro-chip-falta { background:rgba(var(--dg-warning-rgb),.18); color:color-mix(in srgb, var(--dg-warning) 50%, var(--dg-text)); }
       /* Lo que hizo cada uno, hora por hora (Mi turno, archivo y Ajustes). */
       .dg-linea-acciones { list-style:none; margin:8px 0 0; padding:0; display:flex; flex-direction:column; gap:3px; font-size:13px; }
       .dg-linea-acciones li { display:grid; grid-template-columns:44px minmax(0,1fr); gap:8px; align-items:baseline; padding:3px 0; border-top:1px solid rgba(var(--dg-line-rgb),.07); }
@@ -34467,6 +34494,24 @@ function Style() {
         .dg-fac .dg-fac-nueva input.dg-fac-celda { min-height:40px; padding:6px 11px; border:1px solid rgba(var(--dg-line-rgb),.28); border-radius:var(--dg-r-control); background:var(--dg-surface); text-align:left; }
         .dg-fac-cargar .dg-btn-primary { min-height:40px; font-size:15px; }
       }
+      /* Retiros en el local (28/12/2026): los mismos cuadros por día de Envíos, en verde. */
+      .dg-sal.dg-fila-ent-retira { --e-rgb:var(--dg-verde-retira-rgb); }
+      .dg-ret .dg-sal-fila { grid-template-columns:minmax(0,1.5fr) minmax(0,1.2fr) 122px 146px 234px; padding-left:14px; }
+      .dg-ret .dg-sal-espejos { color:var(--dg-text); font-size:15px; }
+      .dg-ret-tel { font-size:14px; font-variant-numeric:tabular-nums; color:var(--dg-text-dim); overflow-wrap:break-word; }
+      .dg-ret-plata { font-size:14px; text-align:right; color:var(--dg-text-dim); }
+      .dg-ret-plata b { font-size:16px; font-weight:700; color:var(--dg-text); white-space:nowrap; font-variant-numeric:tabular-nums; }
+      .dg-ret-falta { background:rgba(var(--dg-warning-rgb),.24); color:var(--dg-text); }
+      .dg-ret-viene { background:rgba(var(--dg-verde-retira-rgb),.24); color:var(--dg-text); }
+      .dg-ret-sintel { cursor:default; }
+      .dg-ret-buscar .dg-pedido-search { flex:0 1 320px; }
+      @media (max-width:960px) {
+        .dg-ret .dg-sal-fila { grid-template-columns:minmax(0,1fr) auto; padding:9px 12px 10px 10px; }
+        .dg-ret .dg-sal-quien, .dg-ret .dg-sal-botones { grid-column:1 / -1; }
+        .dg-ret-tel { display:none; }
+        .dg-ret-plata { align-self:center; }
+        .dg-ret-buscar .dg-pedido-search { flex:1 1 100%; }
+      }
       .dg-hist-tabs { display:inline-flex; gap:4px; }
       .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
       .dg-hist-tabs .dg-hist-tab-on { background:var(--dg-surface-2); color:var(--dg-text); border-color:var(--dg-accent); }
@@ -36344,33 +36389,33 @@ function Style() {
             columnas fijas le dejaba a «Dónde» 0,62 × ancho − 384px, o sea
             menos de 170px hasta que el contenedor pasa los ~900. */
       @media (max-width:960px) {
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) { display:block; width:100%; min-width:0; table-layout:auto; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) thead { display:none; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tbody,
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tfoot { display:block; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-fila { display:grid; align-items:center; gap:4px 10px; padding:11px 14px; border-top:1px solid rgba(var(--dg-line-rgb),.08); }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tbody > .dg-envios-fila:first-child { border-top:0; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-fila > td { display:block; width:auto; height:auto; min-width:0; max-width:none; padding:0; border:0; text-align:left; box-shadow:none; }
+        .dg-envios-tabla.dg-interior-tabla { display:block; width:100%; min-width:0; table-layout:auto; }
+        .dg-envios-tabla.dg-interior-tabla thead { display:none; }
+        .dg-envios-tabla.dg-interior-tabla tbody,
+        .dg-envios-tabla.dg-interior-tabla tfoot { display:block; }
+        .dg-envios-tabla.dg-interior-tabla .dg-envios-fila { display:grid; align-items:center; gap:4px 10px; padding:11px 14px; border-top:1px solid rgba(var(--dg-line-rgb),.08); }
+        .dg-envios-tabla.dg-interior-tabla tbody > .dg-envios-fila:first-child { border-top:0; }
+        .dg-envios-tabla.dg-interior-tabla .dg-envios-fila > td { display:block; width:auto; height:auto; min-width:0; max-width:none; padding:0; border:0; text-align:left; box-shadow:none; }
         /* Abierta, el fondo va en la fila: en las celdas dejaba rayas en los
            huecos de la grilla. */
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-fila-abierta { background:rgba(var(--dg-accent-rgb),.08); }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-fila-abierta > td { white-space:normal; overflow:visible; overflow-wrap:break-word; background:transparent; }
+        .dg-envios-tabla.dg-interior-tabla .dg-envios-fila-abierta { background:rgba(var(--dg-accent-rgb),.08); }
+        .dg-envios-tabla.dg-interior-tabla .dg-envios-fila-abierta > td { white-space:normal; overflow:visible; overflow-wrap:break-word; background:transparent; }
         /* break-word y no anywhere: con anywhere el nombre de una visita (que
            va en un flex con el chip «A domicilio») se dejaba aplastar hasta
            una letra por renglón. Y el chip baja abajo si no entra. */
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) td[data-label]::before { content:attr(data-label); display:block; margin-bottom:1px; font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; color:var(--dg-text-dim); }
+        .dg-envios-tabla.dg-interior-tabla td[data-label]::before { content:attr(data-label); display:block; margin-bottom:1px; font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; color:var(--dg-text-dim); }
         /* Las franjas del costado las llevaba la primera celda; ahora la fila. */
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-fila-visita { box-shadow:inset 3px 0 0 rgb(var(--dg-visita-rgb)); }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) :is(.dg-fila-ent-envio, .dg-fila-ent-flex, .dg-fila-ent-coloca, .dg-fila-ent-interior, .dg-fila-ent-retira) { box-shadow:inset 4px 0 0 rgb(var(--e-rgb)); }
+        .dg-envios-tabla.dg-interior-tabla .dg-envios-fila-visita { box-shadow:inset 3px 0 0 rgb(var(--dg-visita-rgb)); }
+        .dg-envios-tabla.dg-interior-tabla :is(.dg-fila-ent-envio, .dg-fila-ent-flex, .dg-fila-ent-coloca, .dg-fila-ent-interior, .dg-fila-ent-retira) { box-shadow:inset 4px 0 0 rgb(var(--e-rgb)); }
         /* El renglón del día también es ficha: a todo el ancho. */
         .dg-cargar-salida { margin-left:0; flex:1 1 100%; justify-content:center; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-fila-elegida { box-shadow:inset 3px 0 0 var(--dg-accent); }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-detalle { display:block; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-detalle > td { display:block; padding:0 14px 14px; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tfoot tr { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; padding:11px 14px; border-top:2px solid rgba(var(--dg-line-rgb),.18); }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tfoot td { display:block; padding:0; border:0; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tfoot td:first-child { flex:1 0 100%; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tfoot td:empty { display:none; }
+        .dg-envios-tabla.dg-interior-tabla .dg-envios-fila-elegida { box-shadow:inset 3px 0 0 var(--dg-accent); }
+        .dg-envios-tabla.dg-interior-tabla .dg-envios-detalle { display:block; }
+        .dg-envios-tabla.dg-interior-tabla .dg-envios-detalle > td { display:block; padding:0 14px 14px; }
+        .dg-envios-tabla.dg-interior-tabla tfoot tr { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; padding:11px 14px; border-top:2px solid rgba(var(--dg-line-rgb),.18); }
+        .dg-envios-tabla.dg-interior-tabla tfoot td { display:block; padding:0; border:0; }
+        .dg-envios-tabla.dg-interior-tabla tfoot td:first-child { flex:1 0 100%; }
+        .dg-envios-tabla.dg-interior-tabla tfoot td:empty { display:none; }
         .dg-envios-tabla .dg-sel-check { width:20px; height:20px; }
         .dg-envios-tabla .dg-envios-hecho { width:36px; height:36px; }
 
@@ -36386,15 +36431,6 @@ function Style() {
 
         /* Retiros: nombre · viene · retiró / teléfono · avisado / productos /
            listo · saldo */
-        .dg-envios-tabla.dg-retiros-tabla .dg-envios-fila { grid-template-columns:minmax(0,1fr) auto 36px; grid-template-areas:"nombre viene retiro" "tel avisado retiro" "prod prod prod" "listo saldo saldo"; }
-        .dg-retiros-tabla .dg-envios-fila > td:nth-child(1) { grid-area:listo; }
-        .dg-retiros-tabla .dg-envios-fila > td:nth-child(2) { grid-area:nombre; }
-        .dg-retiros-tabla .dg-envios-fila > td:nth-child(3) { grid-area:tel; }
-        .dg-retiros-tabla .dg-envios-fila > td:nth-child(4) { grid-area:prod; }
-        .dg-retiros-tabla .dg-envios-fila > td:nth-child(5) { grid-area:avisado; justify-self:end; }
-        .dg-retiros-tabla .dg-envios-fila > td:nth-child(6) { grid-area:viene; justify-self:end; text-align:right; }
-        .dg-retiros-tabla .dg-envios-fila > td:nth-child(7) { grid-area:saldo; justify-self:end; text-align:right; }
-        .dg-retiros-tabla .dg-envios-fila > td:nth-child(8) { grid-area:retiro; justify-self:end; }
 
         /* Reclamos: cliente · estado / motivo / qué se le dijo / fecha · días */
       }
