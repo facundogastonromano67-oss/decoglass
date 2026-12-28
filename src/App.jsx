@@ -92,6 +92,7 @@ const SUBPAGE_ICONS = {
   comisiones: CircleDollarSign,
   vendedores: BarChart3,
   historial: CalendarRange,
+  viajes: CircleDollarSign,
   sueldos: Users,
   materiales: Package,
   stock: Building2,
@@ -1310,7 +1311,7 @@ const SECTOR_SUBPAGES = {
   ],
   logistica: [
     { id: "envios", label: "Envíos confirmados" },
-    { id: "historial", label: "Historial de envíos" },
+    { id: "viajes", label: "Viajes" },
   ],
 };
 
@@ -2288,7 +2289,7 @@ const CLAVES_DEL_ARRANQUE = [
   "sectors", "last-reset-date", "payments", "incomes", "quote-config", "quotes", "leads", "vendedores",
   "proveedores", "gastos-fijos-plantillas", "deudas-v2", "deudas",
   "anotador-notas", "recursos-venta", "guias-trabajo", "misiones", "tareas-sector", "turnos-postventa",
-  "facturas-manuales", "envios-logistica", "trabas-taller", "orden-salidas", "accesos-sectores", "orden-fabrica", "stock-taller",
+  "facturas-manuales", "envios-logistica", "entregas-fallidas", "trabas-taller", "orden-salidas", "accesos-sectores", "orden-fabrica", "stock-taller",
   "empleados-sueldo", "liquidaciones-sueldo", "auditoria", "admins", "integraciones",
 ];
 
@@ -2314,7 +2315,7 @@ function copiaSirve(copia, sesion) {
 
 const SHARED_SYNC_KEYS = [
   "sectors", "payments", "incomes", "quote-config", "quotes", "leads",
-  "vendedores", "recursos-venta", "guias-trabajo", "turnos-postventa", "facturas-manuales", "envios-logistica",
+  "vendedores", "recursos-venta", "guias-trabajo", "turnos-postventa", "facturas-manuales", "envios-logistica", "entregas-fallidas",
   "empleados-sueldo", "liquidaciones-sueldo",
   "auditoria", "admins", "integraciones", "proveedores", "gastos-fijos-plantillas",
   "deudas-v2", "anotador-notas", "misiones",
@@ -2356,6 +2357,9 @@ function App() {
   const [tareasSector, setTareasSector] = useState(null);
   const [facturas, setFacturas] = useState(null);
   const [enviosLogistica, setEnviosLogistica] = useState(null);
+  // Lo que no se pudo entregar y por qué (28/12/2026). Va aparte y no en el
+  // pedido, así el motivo no viaja al link del cliente. null = no se leyó.
+  const [entregasFallidas, setEntregasFallidas] = useState(null);
   // null = todavía no se leyó. Mientras tanto no se traba nada solo: si se
   // escribiera sin haber leído, se pisarían las trabas guardadas.
   const [trabasTaller, setTrabasTaller] = useState(null);
@@ -2678,6 +2682,7 @@ function App() {
       "tareas-sector": (v) => setTareasSector(tareasConDefecto(v)),
       "facturas-manuales": setFacturas,
       "envios-logistica": setEnviosLogistica,
+      "entregas-fallidas": (v) => setEntregasFallidas(Array.isArray(v) ? v : []),
       "trabas-taller": (v) => setTrabasTaller(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
       "orden-salidas": (v) => setOrdenSalidas(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
       "stock-taller": (v) => setStockTaller(Array.isArray(v) ? v : null),
@@ -3206,6 +3211,11 @@ function App() {
       setEnviosLogistica(el ? JSON.parse(el.value) : []);
     } catch (e) { setEnviosLogistica([]); }
     try {
+      const ef = await storage.get("entregas-fallidas", true);
+      const leidas = ef ? JSON.parse(ef.value) : [];
+      setEntregasFallidas(Array.isArray(leidas) ? leidas : []);
+    } catch (e) { /* no se pudo leer: queda en null y no se pisa nada */ }
+    try {
       const tt = await storage.get("trabas-taller", true);
       const leidas = tt ? JSON.parse(tt.value) : {};
       setTrabasTaller(leidas && typeof leidas === "object" && !Array.isArray(leidas) ? leidas : {});
@@ -3439,6 +3449,7 @@ function App() {
   async function persistTareasSector(next) { guardar("tareas-sector", next, () => setTareasSector(next)); }
   async function persistFacturas(next) { guardar("facturas-manuales", next, () => setFacturas(next)); }
   async function persistEnviosLogistica(next) { guardar("envios-logistica", next, () => setEnviosLogistica(next)); }
+  async function persistEntregasFallidas(next) { guardar("entregas-fallidas", next, () => setEntregasFallidas(next)); }
   // Las versiones que anotan en el registro. Son las que se les pasan a las
   // pantallas: lo que la app hace sola (el día del taller, el cierre de las
   // 19:00) sigue usando las de arriba y no se anota.
@@ -3800,6 +3811,7 @@ function App() {
             tareasSector={tareasSector || {}} onChangeTareasSector={persistTareasSector}
             facturas={facturas} onChangeFacturas={persistFacturas}
             enviosLogistica={enviosLogistica} onChangeEnviosLogistica={persistSalidasAnotado}
+            entregasFallidas={entregasFallidas || []} onChangeEntregasFallidas={entregasFallidas ? persistEntregasFallidas : null}
             reclamos={reclamos} onChangeReclamos={persistReclamosAnotado}
             stockEspejos={stockEspejos} onChangeStockEspejos={persistStockEspejosAnotado}
             stockTaller={stockTaller} onChangeStockTaller={persistStockTaller}
@@ -16395,7 +16407,7 @@ function ListadoDelChofer({ titulo, detalle, filas, pedidos, canEdit, onItems, o
   );
 }
 
-function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onChangeReclamos, onCreateIncome, onRegistrar, salidas = [], onChangeSalidas, proveedores = [], vendedores = [], stockEspejos = [], ordenSalidas = {}, onChangeOrdenSalidas }) {
+function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onChangeReclamos, onCreateIncome, onRegistrar, salidas = [], onChangeSalidas, proveedores = [], vendedores = [], stockEspejos = [], ordenSalidas = {}, onChangeOrdenSalidas, fallidas = [] }) {
   // Arrastrar las filas para ordenar el día (05/11/2026).
   const [arrastre, setArrastre] = useState(null);
   const arrastreRef = useRef(null);
@@ -17304,6 +17316,7 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
                                 : f.visita ? <span className="dg-envios-chip-visita"><Wrench size={11} /> {f.sal ? f.sal.chip : "A domicilio"}</span>
                                 : <EtiquetaEntrega metodo={f.metodo || "Envío"} chica />}
                               {caja.id === DIA_PASADOS && <span className="dg-envios-chip-tipo dg-sal-era">era para el {fechaLargaCorta(f.fecha)}</span>}
+                              {(() => { const x = falloDeEntrega(fallidas, f.manual ? [`salida-${f.m.id}`] : [...gruposDe(f.items)], f.fecha); return x ? <span className="dg-envios-chip-tipo dg-sal-era">No se pudo entregar: {x.motivo.toLowerCase()}</span> : null; })()}
                               {!f.manual && !f.visita && listosN < f.items.length && (
                                 <span className="dg-envios-chip-tipo dg-chip-fabrica" title={f.listoPara ? `Fábrica lo tiene para el ${fechaEntregaCorta(f.listoPara)}` : "Todavía en fábrica"}>
                                   {listosN > 0 ? `${listosN} de ${f.items.length} listos` : f.items.every((x) => x.estado === "Sin pasar a fábrica") ? "Sin pasar a fábrica" : "En fábrica"}
@@ -19713,14 +19726,7 @@ function ReclamosPanel({ reclamos, onChange, onCrearPedido, onChangePedidos, ped
   );
 }
 
-// ==== Seguimiento en vivo de envíos =========================================
-function idsTrackingEntrega(items) {
-  const ids = (items || []).map((p) => p.id);
-  const g = items && items[0] && items[0].grupoId;
-  if (g) ids.push(`grupo:${g}`);
-  return ids;
-}
-
+// ==== El punto exacto del cliente en el mapa ===============================
 function useLeafletListo() {
   const [listo, setListo] = useState(() => typeof window !== "undefined" && !!window.L);
   useEffect(() => {
@@ -19730,148 +19736,6 @@ function useLeafletListo() {
     return () => { window.clearInterval(iv); window.clearTimeout(tope); };
   }, [listo]);
   return listo;
-}
-
-// Código del dispositivo que inicia un recorrido. Solo la ubicación de ESE
-// dispositivo entra al mapa. También es lo que se pone en Traccar Client.
-// "hace 40 segundos", "hace 3 minutos"... para saber si el GPS sigue vivo.
-function haceCuanto(iso) {
-  if (!iso) return null;
-  const seg = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
-  if (!Number.isFinite(seg) || seg < 0) return null;
-  if (seg < 90) return `hace ${seg} segundos`;
-  if (seg < 3600) return `hace ${Math.round(seg / 60)} minutos`;
-  if (seg < 86400) return `hace ${Math.round(seg / 3600)} horas`;
-  return `hace ${Math.round(seg / 86400)} días`;
-}
-
-function codigoFlete() {
-  try {
-    let v = localStorage.getItem("dg_flete_codigo");
-    if (!v || v.length < 6) {
-      const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-      v = Array.from({ length: 6 }, () => abc[Math.floor(Math.random() * abc.length)]).join("");
-      localStorage.setItem("dg_flete_codigo", v);
-    }
-    return v;
-  } catch (e) { return "FLETE00"; }
-}
-
-// El fletero: comparte la ubicación del navegador mientras el recorrido está activo.
-function RecorridoFleteControl({ token, onTerminar }) {
-  const [pos, setPos] = useState(null);
-  const [error, setError] = useState("");
-  const wakeRef = useRef(null);
-
-  useEffect(() => {
-    if (!navigator.geolocation) { setError("Este dispositivo no comparte ubicación."); return undefined; }
-    const watchId = navigator.geolocation.watchPosition(
-      (p) => {
-        setPos({ lat: p.coords.latitude, lng: p.coords.longitude, at: Date.now() });
-        trackingStore.mandarPosicion(p.coords.latitude, p.coords.longitude, token);
-      },
-      (e) => setError(e && e.code === 1
-        ? "Diste que NO a compartir la ubicación. Habilitala en los permisos del navegador."
-        : "No se pudo obtener la ubicación. Revisá que el GPS esté prendido."),
-      { enableHighAccuracy: true, maximumAge: 8000, timeout: 25000 }
-    );
-    (async () => { try { if (navigator.wakeLock) wakeRef.current = await navigator.wakeLock.request("screen"); } catch (e) {} })();
-    const onVis = async () => {
-      if (document.visibilityState !== "visible") return;
-      try { if (navigator.wakeLock && (!wakeRef.current || wakeRef.current.released)) wakeRef.current = await navigator.wakeLock.request("screen"); } catch (e) {}
-    };
-    document.addEventListener("visibilitychange", onVis);
-    return () => {
-      navigator.geolocation.clearWatch(watchId);
-      document.removeEventListener("visibilitychange", onVis);
-      try { wakeRef.current && wakeRef.current.release(); } catch (e) {}
-      wakeRef.current = null;
-    };
-  }, []);
-
-  const hace = pos ? Math.round((Date.now() - pos.at) / 1000) : null;
-  return (
-    <div className="dg-recorrido">
-      <div className="dg-recorrido-info">
-        <span className="dg-recorrido-dot" /> Compartiendo ubicación
-        {hace != null && <small> · última hace {hace}s</small>}
-        {!pos && !error && <small> · buscando señal…</small>}
-      </div>
-      {error && <p className="dg-error" style={{ margin: "5px 0" }}>{error}</p>}
-      <p className="dg-mapa-nota" style={{ padding: "6px 0 6px" }}>Esto comparte la ubicación mientras <strong>esta pantalla esté abierta y prendida</strong>. Para que siga mandando con la app cerrada tiene que estar andando <strong>Traccar Client</strong> en este mismo celular, con el código de arriba.</p>
-      <button type="button" className="dg-btn-ghost dg-mini-btn" style={{ marginTop: 2 }} onClick={onTerminar}><XCircle size={13} /> Terminar recorrido</button>
-    </div>
-  );
-}
-
-// El GPS del flete (el cliente veía el flete en un mapa). Apagado el
-// 06/11/2026 porque no se usa: la página del cliente consultaba cada 12 s y
-// Logística cada 30 s, y cada consulta suma al «Log Ingestion». Para volver a
-// usarlo alcanza con poner esto en true (las tablas y el SQL siguen como están).
-const GPS_FLETE_ACTIVO = false;
-
-// El cliente: mapa con el flete en camino.
-function useEnvioTracking(trackingId) {
-  const [row, setRow] = useState(null);
-  useEffect(() => {
-    if (!GPS_FLETE_ACTIVO || !trackingId) { setRow(null); return undefined; }
-    let vivo = true;
-    const cargar = () => trackingStore.get(trackingId).then((r) => { if (vivo) setRow(r); }).catch(() => {});
-    cargar();
-    const stop = trackingStore.subscribe(trackingId, () => cargar());
-    const iv = window.setInterval(cargar, 12000);
-    return () => { vivo = false; stop(); window.clearInterval(iv); };
-  }, [trackingId]);
-  return row;
-}
-function envioEnViaje(row) {
-  return !!(row && row.activo && row.flete_lat != null && row.flete_lng != null);
-}
-
-function MapaEnvioCliente({ row }) {
-  const leafletListo = useLeafletListo();
-  const canvasRef = useRef(null);
-  const mapRef = useRef(null);
-  const marcadoresRef = useRef({});
-
-  const activo = envioEnViaje(row);
-
-  useEffect(() => {
-    if (!activo || !leafletListo || !canvasRef.current) return;
-    const L = window.L;
-    const flete = [row.flete_lat, row.flete_lng];
-    if (!mapRef.current) {
-      mapRef.current = L.map(canvasRef.current, { zoomControl: true }).setView(flete, 14);
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(mapRef.current);
-      window.setTimeout(() => { try { mapRef.current && mapRef.current.invalidateSize(); } catch (e) {} }, 120);
-    }
-    const map = mapRef.current;
-    const m = marcadoresRef.current;
-    if (!m.flete) m.flete = L.marker(flete, { icon: L.divIcon({ className: "dg-mapa-pin dg-mapa-flete", html: "🚚", iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(map);
-    else m.flete.setLatLng(flete);
-    if (row.destino_lat != null && row.destino_lng != null) {
-      const dest = [row.destino_lat, row.destino_lng];
-      if (!m.destino) m.destino = L.marker(dest, { icon: L.divIcon({ className: "dg-mapa-pin dg-mapa-destino", html: "📍", iconSize: [34, 34], iconAnchor: [17, 30] }) }).addTo(map);
-      try { map.fitBounds(L.latLngBounds([flete, dest]).pad(0.35)); } catch (e) {}
-    } else {
-      map.setView(flete, 15);
-    }
-  }, [activo, leafletListo, row]);
-
-  useEffect(() => () => { try { mapRef.current && mapRef.current.remove(); } catch (e) {} mapRef.current = null; marcadoresRef.current = {}; }, []);
-
-  if (!activo) return null;
-  return (
-    <div className="dg-mapa-wrap">
-      <div className="dg-mapa-estado">
-        <span className="dg-mapa-dot" /> <strong>El flete está en viaje</strong>
-      </div>
-      {leafletListo
-        ? <div ref={canvasRef} className="dg-mapa-canvas" />
-        : <p className="dg-mapa-nota" style={{ padding: "16px 13px" }}>Cargando el mapa…</p>}
-      <p className="dg-mapa-nota">La ubicación del flete se actualiza sola.</p>
-    </div>
-  );
 }
 
 // Mini-mapa para fijar a mano la ubicación exacta del cliente.
@@ -19933,466 +19797,459 @@ function ModalDestinoRecorrido({ direccionTexto, valorInicial, onConfirmar, onCa
   );
 }
 
-function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra, session, onCreateIncome, onRegistrar, ordenSalidas = {} }) {
-  const listaExtra = Array.isArray(extra) ? extra : [];
-  // Arranca en los de mañana: es lo que el flete tiene que preparar hoy.
-  const [cuando, setCuando] = useState("manana");
-  const [trackingRows, setTrackingRows] = useState([]);
-  useEffect(() => {
-    if (!GPS_FLETE_ACTIVO) return undefined;
-    let vivo = true;
-    const cargar = () => trackingStore.listActivos().then((r) => { if (vivo) setTrackingRows(r); }).catch(() => {});
-    cargar();
-    const iv = window.setInterval(cargar, 30000);
-    // Al volver a la app (que es cuando se mira si el GPS siguió mandando),
-    // pedir el dato de nuevo en vez de mostrar el de hasta 15 segundos atrás.
-    const alVolver = () => { if (document.visibilityState === "visible") cargar(); };
-    document.addEventListener("visibilitychange", alVolver);
-    window.addEventListener("focus", alVolver);
-    return () => {
-      vivo = false;
-      window.clearInterval(iv);
-      document.removeEventListener("visibilitychange", alVolver);
-      window.removeEventListener("focus", alVolver);
+// ===== LOGÍSTICA (rehecha el 28/12/2026) ====================================
+// Facundo: «hay que optimizarlo porque es un desastre: tiene que ser simple y
+// fácil de ver, y fácil de anotar». Es para el chofer y para controlar que
+// coincida con los envíos. Se anotan tres cosas: entregado (que es también
+// cobrado), no se pudo entregar con el motivo, y las salidas que no son pedidos.
+const MOTIVOS_NO_ENTREGADO = ["No había nadie", "No lo quiso recibir", "La dirección estaba mal", "Se rompió en el viaje"];
+
+// Los choferes de verdad, el último que salió primero. Un nombre usado una
+// sola vez suele ser un error de carga.
+function choferesDeLogistica(pedidos, hoy) {
+  const [y, m, d] = String(hoy).split("-").map(Number);
+  const veces = {};
+  (pedidos || []).forEach((p) => { const k = textoComparable(p?.fletero); if (k) veces[k] = (veces[k] || 0) + 1; });
+  return choferesRecientes(pedidos, isoLocal(new Date(y, m - 1, d - 60))).filter((n) => veces[textoComparable(n)] > 1).map((n) => nombreDeChofer(pedidos, n));
+}
+// Quién lleva una parada: el que está anotado; un flex sin anotar, Flex; y lo
+// que nadie anotó, el chofer de siempre.
+function quienLaLleva(f, choferes) {
+  const anotado = fleteroDeSalida(f);
+  if (anotado) return [...(choferes || []), "Flex", "Nosotros"].find((n) => textoComparable(n) === textoComparable(anotado)) || anotado;
+  return !f.manual && f.flex ? "Flex" : (choferes || [])[0] || "";
+}
+
+// Las paradas: todo lo confirmado con el cliente y listo para salir, más las
+// salidas cargadas a mano, en el orden que dejó PostVenta en Envíos.
+const salePorLogistica = (p) => !!p && METODOS_ENVIO_GENERAL.includes(p.metodo) && !!p.clienteAvisado && !!p.envioConfirmado && p.estado === "Espejo listo";
+function paradasDeLogistica(pedidos, salidas, ordenSalidas) {
+  const listos = (pedidos || []).filter(salePorLogistica);
+  const veces = {};
+  listos.forEach((p) => { if (p.grupoId) veces[p.grupoId] = (veces[p.grupoId] || 0) + 1; });
+  const normal = (v) => String(v || "").trim().toLowerCase();
+  const grupos = new Map();
+  listos.forEach((p) => {
+    const junto = envioJuntoDe([p]);
+    const k = junto ? `junto:${junto}` : p.grupoId && veces[p.grupoId] > 1 ? `grupo:${p.grupoId}|${p.fechaEnvio || ""}`
+      : `entrega:${normal(p.cliente)}|${normal(p.celular)}|${normal(p.detalleEntrega)}|${p.fechaEnvio || ""}`;
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(p);
+  });
+  const lugarManual = (m) => {
+    const lista = (ordenSalidas || {})[`listo|${m.fecha || "sin-fecha"}`];
+    const i = Array.isArray(lista) ? lista.indexOf(`salida-${m.id}`) : -1;
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  const entregas = [...grupos.entries()].map(([clave, suyos]) => {
+    const items = suyos.slice().sort((a, b) => (a.orden || 0) - (b.orden || 0));
+    const dato = (c) => { const x = items.find((p) => String(p[c] || "").trim()); return x ? x[c] : ""; };
+    const cuenta = cuentaCobroEntrega(items);
+    const flex = items.some((p) => p.metodo === "Envío flex");
+    return {
+      clave, items, manual: false, flex, metodo: flex ? "Envío flex" : items[0].metodo, claves: [...gruposDe(items)],
+      fecha: items[0].fechaEnvio || "", horario: dato("horarioEntrega"), cliente: dato("cliente") || "Sin nombre",
+      tel: dato("celular"), tel2: dato("celular2"), barrio: dato("barrio"), calle: calleYPiso(dato("detalleEntrega"), dato("piso")),
+      mapa: lugarParaMapa(items.find((p) => lugarParaMapa(p))), espejos: totalUnidades(items),
+      lleva: items.map((p) => `${cantU(p)}${medidaEspejo(p, { cm: false })}${formaAparte(p) ? ` ${formaAparte(p)}` : ""}`).join(" · "),
+      nota: aclaracionEntregaDe(items), cobro: estadoCobroSaldo(items), efectivo: cuenta.saldo > 0 && medioSaldoDe(items) === "efectivo",
+      saldo: cuenta.saldo, envio: cuenta.envioPendiente, cobrar: cuenta.total, viaje: cuenta.viaje,
+      lugar: Math.min(...items.map((p) => posicionEnSalidas(ordenSalidas, p))), grupo: flex ? 0 : 1,
     };
-  }, []);
-  async function comenzarRecorrido(items) {
-    const dir = [datoEntrega(items, "detalleEntrega", ""), datoEntrega(items, "barrio", ""), datoEntrega(items, "localidad", ""), "Argentina"].filter(Boolean).join(", ");
-    let lat = null, lng = null;
-    const conPin = items.find((p) => p.destinoLat != null && p.destinoLng != null);
-    if (conPin) { lat = Number(conPin.destinoLat); lng = Number(conPin.destinoLng); }
-    else {
-      try { const g = dir ? await trackingStore.geocodificar(dir) : null; if (g) { lat = g.lat; lng = g.lng; } } catch (e) {}
-    }
-    try {
-      await trackingStore.iniciarVarios(idsTrackingEntrega(items), {
-        fletero: session?.nombre || "Fletero",
-        clienteNombre: datoEntrega(items, "cliente", ""),
-        destinoLat: lat, destinoLng: lng, destinoTexto: dir,
-        fleteroToken: miCodigo,
-      });
-      const rows = await trackingStore.listActivos();
-      setTrackingRows(rows);
-      if (!rows.some((t) => idsTrackingEntrega(items).includes(t.id))) {
-        window.alert("El recorrido no quedó guardado. Revisá que hayas corrido los dos SQL en Supabase: envio-tracking-sql.sql y envio-tracking-sql-2.sql.");
-        return;
-      }
-      if (lat == null) window.alert("Recorrido iniciado. Este envío no tiene la ubicación marcada en el mapa, así que el cliente ve el flete moviéndose pero sin el pin del destino ni el tiempo estimado. Se marca desde PostVenta → Envíos.");
-    } catch (e) {
-      console.error("comenzar recorrido:", e);
-      window.alert("No se pudo empezar el recorrido: " + ((e && e.message) || e) + "\n\nCasi seguro falta correr los SQL en Supabase (envio-tracking-sql.sql y envio-tracking-sql-2.sql).");
-    }
-  }
-  async function terminarRecorrido(ids) {
-    await trackingStore.terminarVarios(ids);
-    setTrackingRows(await trackingStore.listActivos());
-  }
-  const hayRecorrido = trackingRows.length > 0;
-  // El mapa muestra SOLO la ubicación del dispositivo que inició el recorrido.
-  const miCodigo = codigoFlete();
-  const soyElQueInicio = trackingRows.some((t) => t.fletero_token === miCodigo);
+  });
+  const manuales = (salidas || []).filter((m) => m && !m.hecho).map((m) => {
+    const tipo = tipoDeSalida(m);
+    return {
+      clave: `salida-${m.id}`, m, manual: true, tipo, flex: false, claves: [`salida-${m.id}`],
+      fecha: m.fecha || "", horario: m.horario || "", cliente: m.cliente || tipo.quien, tel: m.telefono || "", tel2: "",
+      barrio: m.barrio || "", calle: calleYPiso(m.direccion, m.piso), mapa: lugarParaMapa(m), espejos: 0,
+      lleva: m.motivo || "", nota: m.notas || "", cobro: null,
+      saldo: Number(m.cobrar) || 0, envio: 0, cobrar: Number(m.cobrar) || 0, viaje: Number(m.flete) || 0,
+      lugar: lugarManual(m), grupo: tipo.grupo,
+    };
+  });
+  return [...entregas, ...manuales].sort((a, b) => (a.fecha || "9999").localeCompare(b.fecha || "9999") || a.lugar - b.lugar || a.grupo - b.grupo);
+}
+// Los envíos de ese día que todavía no están para salir: así se ve si la lista
+// coincide con lo que hay que hacer.
+function sinConfirmarDelDia(pedidos, dia) {
+  const vistos = new Map();
+  (pedidos || []).forEach((p) => {
+    if (!p || p.fechaEnvio !== dia || !METODOS_ENVIO_GENERAL.includes(p.metodo) || ["Entregado", "Cancelado"].includes(p.estado) || salePorLogistica(p)) return;
+    vistos.set(p.grupoId || p.id, p.cliente || "Sin nombre");
+  });
+  return [...new Set(vistos.values())];
+}
+// El intento fallido vale mientras no le pongan otro día: ahí vuelve a la lista.
+function falloDeEntrega(fallidas, claves, dia) {
+  const s = new Set(claves || []);
+  return (fallidas || []).find((x) => x && (x.era || "") === (dia || "") && (x.claves || []).some((c) => s.has(c))) || null;
+}
+// Al entregar queda anotado quién lo llevó y, si nadie lo había puesto, quién
+// cobró el envío: si estaba pendiente lo cobró el que lo entregó.
+function datosDelViaje(p, quien) {
+  return {
+    ...(quien ? { fletero: quien } : {}),
+    ...(!p.envioCobro && costoEnvioPedido(p) > 0 ? { envioCobro: p.envioPagado ? "anticipado" : "entrega" } : {}),
+  };
+}
+
+function EnviosLogisticaPanel({ pedidos, onChange, canEdit, extra, onChangeExtra, session, onCreateIncome, onRegistrar, ordenSalidas = {}, fallidas = [], onChangeFallidas }) {
+  const listaExtra = Array.isArray(extra) ? extra : [];
+  const hoy = isoLocal(new Date());
+  const manana = isoLocal(sumarDias(new Date(), 1));
+  const choferes = choferesDeLogistica(pedidos, hoy);
+  // Si el que entra es el chofer, ve lo suyo; los demás, todo.
+  const deSesion = choferes.find((n) => textoComparable(session?.nombre).split(/\s+/).includes(textoComparable(n))) || "";
+  const [quienElegido, setQuienElegido] = useState(null);
+  const quien = quienElegido === null ? deSesion : quienElegido;
+  const [abierta, setAbierta] = useState("");
+  const [accion, setAccion] = useState(null); // { clave, que: "entregar" | "no", quien, otro }
+  const [cambiados, setCambiados] = useState(() => new Map()); // días abiertos o cerrados a mano
+  const [verHechas, setVerHechas] = useState(false);
   const [form, setForm] = useState(null);
-  function nuevoForm(tipo) { setForm({ tipo, cliente: "", telefono: "", direccion: "", barrio: "", fecha: new Date().toISOString().slice(0, 10), motivo: "", cobrar: "", notas: "" }); }
-  function guardarExtra() {
-    if (!form || (!form.cliente.trim() && !form.direccion.trim() && !form.motivo.trim())) return;
-    onChangeExtra([{ id: uid(), ...form, cliente: form.cliente.trim(), hecho: false, creado: new Date().toISOString() }, ...listaExtra]);
-    setForm(null);
-  }
-  function toggleHechoExtra(id) {
-    onChangeExtra(listaExtra.map((e) => (e.id === id ? { ...e, hecho: !e.hecho, hechoFecha: !e.hecho ? new Date().toISOString().slice(0, 10) : "" } : e)));
-  }
-  function borrarExtra(id) { onChangeExtra(listaExtra.filter((e) => e.id !== id)); }
-  const extraPend = listaExtra.filter((e) => !e.hecho);
-  const extraHechos = listaExtra.filter((e) => e.hecho);
 
-  const hoyIso = isoLocal(new Date());
-  const mananaIso = isoLocal(sumarDias(new Date(), 1));
-  // Todo lo que ya está confirmado con el cliente y listo para salir.
-  const listosParaSalir = pedidos
-    .filter((p) => METODOS_ENVIO_GENERAL.includes(p.metodo) && p.clienteAvisado && p.envioConfirmado && p.estado === "Espejo listo")
-    // Mismo día: en el orden que dejó PostVenta en Envíos.
-    .sort((a, b) => (fechaEnvioOListo(a) || "9999").localeCompare(fechaEnvioOListo(b) || "9999") || posicionEnSalidas(ordenSalidas, a) - posicionEnSalidas(ordenSalidas, b));
-  const cuandoSale = (p) => {
-    const f = p.fechaEnvio || "";
-    if (f === mananaIso) return "manana";
-    if (f === hoyIso) return "hoy";
-    if (f && f > mananaIso) return "proximos"; // tiene fecha, pero más adelante
-    return "pendientes"; // se pasó de fecha o todavía no tiene
-  };
-  const grupoIdCounts = listosParaSalir.reduce((acc, p) => {
-    if (p.grupoId) acc[p.grupoId] = (acc[p.grupoId] || 0) + 1;
-    return acc;
-  }, {});
-  const gruposMap = listosParaSalir.reduce((acc, p) => {
-    const normal = (valor) => String(valor || "").trim().toLowerCase();
-    const comparteGrupo = p.grupoId && grupoIdCounts[p.grupoId] > 1;
-    // Pedidos que PostVenta juntó en un solo envío (29/10/2026).
-    const key = p.envioJunto && p.envioJunto !== "no"
-      ? `junto:${p.envioJunto}`
-      : comparteGrupo
-      ? `grupo:${p.grupoId}|${p.fechaEnvio || ""}`
-      : `entrega:${normal(p.cliente)}|${normal(p.celular)}|${normal(p.detalleEntrega)}|${fechaEnvioOListo(p)}`;
-    if (!acc[key]) acc[key] = { key, pedidos: [] };
-    acc[key].pedidos.push(p);
-    return acc;
-  }, {});
-  // Una sola lista de paradas (24/12/2026, «más sencillo de usar y de ver»):
-  // las entregas y lo cargado a mano, mezclados por día y en el orden que dejó
-  // PostVenta en Envíos. Lo que nadie ordenó: entregas primero y después
-  // arreglos, retiros, devoluciones y material.
-  const lugarEnElDia = (clave, fecha) => {
-    const lista = (ordenSalidas || {})[`listo|${fecha || "sin-fecha"}`];
-    const k = Array.isArray(lista) ? lista.indexOf(clave) : -1;
-    return k < 0 ? Number.MAX_SAFE_INTEGER : k;
-  };
-  const todasLasParadas = [
-    ...Object.values(gruposMap).map((g) => {
-      const items = g.pedidos.sort((x, y) => (x.orden || 0) - (y.orden || 0));
-      return { key: g.key, items, fecha: items[0].fechaEnvio || "", cuando: cuandoSale(items[0]), lugar: Math.min(...items.map((p) => posicionEnSalidas(ordenSalidas, p))), grupo: items.some((p) => p.metodo === "Envío flex") ? 0 : 1 };
-    }),
-    ...extraPend.map((e) => ({ key: `extra:${e.id}`, extra: e, fecha: e.fecha || "", cuando: cuandoSale({ fechaEnvio: e.fecha || "" }), lugar: lugarEnElDia(`salida-${e.id}`, e.fecha), grupo: tipoDeSalida(e).grupo })),
-  ].sort((x, y) => (x.fecha || "9999").localeCompare(y.fecha || "9999") || x.lugar - y.lugar || x.grupo - y.grupo);
-  const paradas = cuando === "todos" ? todasLasParadas : todasLasParadas.filter((x) => x.cuando === cuando);
-  const plataDe = (x) => (x.extra
-    ? { saldo: Number(x.extra.cobrar) || 0, envio: 0, total: Number(x.extra.cobrar) || 0 }
-    : (() => {
-        const saldo = x.items.reduce((t, p) => t + Math.max(0, pedidoSaldo(p)), 0);
-        const envio = envioPendienteDeVarios(x.items);
-        return { saldo, envio, total: saldo + envio };
-      })());
-  const totalACobrar = paradas.reduce((t, x) => t + plataDe(x).total, 0);
-  const espejosALlevar = paradas.reduce((t, x) => t + (x.items ? totalUnidades(x.items) : 0), 0);
-  const nombreDelDia = (iso) => {
-    if (!iso) return "Sin fecha";
-    if (iso === hoyIso) return "Hoy";
-    if (iso === mananaIso) return "Mañana";
-    const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
-    const t = new Date(y, m - 1, d).toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" });
-    return t.charAt(0).toUpperCase() + t.slice(1);
-  };
+  const todas = paradasDeLogistica(pedidos, listaExtra, ordenSalidas)
+    .map((f) => ({ ...f, quien: quienLaLleva(f, choferes), fallo: falloDeEntrega(fallidas, f.claves, f.fecha) }));
+  const nombres = [...choferes, "Flex", "Nosotros", ...todas.map((f) => f.quien)].filter((n, i, l) => n && l.indexOf(n) === i && todas.some((f) => f.quien === n));
+  const suyas = quien ? todas.filter((f) => f.quien === quien) : todas;
+  const noSePudieron = suyas.filter((f) => f.fallo);
+  const cajas = cajasDeSalidas(suyas.filter((f) => !f.fallo), hoy);
+  // Hoy y mañana se ven siempre que falte confirmar algo, aunque no haya paradas.
+  if (!quien) [hoy, manana].forEach((d) => { if (!cajas.some((c) => c.id === d) && sinConfirmarDelDia(pedidos, d).length) cajas.push({ id: d, filas: [] }); });
+  const lugarCaja = (id) => (id === DIA_PASADOS ? "0" : id === SIN_DIA ? "9999" : id);
+  cajas.sort((a, b) => lugarCaja(a.id).localeCompare(lugarCaja(b.id)));
+  const primerDia = cajas.find((c) => c.filas.length)?.id;
+  const estaAbierto = (id) => (cambiados.has(id) ? cambiados.get(id) : id === DIA_PASADOS || id === hoy || id === manana || id === primerDia);
 
-  function setEnvioPagadoGrupo(items, pagado) {
-    const ids = new Set(items.map((p) => p.id));
-    onChange(pedidos.map((p) => (ids.has(p.id) ? { ...p, envioPagado: pagado } : p)));
-  }
-  // Quién lo lleva y quién cobra el flete: se anota antes de entregar, porque
-  // después el pedido sale de esta lista y ya no se puede cargar.
-  function setCampoGrupo(items, patch) {
-    const ids = new Set(items.map((p) => p.id));
-    onChange(pedidos.map((p) => (ids.has(p.id) ? { ...p, ...patch } : p)));
-  }
-  function marcarEntregado(pedido) {
-    if (!pedido.clienteAvisado || !pedido.envioConfirmado || pedido.estado !== "Espejo listo") {
-      window.alert("PostVenta debe confirmar al cliente y el envío antes de habilitar la entrega.");
-      return;
-    }
-    // Entregar es cobrar el saldo (28/10/2026): se registra en Finanzas igual
-    // que cuando se entrega desde PostVenta. Antes, entregado desde acá, el
-    // saldo no quedaba en ningún lado hasta que alguien volvía a guardar el
-    // pedido. montoRegistrado evita que después se cuente dos veces.
-    const prep = prepararEntregaDelGrupo([pedido]);
-    if (prep.error) { if (!prep.silencioso) window.alert(prep.error); return; }
-    if (prep.saldoTotal > 0 && !window.confirm(`Queda un saldo de ${money(prep.saldoTotal)} que el cliente paga al recibir.\n\nAl marcarlo entregado se registra como cobrado. ¿Confirmás la entrega?`)) return;
-    const registra = prep.ingresos.length > 0 && !!onCreateIncome;
-    if (registra) onCreateIncome(prep.ingresos);
-    onChange(pedidos.map((p) => (p.id === pedido.id
-      ? { ...p, estado: "Entregado", entregadoFecha: new Date().toISOString(), ...(registra ? { montoRegistrado: Number(p.monto) || 0 } : {}) }
-      : p)));
-    if (onRegistrar) onRegistrar("Marcó entregado", `#${pedido.orden} — ${pedido.cliente || "Sin nombre"}${prep.saldoTotal > 0 ? ` — cobró ${money(prep.saldoTotal)}` : ""}`);
-    const ids = [pedido.id, pedido.grupoId ? `grupo:${pedido.grupoId}` : null].filter(Boolean);
-    if (trackingRows.some((t) => ids.includes(t.id))) terminarRecorrido(ids);
-  }
-  // La parada entera de una vez (todos sus espejos), con la misma cuenta que
-  // usa PostVenta al entregar un pedido.
-  function entregarParada(items) {
-    const prep = prepararEntregaDelGrupo(items);
-    if (prep.error) { if (!prep.silencioso) window.alert(prep.error); return; }
-    if (!window.confirm(preguntaDeEntrega(prep))) return;
-    if (prep.ingresos.length && onCreateIncome) onCreateIncome(prep.ingresos);
-    onChange(aplicarEntregaDelGrupo(pedidos, prep.ids));
-    if (onRegistrar) onRegistrar("Marcó entregado", `${ordenesDe(items)} — ${datoEntrega(items, "cliente", "Sin nombre")} — ${prep.cuantos} espejo(s)${prep.saldoTotal > 0 ? ` — cobró ${money(prep.saldoTotal)}` : ""}`);
-    const ids = idsTrackingEntrega(items);
-    if (trackingRows.some((t) => ids.includes(t.id))) terminarRecorrido(ids);
-  }
-  function datoEntrega(items, field, fallback) {
-    const pedido = items.find((p) => String(p[field] || "").trim());
-    return pedido ? pedido[field] : fallback;
-  }
-  const PESTANAS = [
-    { id: "hoy", label: "Hoy" },
-    { id: "manana", label: "Mañana" },
-    { id: "proximos", label: "Más adelante" },
-    { id: "pendientes", label: "Atrasados o sin fecha" },
-    { id: "todos", label: "Todos" },
+  // Lo que ya salió hoy, y lo cargado a mano de esta semana por si hay que volverlo.
+  const hechas = [
+    ...ventasDeFlete((pedidos || []).filter((p) => p.estado === "Entregado" && METODOS_ENVIO_GENERAL.includes(p.metodo) && diaLocalDe(p.entregadoFecha) === hoy))
+      .map((v) => ({ clave: v.id, nombre: v.cliente || "Sin nombre", que: `entregado hoy${horaCorta(v.entregadoFecha) ? ` a las ${horaCorta(v.entregadoFecha)}` : ""}` })),
+    ...listaExtra.filter((m) => m.hecho && String(m.hechoFecha || "") >= isoLocal(sumarDias(new Date(), -7)))
+      .map((m) => ({ clave: m.id, m, nombre: m.cliente || "Sin nombre", que: `${tipoDeSalida(m).label.toLowerCase()} · ${tipoDeSalida(m).verbo} ${m.hechoFecha === hoy ? "hoy" : `el ${fechaEntregaCorta(m.hechoFecha)}`}` })),
   ];
 
-  // Lo mismo para una entrega que para una salida cargada a mano.
-  function tarjetaParada(x, n) {
-    const { extra, items } = x;
-    const plata = plataDe(x);
-    const tipo = extra ? tipoDeSalida(extra) : null;
-    const metodo = extra ? (tipo.clase ? "" : "Envío") : (items.find((p) => p.metodo === "Envío flex") || items[0]).metodo;
-    const nombre = extra ? (extra.cliente || "Sin nombre") : datoEntrega(items, "cliente", "Sin nombre");
-    const telefono = extra ? extra.telefono : datoEntrega(items, "celular", "");
-    const telefono2 = extra ? "" : datoEntrega(items, "celular2", "");
-    const direccion = (extra
-      ? [extra.direccion, extra.piso, extra.barrio]
-      : [datoEntrega(items, "detalleEntrega", ""), datoEntrega(items, "piso", ""), datoEntrega(items, "barrio", "")]).filter(Boolean).join(" · ");
-    const horario = extra ? extra.horario : datoEntrega(items, "horarioEntrega", "");
-    const lugar = lugarParaMapa(extra || items.find((p) => lugarParaMapa(p)));
-    const lleva = extra ? extra.motivo : `${totalUnidades(items)} ${totalUnidades(items) === 1 ? "espejo" : "espejos"} · ${items.map((p) => `${cantU(p)}${medidaEspejo(p)}${formaAparte(p) ? ` ${formaAparte(p)}` : ""}`).join(" · ")}`;
-    const aclaracion = extra ? extra.notas : aclaracionEntregaDe(items);
-    const cobro = extra ? null : estadoCobroSaldo(items);
-    const wa = waLink(telefono);
-    const costoEnvio = extra ? 0 : costoEnvioDeVarios(items);
-    const envioPagado = costoEnvio > 0 && plata.envio === 0;
+  function entregar(f, items, nombre) {
+    if (f.manual) {
+      onChangeExtra(listaExtra.map((m) => (m.id === f.m.id ? { ...m, hecho: true, hechoFecha: hoy, fletero: nombre || m.fletero || "" } : m)));
+    } else {
+      // Entregar es cobrar el saldo: se registra en Finanzas con la misma regla
+      // que usa PostVenta.
+      const prep = prepararEntregaDelGrupo(items);
+      if (prep.error) { window.alert(prep.error); return; }
+      if (prep.ingresos.length && !onCreateIncome) { window.alert("No se puede registrar el cobro desde acá. Entregalo desde Pedidos."); return; }
+      if (prep.ingresos.length) onCreateIncome(prep.ingresos);
+      onChange(aplicarEntregaDelGrupo(pedidos, prep.ids).map((p) => (prep.ids.has(p.id) ? { ...p, ...datosDelViaje(p, nombre) } : p)));
+      if (onRegistrar) onRegistrar("Marcó entregado", `${ordenesDe(items)} — ${f.cliente} — ${prep.cuantos} espejo(s)${nombre ? ` — lo llevó ${nombre}` : ""}${prep.saldoTotal > 0 ? ` — cobró ${money(prep.saldoTotal)}` : ""}`);
+    }
+    setAccion(null);
+    setAbierta("");
+  }
+  function noSePudo(f, motivo) {
+    const texto = String(motivo || "").trim();
+    if (!texto) return;
+    if (!onChangeFallidas) { window.alert("No se pudo guardar. Cerrá la aplicación, volvé a abrirla y probá de nuevo."); return; }
+    onChangeFallidas([{ id: uid(), claves: f.claves, era: f.fecha || "", dia: hoy, cuando: new Date().toISOString(), motivo: texto, nombre: f.cliente, orden: f.manual ? "" : ordenesDe(f.items), barrio: f.barrio, metodo: f.manual ? "" : f.metodo, tipo: f.manual ? f.m.tipo : "", quien: f.quien }, ...fallidas]);
+    if (onRegistrar) onRegistrar("No se pudo entregar", `${f.manual ? f.tipo.label : ordenesDe(f.items)} — ${f.cliente} — ${texto}`);
+    setAccion(null);
+    setAbierta("");
+  }
+  function guardarSalida() {
+    if (![form.cliente, form.direccion, form.motivo].some((x) => String(x || "").trim())) { window.alert("Poné al menos el nombre, la dirección o qué hay que llevar o traer."); return; }
+    onChangeExtra([{ ...form, cliente: form.cliente.trim(), motivo: form.motivo.trim(), id: uid(), hecho: false, creado: new Date().toISOString() }, ...listaExtra]);
+    setForm(null);
+  }
+
+  // Los dos pasos para anotar, adentro de la misma tarjeta.
+  function pregunta(f) {
+    if (accion?.clave !== f.clave) return null;
+    if (accion.que === "no") {
+      return (
+        <div className="dg-log-pregunta">
+          <strong>¿Qué pasó?</strong>
+          <div className="dg-log-opciones">
+            {MOTIVOS_NO_ENTREGADO.map((m) => <button type="button" key={m} onClick={() => noSePudo(f, m)}>{m}</button>)}
+            {accion.otro === undefined
+              ? <button type="button" onClick={() => setAccion({ ...accion, otro: "" })}>Otro motivo</button>
+              : <span className="dg-log-otro"><input autoFocus value={accion.otro} placeholder="Escribí qué pasó" aria-label="Otro motivo" enterKeyHint="done" onChange={(e) => setAccion({ ...accion, otro: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") noSePudo(f, accion.otro); }} /><button type="button" className="dg-btn-primary" disabled={!accion.otro.trim()} onClick={() => noSePudo(f, accion.otro)}>Anotar</button></span>}
+          </div>
+          <button type="button" className="dg-log-volver" onClick={() => setAccion(null)}>Cancelar</button>
+        </div>
+      );
+    }
+    const opciones = [...choferes.slice(0, 3), "Flex", "Nosotros", accion.quien].filter((n, i, l) => n && l.indexOf(n) === i);
     return (
-      <article className={`dg-parada${tipo && tipo.clase ? ` dg-parada-${tipo.clase}` : ""}${metodo ? ` dg-fila-ent-${(ENTREGA_ESTILO[metodo] || ENTREGA_ESTILO.default).clase}` : ""}`} style={extra ? undefined : { "--tono": (ENTREGA_ESTILO[metodo] || ENTREGA_ESTILO.default).color }} key={x.key}>
-        <span className="dg-parada-num" aria-label={`Parada ${n}`}>{n}</span>
-        <div className="dg-parada-cuerpo">
-          <div className="dg-parada-cab">
-            <h3>{nombre}</h3>
-            {metodo ? <EtiquetaEntrega metodo={metodo} /> : <span className="dg-parada-tipo">{tipo.label}</span>}
-            {horario && <span className="dg-parada-hora"><Clock size={14} /> {horario}</span>}
-          </div>
-          <p className="dg-parada-dir">{direccion || "Sin dirección cargada"}</p>
-          {lleva && <p className="dg-parada-lleva">{lleva}</p>}
-          {aclaracion && <div className="dg-aclaracion dg-aclaracion-entrega"><span>Aclaración</span>{aclaracion}</div>}
+      <div className="dg-log-pregunta">
+        <strong>{f.cobrar > 0 ? <>¿Cobraste <b>{money(f.cobrar)}</b>?</> : f.manual ? `¿Ya está ${f.tipo.verbo}?` : "¿Ya lo entregaste?"}</strong>
+        {f.manual && f.cobrar > 0 && <small>Este cobro no se anota solo en Finanzas.</small>}
+        <div className="dg-log-opciones" role="group" aria-label="Quién lo llevó">
+          <span>Lo llevó</span>
+          {opciones.map((n) => <button type="button" key={n} aria-pressed={accion.quien === n} className={accion.quien === n ? "dg-log-op-on" : ""} onClick={() => setAccion({ ...accion, quien: n })}>{n}</button>)}
+        </div>
+        <div className="dg-log-si">
+          <button type="button" className="dg-btn-primary" onClick={() => entregar(f, f.items, accion.quien)}><Check size={17} /> {f.cobrar > 0 ? `Sí, cobrado y ${f.manual ? f.tipo.verbo : "entregado"}` : `Sí, ${f.manual ? f.tipo.verbo : "entregado"}`}</button>
+          <button type="button" className="dg-log-volver" onClick={() => setAccion(null)}>Cancelar</button>
+        </div>
+      </div>
+    );
+  }
 
-          {plata.total > 0 ? (
-            <div className="dg-parada-plata">
-              <span>A cobrar</span><strong>{money(plata.total)}</strong>
-              {plata.saldo > 0 && plata.envio > 0 && <small>{money(plata.saldo)} de saldo + {money(plata.envio)} de envío</small>}
-              {plata.saldo === 0 && plata.envio > 0 && <small>es el envío</small>}
-              {plata.saldo > 0 && !extra && medioSaldoDe(items) === "efectivo" && <small>el saldo, en efectivo</small>}
-            </div>
-          ) : <p className="dg-parada-nada"><Check size={14} /> No hay nada para cobrar</p>}
-          {cobro && <p className={`dg-logistics-cobro ${cobro.tipo === "transferencia" ? "dg-logistics-cobro-no" : "dg-logistics-cobro-falta"}`}>{cobro.texto}</p>}
-
-          <div className="dg-parada-botones">
-            {lugar && <a className="dg-btn-ghost" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(lugar)}&travelmode=driving`} target="_blank" rel="noopener noreferrer"><MapPin size={16} /> <span className="dg-largo">Cómo llegar</span><span className="dg-corto">Mapa</span></a>}
-            {soloDigitos(telefono).length >= 6 && <a className="dg-btn-ghost" href={`tel:${soloDigitos(telefono)}`}><Phone size={16} /> Llamar</a>}
-            {wa && <a className="dg-btn-ghost" href={wa} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} /> WhatsApp</a>}
-            {canEdit && (
-              <button type="button" className="dg-btn-primary dg-parada-listo" disabled={cobro?.tipo === "transferencia"} onClick={() => {
-                if (!extra) { entregarParada(items); return; }
-                if (plata.total > 0 && !window.confirm(`¿Cobraste ${money(plata.total)} a ${nombre}?\n\nEl cobro de esta salida no se anota solo en Finanzas: cargalo aparte.`)) return;
-                toggleHechoExtra(extra.id);
-              }}>
-                <CheckCircle2 size={17} /> {tipo ? tipo.verbo.charAt(0).toUpperCase() + tipo.verbo.slice(1) : "Entregado"}
-              </button>
-            )}
-          </div>
-
-          <details className="dg-parada-mas">
-            <summary>{extra ? "Más" : "Foto, flete y más"} <ChevronRight size={15} /></summary>
-            <div className="dg-parada-mas-in">
-              <p className="dg-parada-datos">
-                {!extra && <span>Pedido {ordenesDe(items)}</span>}
-                <span>{telefono ? `Tel. ${telefono}` : "Sin teléfono"}</span>
-                {telefono2 && <a href={`tel:${soloDigitos(telefono2)}`}>Otro tel. {telefono2}</a>}
-              </p>
-              {!extra && <BotonCompartirSeguimiento pedido={items[0]} />}
-              {extra ? (
-                canEdit && <button type="button" className="dg-btn-ghost dg-mini-btn dg-btn-danger-ghost" onClick={() => { if (window.confirm(`¿Borrar esta salida de ${nombre}?`)) borrarExtra(extra.id); }}><Trash2 size={13} /> Borrar esta salida</button>
-              ) : (
+  function tarjeta(f, n) {
+    const wa = waLink(f.tel);
+    const llama = soloDigitos(f.tel).length >= 6;
+    const trabada = f.cobro?.tipo === "transferencia";
+    const tono = f.manual ? (f.tipo.clase ? `dg-sal-${f.tipo.clase}` : "dg-fila-ent-envio") : `dg-fila-ent-${(ENTREGA_ESTILO[f.metodo] || ENTREGA_ESTILO.default).clase}`;
+    const estaAbierta = abierta === f.clave;
+    return (
+      <article key={f.clave} className={`dg-sal dg-log-parada ${tono} ${f.fallo ? "dg-log-fallo" : ""}`}>
+        <div className={`dg-log-fila ${f.nota ? "" : "dg-log-sinnota"}`} onClick={() => setAbierta(estaAbierta ? "" : f.clave)}>
+          <span className="dg-log-num" aria-label={n ? `Parada ${n}` : undefined}>{n || "–"}</span>
+          <span className="dg-log-quien">
+            <button type="button" className="dg-sal-nombre" aria-expanded={estaAbierta}>{f.cliente}</button>
+            <span className="dg-sal-marcas">
+              {f.horario && <span className="dg-log-hora"><Clock size={13} aria-hidden="true" /> {f.horario}</span>}
+              {f.manual ? (f.tipo.clase ? <span className={`dg-envios-chip-tipo dg-chip-${f.tipo.clase}`}>{f.tipo.corto}</span> : null) : f.metodo !== "Envío" && <EtiquetaEntrega metodo={f.metodo} chica />}
+              {!quien && f.quien && f.quien !== choferes[0] && f.quien !== "Flex" && <span className="dg-envios-chip-tipo dg-chip-varios">{f.quien}</span>}
+              {f.fecha && f.fecha < hoy && !f.fallo && <span className="dg-envios-chip-tipo dg-sal-era">era para el {fechaLargaCorta(f.fecha)}</span>}
+              {f.fallo && <span className="dg-envios-chip-tipo dg-sal-era">{f.fallo.motivo}</span>}
+            </span>
+          </span>
+          <span className="dg-log-donde">
+            <span className="dg-log-dir">{f.calle || <em>sin dirección</em>}{f.barrio && <b>{f.calle ? " · " : ""}{f.barrio}</b>}</span>
+            <span className="dg-log-lleva">{f.espejos > 1 ? `${f.espejos} espejos: ` : ""}{f.lleva}</span>
+          </span>
+          {f.nota && <span className="dg-log-nota">{f.nota}</span>}
+          <span className={`dg-log-plata ${f.cobrar > 0 ? "" : "dg-log-plata-no"}`}>{f.cobrar > 0 ? <><small>{f.efectivo ? "cobrar en efectivo" : "cobrar"}</small> <b>{money(f.cobrar)}</b></> : "no cobra nada"}</span>
+          <span className="dg-log-ir" onClick={(ev) => ev.stopPropagation()}>
+            {f.mapa && <a className="dg-sal-btn" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(f.mapa)}&travelmode=driving`} target="_blank" rel="noopener noreferrer"><MapPin size={15} /> Cómo llegar</a>}
+            {llama && <a className="dg-sal-btn" href={`tel:${soloDigitos(f.tel)}`} aria-label={`Llamar a ${f.cliente}`}><Phone size={15} /> Llamar</a>}
+            {wa && <a className="dg-sal-btn" href={wa} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp a ${f.cliente}`}><MessageCircle size={15} /> WhatsApp</a>}
+          </span>
+          {canEdit && (
+            <span className="dg-log-anotar" onClick={(ev) => ev.stopPropagation()}>
+              {f.fallo ? <button type="button" className="dg-sal-btn" onClick={() => onChangeFallidas(fallidas.filter((x) => x.id !== f.fallo.id))}><RotateCcw size={14} /> Volver a la lista</button> : (
                 <>
-                  {/* La prueba de entrega (27/10/2026): una foto del espejo ya
-                      entregado, sano. Es lo que se mira cuando alguien dice
-                      «llegó roto». Va con el pedido entero. */}
-                  <div className="dg-entrega-foto">
-                    <span>Foto de la entrega</span>
-                    <FotosCampo lista={items[0].fotosEntrega} carpeta={items[0].id} prefijo="entrega" canEdit={canEdit}
-                      onCambiar={(l) => setCampoGrupo(items, { fotosEntrega: l })} textoSubir="Sacar foto del espejo entregado" />
-                  </div>
-                  <div className="dg-flete-cobro">
-                    <label>
-                      <span>Lo lleva</span>
-                      <input list="dg-fleteros" disabled={!canEdit} placeholder="Nombre del flete"
-                        value={items[0].fletero || ""}
-                        onChange={(e) => setCampoGrupo(items, { fletero: e.target.value })} />
-                    </label>
-                    <label>
-                      <span>El envío lo cobra</span>
-                      <select disabled={!canEdit} value={items[0].envioCobro || ""}
-                        onChange={(e) => setCampoGrupo(items, { envioCobro: e.target.value, envioPagado: e.target.value === "anticipado" })}>
-                        <option value="">— sin definir —</option>
-                        <option value="anticipado">Ya lo cobramos nosotros</option>
-                        <option value="entrega">Lo cobra el flete en la entrega</option>
-                      </select>
-                    </label>
-                  </div>
-                  {canEdit && costoEnvio > 0 && (
-                    <button type="button" className={`dg-fabrica-btn dg-logistics-plata-btn ${envioPagado ? "dg-logistics-plata-btn-ok" : ""}`} onClick={() => setEnvioPagadoGrupo(items, !envioPagado)}>
-                      <CircleDollarSign size={14} /> {envioPagado ? `Envío pagado · ${money(costoEnvio)}` : `Marcar pagado el envío · ${money(costoEnvio)}`}
-                    </button>
-                  )}
-                  {canEdit && items.length > 1 && (
-                    <div className="dg-parada-espejos">
-                      <span>Si no baja todo, marcá solo lo que entregaste</span>
-                      {items.map((p) => (
-                        <button type="button" key={p.id} className="dg-btn-ghost dg-mini-btn" onClick={() => marcarEntregado(p)}><Check size={13} /> {cantU(p)}{medidaEspejo(p)} · #{p.orden}</button>
-                      ))}
-                    </div>
-                  )}
-                  {GPS_FLETE_ACTIVO && canEdit && (
-                    trackingRows.some((t) => idsTrackingEntrega(items).includes(t.id))
-                      ? <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => terminarRecorrido(idsTrackingEntrega(items))}>En recorrido · terminar este</button>
-                      : <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => comenzarRecorrido(items)}><Truck size={13} /> Comenzar recorrido</button>
-                  )}
+                  <button type="button" className="dg-sal-btn dg-log-listo" disabled={trabada} aria-expanded={accion?.clave === f.clave && accion.que === "entregar"} onClick={() => setAccion({ clave: f.clave, que: "entregar", quien: f.quien })}><Check size={16} /> {f.manual ? f.tipo.verbo.charAt(0).toUpperCase() + f.tipo.verbo.slice(1) : "Entregado"}</button>
+                  <button type="button" className="dg-sal-btn dg-log-no" aria-expanded={accion?.clave === f.clave && accion.que === "no"} onClick={() => setAccion({ clave: f.clave, que: "no" })}>No se pudo</button>
                 </>
               )}
-            </div>
-          </details>
+            </span>
+          )}
         </div>
+        {trabada && <p className="dg-log-traba">{f.cobro.texto}</p>}
+        {!f.fallo && pregunta(f)}
+        {estaAbierta && (
+          <div className="dg-log-mas">
+            {!f.manual && <span>Pedido {ordenesDe(f.items)}</span>}
+            {f.saldo > 0 && f.envio > 0 && <span>{money(f.saldo)} de saldo + {money(f.envio)} de envío</span>}
+            {f.quien && <span>Lo lleva {f.quien}</span>}
+            {f.viaje > 0 && <span>El viaje: {money(f.viaje)}</span>}
+            {f.tel && <span>Tel. {f.tel}</span>}
+            {f.tel2 && <a href={`tel:${soloDigitos(f.tel2)}`}>Otro tel. {f.tel2}</a>}
+            {canEdit && !f.manual && !f.fallo && !trabada && f.items.length > 1 && (
+              <span className="dg-log-partes">Si no bajó todo, marcá lo que entregaste:
+                {f.items.map((p) => <button type="button" key={p.id} className="dg-sal-btn" onClick={() => { if (window.confirm(`¿Entregaste solo ${cantU(p)}${medidaEspejo(p)} de ${f.cliente}?${cuentaCobroEntrega([p]).total > 0 ? `\n\nTenés que haber cobrado ${money(cuentaCobroEntrega([p]).total)}.` : ""}`)) entregar(f, [p], f.quien); }}><Check size={13} /> {cantU(p)}{medidaEspejo(p)}</button>)}
+              </span>
+            )}
+            {canEdit && f.manual && <button type="button" className="dg-sal-btn" onClick={() => { if (window.confirm(`¿Borrás esta salida de ${f.cliente}? No se puede deshacer.`)) onChangeExtra(listaExtra.filter((m) => m.id !== f.m.id)); }}><Trash2 size={13} /> Borrar esta salida</button>}
+          </div>
+        )}
       </article>
     );
   }
 
-  const lugares = paradas.map((x) => lugarParaMapa(x.extra || x.items.find((p) => lugarParaMapa(p))));
-  const variosDias = new Set(paradas.map((x) => x.fecha)).size > 1 || cuando === "proximos" || cuando === "pendientes";
+  const campo = (k) => ({ value: form[k] || "", onChange: (e) => setForm({ ...form, [k]: e.target.value }) });
   return (
-    <div className="dg-page dg-logi">
-      <datalist id="dg-fleteros">{fleterosUsados(pedidos).map((f) => <option key={f} value={f} />)}</datalist>
-      <div className="dg-cuando-filtro">
-        {PESTANAS.map((f) => {
-          const cuantos = f.id === "todos" ? todasLasParadas.length : todasLasParadas.filter((x) => x.cuando === f.id).length;
-          return (
-            <button type="button" key={f.id}
-              className={`${cuando === f.id ? "dg-cuando-on" : ""} ${f.id === "pendientes" && cuantos > 0 ? "dg-cuando-alerta" : ""}`}
-              onClick={() => setCuando(f.id)}>
-              {f.label} <small>{cuantos}</small>
-            </button>
-          );
-        })}
+    <div className="dg-page dg-log">
+      <div className="dg-log-arriba">
+        {nombres.length > 1 ? (
+          <div className="dg-log-choferes" role="group" aria-label="Quién lo lleva">
+            {["", ...nombres].map((n) => { const c = todas.filter((f) => !f.fallo && (!n || f.quien === n)).length; return <button type="button" key={n || "todas"} aria-pressed={quien === n} className={quien === n ? "dg-env-vista-on" : ""} onClick={() => setQuienElegido(n)}>{n || "Todas"} <small>{c}</small></button>; })}
+          </div>
+        ) : <span />}
+        {canEdit && !form && <button type="button" className="dg-sal-btn dg-log-agregar" onClick={() => setForm(salidaManualVacia("retiro_espejo"))}><Plus size={15} /> Agregar una salida</button>}
       </div>
 
-      <div className="dg-logi-resumen">
-        <p>
-          <strong>{paradas.length} {paradas.length === 1 ? "parada" : "paradas"}</strong>
-          {espejosALlevar > 0 && <span>{espejosALlevar} {espejosALlevar === 1 ? "espejo" : "espejos"}</span>}
-          {totalACobrar > 0 && <span>{money(totalACobrar)} a cobrar</span>}
-        </p>
-        <div>
-          <BotonesRecorrido lugares={lugares} sinDireccion={lugares.filter((x) => !x).length} />
-          {canEdit && !form && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => nuevoForm("envio")}><Plus size={14} /> Agregar salida</button>}
-        </div>
-      </div>
-
-      {form && canEdit && (
-        <div className="dg-section-card">
-          <div className="dg-section-header"><Truck size={14} /> Agregar una salida</div>
-          <EnterFlow onSubmit={guardarExtra} autoFocus={false}>
+      {form && (
+        <section className="dg-sdia dg-log-form">
+          <EnterFlow onSubmit={guardarSalida} autoFocus={false}>
             <div className="dg-field-grid">
-              <Field label="Qué es">
-                <select value={form.tipo === "colecta" ? "retiro_espejo" : form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value })}>
-                  {Object.entries(TIPOS_SALIDA).map(([id, x]) => <option key={id} value={id}>{x.label}</option>)}
-                </select>
-              </Field>
-              <Field label="Fecha"><input type="date" value={form.fecha} onChange={(e) => setForm({ ...form, fecha: e.target.value })} /></Field>
-              <Field label="Nombre"><input value={form.cliente} onChange={(e) => setForm({ ...form, cliente: e.target.value })} /></Field>
-              <Field label="Teléfono"><input value={form.telefono} onChange={(e) => setForm({ ...form, telefono: e.target.value })} placeholder="Ej: 1122334455" /></Field>
-              <Field label="Dirección (calle y número)"><input value={form.direccion} onChange={(e) => setForm({ ...form, direccion: e.target.value })} /></Field>
-              <Field label="Barrio"><input value={form.barrio} onChange={(e) => setForm({ ...form, barrio: e.target.value })} /></Field>
-              <Field label="Qué hay que llevar o traer"><input value={form.motivo} onChange={(e) => setForm({ ...form, motivo: e.target.value })} /></Field>
-              <Field label="A cobrar ($)"><input type="number" inputMode="decimal" value={form.cobrar || ""} onChange={(e) => setForm({ ...form, cobrar: e.target.value })} placeholder="0" /></Field>
-              <Field label="Notas"><input value={form.notas} onChange={(e) => setForm({ ...form, notas: e.target.value })} /></Field>
+              <Field label="Qué es"><select {...campo("tipo")}>{Object.entries(TIPOS_SALIDA).map(([id, x]) => <option key={id} value={id}>{x.label}</option>)}</select></Field>
+              <Field label="Día"><input type="date" {...campo("fecha")} /></Field>
+              <Field label="Nombre"><input {...campo("cliente")} /></Field>
+              <Field label="Teléfono"><input inputMode="tel" {...campo("telefono")} /></Field>
+              <Field label="Calle y número"><input {...campo("direccion")} /></Field>
+              <Field label="Barrio"><input {...campo("barrio")} /></Field>
+              <Field label="Qué hay que llevar o traer"><input {...campo("motivo")} /></Field>
+              <Field label="Hay que cobrarle ($)"><input type="number" inputMode="decimal" {...campo("cobrar")} /></Field>
+              <Field label="El chofer cobra por el viaje ($)"><input type="number" inputMode="decimal" {...campo("flete")} /></Field>
+              <Field label="Quién lo lleva"><select {...campo("fletero")}><option value="">—</option>{[...choferes, "Flex", "Nosotros"].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field>
             </div>
             <div className="dg-form-actions" style={{ marginTop: 10 }}>
               <button type="button" className="dg-btn-ghost" onClick={() => setForm(null)}>Cancelar</button>
-              <button className="dg-btn-primary" onClick={guardarExtra}><Check size={14} /> Agregar a la lista</button>
+              <button type="button" className="dg-btn-primary" onClick={guardarSalida}><Check size={14} /> Agregar</button>
             </div>
           </EnterFlow>
-        </div>
+        </section>
       )}
 
-      {(() => {
-        const miRecorrido = trackingRows.find((t) => String(t.fletero_token || "").toUpperCase() === miCodigo);
-        const ultima = miRecorrido ? haceCuanto(miRecorrido.flete_at) : null;
-        const urlPrueba = typeof window !== "undefined" ? `${window.location.origin}/api/track?id=${miCodigo}` : "";
-        if (!GPS_FLETE_ACTIVO) return null;
-        return (
-        <details className="dg-reclamo-editar dg-gps-bloque">
-          <summary>
-            <MapPin size={13} />
-            <span className="dg-gps-bloque-txt">Código de este celular</span>
-            <strong className="dg-flete-codigo">{miCodigo}</strong>
-            {hayRecorrido && (
-              <span className={`dg-gps-punta ${ultima ? "dg-gps-punta-ok" : "dg-gps-punta-mal"}`}>
-                {ultima ? `última posición ${ultima}` : "todavía sin posición"}
-              </span>
-            )}
-          </summary>
-          <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 9, alignItems: "flex-start" }}>
-
-            {hayRecorrido && (
-              <div className={`dg-gps-estado ${ultima ? "dg-gps-estado-ok" : "dg-gps-estado-mal"}`}>
-                {ultima
-                  ? <><CheckCircle2 size={14} /> <span>Última posición recibida <strong>{ultima}</strong>.</span></>
-                  : <><AlertTriangle size={14} /> <span>El recorrido está abierto pero <strong>no llegó ninguna posición</strong> de este celular.</span></>}
+      {cajas.length === 0 && noSePudieron.length === 0 && <div className="dg-empty">No hay salidas pendientes{quien ? ` para ${quien}` : ""}.</div>}
+      <div className="dg-sdias">
+        {cajas.map((caja) => {
+          const t = tituloDeCaja(caja.id, hoy);
+          const pasado = caja.id === DIA_PASADOS;
+          const abierto = estaAbierto(caja.id);
+          const cobrar = caja.filas.reduce((s, f) => s + f.cobrar, 0);
+          const espejos = caja.filas.reduce((s, f) => s + f.espejos, 0);
+          const faltan = !quien && !pasado && caja.id !== SIN_DIA ? sinConfirmarDelDia(pedidos, caja.id) : [];
+          const lugares = caja.filas.map((f) => f.mapa);
+          return (
+            <section key={caja.id} className={`dg-sdia ${t.cerca ? "dg-sdia-cerca" : ""} ${pasado ? "dg-sdia-pasados" : ""} ${caja.id === SIN_DIA ? "dg-sdia-sindia" : ""}`}>
+              <div className="dg-sdia-arriba">
+                <button type="button" className="dg-sdia-cab" aria-expanded={abierto} onClick={() => setCambiados((m) => new Map(m).set(caja.id, !abierto))}>
+                  <span className="dg-sdia-tit"><strong>{t.titulo}</strong> <span>{t.detalle}</span></span>
+                  <span className="dg-sdia-cuenta">
+                    <span>{caja.filas.length} {caja.filas.length === 1 ? "parada" : "paradas"}{espejos > 0 && ` · ${espejos} ${espejos === 1 ? "espejo" : "espejos"}`}</span>
+                    {cobrar > 0 && <span className="dg-sdia-plata">cobrar {money(cobrar)}</span>}
+                  </span>
+                  <ChevronRight size={17} className={`dg-sdia-flecha ${abierto ? "dg-presu-chevron-on" : ""}`} aria-hidden="true" />
+                </button>
+                {abierto && !pasado && caja.filas.length > 1 && <span className="dg-log-recorrido"><BotonesRecorrido lugares={lugares} sinDireccion={lugares.filter((x) => !x).length} /></span>}
               </div>
-            )}
-
-            <p className="dg-mapa-nota" style={{ padding: 0 }}>Este código es de <strong>este dispositivo</strong> (no cambia, sirve para todos los recorridos). Va como <strong>"Device identifier"</strong> en la app de GPS, en <strong>este mismo celular</strong>. El recorrido se empieza desde acá también.</p>
-
-            <a className="dg-btn-ghost dg-mini-btn" href={urlPrueba} target="_blank" rel="noopener noreferrer">
-              <Sparkles size={13} /> Probar la conexión
-            </a>
-            <p className="dg-mapa-nota" style={{ padding: 0 }}>Abre una pestaña y te dice si el servidor recibe bien este código. Si eso anda pero la última posición queda vieja, el problema es la app de GPS del celular.</p>
-
-            <details className="dg-hint-details" style={{ marginTop: 2 }}>
-              <summary>Cómo saber si el GPS manda en segundo plano</summary>
-              <p className="dg-hint" style={{ marginTop: 6 }}>
-                Con el recorrido empezado: cerrá esta app del todo, esperá 5 minutos moviéndote, y volvé a entrar acá.
-                Si "última posición" avanzó, la app de GPS está mandando en segundo plano. Si quedó en el mismo horario de cuando cerraste, no está mandando.
-              </p>
-            </details>
-          </div>
-        </details>
-        );
-      })()}
-
-      {hayRecorrido && soyElQueInicio && (
-        <RecorridoFleteControl token={miCodigo} onTerminar={() => terminarRecorrido(trackingRows.map((t) => t.id))} />
-      )}
-      {hayRecorrido && !soyElQueInicio && canEdit && (
-        <div className="dg-recorrido" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-          <span className="dg-recorrido-info"><span className="dg-recorrido-dot" /> Recorrido en curso — la ubicación la comparte quien lo inició{trackingRows[0]?.fletero ? ` (${trackingRows[0].fletero})` : ""}</span>
-          <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => terminarRecorrido(trackingRows.map((t) => t.id))}><XCircle size={13} /> Terminar</button>
-        </div>
-      )}
-
-      {paradas.length === 0 && (
-        <div className="dg-empty">
-          {todasLasParadas.length === 0 ? "No hay salidas pendientes." : `No hay salidas para «${PESTANAS.find((f) => f.id === cuando)?.label}».`}
-        </div>
-      )}
-      <div className="dg-paradas">
-        {paradas.map((x, i) => {
-          const nuevoDia = variosDias && (i === 0 || paradas[i - 1].fecha !== x.fecha);
-          // El número arranca de nuevo en cada día.
-          const n = variosDias ? paradas.slice(0, i + 1).filter((y) => y.fecha === x.fecha).length : i + 1;
-          return <Fragment key={x.key}>{nuevoDia && <h2 className="dg-paradas-dia">{nombreDelDia(x.fecha)}</h2>}{tarjetaParada(x, n)}</Fragment>;
+              {abierto && caja.filas.map((f, i) => tarjeta(f, i + 1))}
+              {abierto && faltan.length > 0 && <p className="dg-log-faltan"><b>Falta confirmar:</b> {faltan.join(", ")}</p>}
+            </section>
+          );
         })}
+        {noSePudieron.length > 0 && (
+          <section className="dg-sdia dg-sdia-pasados">
+            <div className="dg-sdia-arriba"><div className="dg-sdia-cab dg-log-cab-quieta"><span className="dg-sdia-tit"><strong>No se pudieron entregar</strong> <span>falta ponerles otro día</span></span></div></div>
+            {noSePudieron.map((f) => tarjeta(f, 0))}
+          </section>
+        )}
       </div>
 
-      {extraHechos.length > 0 && (
-        <details className="dg-reclamo-editar" style={{ marginTop: 14 }}>
-          <summary>Salidas a mano ya hechas ({extraHechos.length})</summary>
-          <div style={{ marginTop: 6 }}>
-            {extraHechos.map((e) => (
-              <div className="dg-pago-meta" key={e.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0" }}>
-                <span style={{ flex: 1 }}>✓ {tipoDeSalida(e).label} — {e.cliente || "—"}{e.direccion ? ` · ${e.direccion}` : ""}{e.hechoFecha ? ` · ${fechaEntregaCorta(e.hechoFecha)}` : ""}</span>
-                {canEdit && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => toggleHechoExtra(e.id)}><RotateCcw size={13} /> Volver a la lista</button>}
-                {canEdit && <button className="dg-icon-btn dg-task-del" onClick={() => borrarExtra(e.id)} aria-label="Borrar"><Trash2 size={13} /></button>}
-              </div>
-            ))}
+      {hechas.length > 0 && (
+        <section className="dg-sdia">
+          <div className="dg-sdia-arriba">
+            <button type="button" className="dg-sdia-cab" aria-expanded={verHechas} onClick={() => setVerHechas(!verHechas)}>
+              <span className="dg-sdia-tit"><strong>Ya hechas</strong> <span>{hechas.length}</span></span><span className="dg-sdia-cuenta" />
+              <ChevronRight size={17} className={`dg-sdia-flecha ${verHechas ? "dg-presu-chevron-on" : ""}`} aria-hidden="true" />
+            </button>
           </div>
-        </details>
+          {verHechas && hechas.map((h) => (
+            <div className="dg-log-hecha" key={h.clave}><Check size={15} aria-hidden="true" /><span><b>{h.nombre}</b> {h.que}</span>
+              {h.m && canEdit && <button type="button" className="dg-sal-btn" onClick={() => onChangeExtra(listaExtra.map((m) => (m.id === h.m.id ? { ...m, hecho: false, hechoFecha: "" } : m)))}><RotateCcw size={13} /> Volver a la lista</button>}
+            </div>
+          ))}
+        </section>
       )}
     </div>
   );
 }
+
+// ===== LOS VIAJES (28/12/2026) ==============================================
+// «Una tabla tipo Excel con el historial de envíos donde se sepa si Gastón ya
+// cobró su viaje o no y cuánto.» Usa las mismas cuentas que Administración ›
+// Fletes (lugarDeFlete), así los dos lados dicen siempre lo mismo.
+const COBRO_DEL_VIAJE = {
+  pagado: { texto: "Sí", clase: "si" }, cobro: { texto: "Sí, en la entrega", clase: "si" }, pagar: { texto: "Falta pagarle", clase: "no" },
+  sinmonto: { texto: "Falta poner cuánto", clase: "falta" }, sinquien: { texto: "Falta anotar quién", clase: "falta" }, sincobro: { texto: "Falta anotar quién cobró", clase: "falta" },
+  nada: { texto: "No se paga", clase: "nada" }, fallo: { texto: "No se entregó", clase: "mal" },
+};
+// Un 0 puesto a propósito es un viaje que no se paga; vacío es que falta cargarlo.
+const viajeSinPago = (v) => String(v?.fletePago ?? "").trim() !== "" && !(Number(v.fletePago) > 0) && !(v.monto > 0);
+function viajesDelFlete(pedidos, salidas, fallidas) {
+  const sinPago = (n) => NO_SON_CHOFERES.includes(textoComparable(n));
+  const nombres = new Map(); // el mismo nombre se busca una sola vez
+  const nombre = (n) => { const k = textoComparable(n); if (!k) return ""; if (!nombres.has(k)) nombres.set(k, nombreDeChofer(pedidos, n)); return nombres.get(k); };
+  const entregas = ventasDeFlete((pedidos || []).filter((p) => p && p.estado === "Entregado"
+    && (METODOS_ENVIO_GENERAL.includes(p.metodo) || (p.metodo === "Interior" && String(p.fletero || "").trim())))).map((v) => {
+    const lugar = lugarDeFlete(v), quien = nombre(v.fletero);
+    const estado = lugar === "pagado" ? "pagado" : lugar === "sacado" || viajeSinPago(v) ? "nada" : !quien ? "sinquien" : !(v.monto > 0) ? (sinPago(quien) ? "nada" : "sinmonto") : lugar === "falta" ? "sincobro" : lugar;
+    return { clave: `v-${v.grupoId || v.id}`, dia: diaDelEnvio(v), nombre: v.cliente || "Sin nombre", orden: `#${v.orden}`, metodo: v.metodo, donde: v.barrio || v.localidad || "", quien, estado, monto: estado === "nada" ? 0 : montoDeFlete(v), pagadoEl: String(v.fleteLiquidadoFecha || "").slice(0, 10) };
+  });
+  const manuales = (salidas || []).filter((m) => m && m.hecho).map((m) => {
+    const quien = nombre(m.fletero), monto = Number(m.flete) || 0;
+    const estado = m.fletePagado ? "pagado" : !quien ? "sinquien" : monto > 0 ? "pagar" : sinPago(quien) ? "nada" : "sinmonto";
+    return { clave: `s-${m.id}`, dia: String(m.hechoFecha || m.fecha || "").slice(0, 10), nombre: m.cliente || "Sin nombre", orden: "", tipo: m.tipo, donde: m.barrio || "", quien, estado, monto, pagadoEl: String(m.fletePagadoFecha || "").slice(0, 10) };
+  });
+  const malos = (fallidas || []).filter(Boolean).map((x) => ({ clave: `f-${x.id}`, dia: x.dia, nombre: x.nombre, orden: String(x.orden || ""), metodo: x.metodo, tipo: x.tipo, donde: x.barrio || "", quien: nombre(x.quien), estado: "fallo", motivo: x.motivo, monto: 0, pagadoEl: "" }));
+  return [...entregas, ...manuales, ...malos].filter((v) => v.dia).sort((a, b) => b.dia.localeCompare(a.dia) || a.clave.localeCompare(b.clave));
+}
+function cuentaDeViajes(viajes) {
+  const suma = (l) => l.reduce((t, v) => t + v.monto, 0);
+  const hechos = (viajes || []).filter((v) => v.estado !== "fallo");
+  const cobrados = hechos.filter((v) => ["pagado", "cobro"].includes(v.estado)), debe = hechos.filter((v) => v.estado === "pagar");
+  return { viajes: hechos.length, cobrado: suma(cobrados), debe: suma(debe), sinMonto: hechos.filter((v) => v.estado === "sinmonto").length };
+}
+
+function ViajesPanel({ pedidos, salidas = [], fallidas = [] }) {
+  const viajes = useMemo(() => viajesDelFlete(pedidos, salidas, fallidas), [pedidos, salidas, fallidas]);
+  const hoy = isoLocal(new Date());
+  const choferes = choferesDeLogistica(pedidos, hoy);
+  const [quienElegido, setQuien] = useState(null);
+  const quien = quienElegido === null ? choferes[0] || "" : quienElegido;
+  const [mesElegido, setMes] = useState("");
+  const [busqueda, setBusqueda] = useState("");
+  const palabras = sinAcentos(busqueda).split(/\s+/).filter(Boolean);
+  const suyos = quien ? viajes.filter((v) => (quien === "sin" ? v.estado === "sinquien" : v.quien === quien)) : viajes;
+  const meses = [...new Set([hoy.slice(0, 7), ...suyos.map((v) => v.dia.slice(0, 7))])].sort().reverse();
+  const mes = meses.includes(mesElegido) ? mesElegido : meses[0];
+  const i = meses.indexOf(mes);
+  const lista = palabras.length ? suyos.filter((v) => { const t = sinAcentos([v.nombre, v.orden, v.donde, v.motivo].join(" ")); return palabras.every((w) => t.includes(w)); }) : suyos.filter((v) => v.dia.startsWith(mes));
+  const cuenta = cuentaDeViajes(lista), total = cuentaDeViajes(suyos);
+  const cuantos = {};
+  viajes.forEach((v) => { if (v.quien) cuantos[v.quien] = (cuantos[v.quien] || 0) + 1; });
+  const nombres = Object.keys(cuantos).filter((n) => cuantos[n] > 1).sort((a, b) => (choferes.indexOf(b) >= 0) - (choferes.indexOf(a) >= 0) || (choferes.indexOf(a) - choferes.indexOf(b)) || cuantos[b] - cuantos[a]);
+  const que = (v) => (v.tipo ? <span className={`dg-envios-chip-tipo ${tipoDeSalida(v).clase ? `dg-chip-${tipoDeSalida(v).clase}` : ""}`}>{tipoDeSalida(v).corto}</span> : <EtiquetaEntrega metodo={v.metodo} chica />);
+  return (
+    <div className="dg-page dg-fac dg-via">
+      <div className="dg-hist-filtros">
+        <div className="dg-vxv-elegir">
+          <button type="button" className="dg-icon-btn" aria-label="Mes anterior" disabled={palabras.length > 0 || i >= meses.length - 1} onClick={() => setMes(meses[i + 1])}><ChevronLeft size={16} /></button>
+          <select value={mes} onChange={(e) => setMes(e.target.value)} aria-label="Mes" disabled={palabras.length > 0}>{meses.map((m) => <option key={m} value={m}>{nombreMesLargo(m)}</option>)}</select>
+          <button type="button" className="dg-icon-btn" aria-label="Mes siguiente" disabled={palabras.length > 0 || i <= 0} onClick={() => setMes(meses[i - 1])}><ChevronRight size={16} /></button>
+        </div>
+        <select value={quien} onChange={(e) => setQuien(e.target.value)} aria-label="Quién lo llevó" className="dg-hist-flete">
+          {nombres.map((n) => <option key={n} value={n}>{n}</option>)}
+          <option value="">Todos</option>
+          {viajes.some((v) => v.estado === "sinquien") && <option value="sin">Sin anotar quién</option>}
+        </select>
+        <input className="dg-pedido-search dg-hist-buscar" placeholder="Nombre, número o barrio…" aria-label="Buscar un viaje" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+      </div>
+      <div className="dg-via-cuenta">
+        <span><small>Viajes</small><b>{cuenta.viajes}</b></span>
+        <span className="dg-via-si"><small>Ya cobró</small><b>{money(cuenta.cobrado)}</b></span>
+        <span className={cuenta.debe > 0 ? "dg-via-no" : ""}><small>Falta pagarle</small><b>{money(cuenta.debe)}</b></span>
+      </div>
+      {(total.debe > cuenta.debe || cuenta.sinMonto > 0) && (
+        <p className="dg-via-aviso">{[total.debe > cuenta.debe ? `Contando otros meses, falta pagar ${money(total.debe)}.` : "", cuenta.sinMonto > 0 ? `${cuenta.sinMonto} ${cuenta.sinMonto === 1 ? "viaje no tiene" : "viajes no tienen"} cargado cuánto cobra.` : ""].filter(Boolean).join(" ")}</p>
+      )}
+      {lista.length === 0 ? <div className="dg-empty">{palabras.length ? "Ningún viaje coincide con la búsqueda." : `No hay viajes en ${nombreMesLargo(mes).toLowerCase()}.`}</div> : (
+        <div className={`dg-fac-tabla ${quien ? "" : "dg-via-todos"}`} role="table" aria-label="Viajes">
+          <div className="dg-fac-fila dg-fac-tit" role="row"><span role="columnheader">Día</span><span role="columnheader">Nombre</span><span role="columnheader">Barrio</span><span role="columnheader">Qué</span>{!quien && <span role="columnheader">Lo llevó</span>}<span role="columnheader" className="dg-fac-tit-monto">Viaje</span><span role="columnheader">¿Lo cobró?</span></div>
+          {lista.map((v) => {
+            const c = COBRO_DEL_VIAJE[v.estado];
+            return (
+              <div className="dg-fac-fila" role="row" key={v.clave}>
+                <span role="cell" className="dg-via-dia">{fechaEntregaCorta(v.dia)}</span>
+                <span role="cell" className="dg-via-nombre"><b>{v.nombre}</b>{v.orden && <small>{v.orden}</small>}</span>
+                <span role="cell" className="dg-via-donde">{v.donde}</span>
+                <span role="cell" className="dg-via-que">{que(v)}</span>
+                {!quien && <span role="cell" className="dg-via-quien">{v.quien || "—"}</span>}
+                <span role="cell" className="dg-via-monto">{v.monto > 0 ? money(v.monto) : "—"}</span>
+                <span role="cell" className="dg-via-cobro"><span className={`dg-via-chip dg-via-chip-${c.clase}`}>{v.estado === "fallo" ? v.motivo : c.texto}{v.estado === "pagado" && v.pagadoEl ? `, el ${fechaEntregaCorta(v.pagadoEl)}` : ""}</span></span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+// ===== FIN LOGÍSTICA =========================================================
 
 // Cada grupo de materiales con su color y su dibujo (28/12/2026).
 const GRUPOS_DE_MATERIAL = {
@@ -31065,7 +30922,7 @@ function SectorPage({
   pedidos, onChangePedidos, vendedores, onChangeVendedores, incomes, onChangeIncomes,
   purchases, onChangePurchases, quoteConfig, onChangeQuoteConfig, quotes, onChangeQuotes,
   leads, onChangeLeads, onCreateIncome, sectors, recursos, onChangeRecursos,
-  facturas, onChangeFacturas, enviosLogistica, onChangeEnviosLogistica, reclamos, onChangeReclamos, stockEspejos, onChangeStockEspejos,
+  facturas, onChangeFacturas, enviosLogistica, onChangeEnviosLogistica, entregasFallidas = [], onChangeEntregasFallidas = null, reclamos, onChangeReclamos, stockEspejos, onChangeStockEspejos,
   stockMateriales, onChangeStockMateriales, stockTaller, onChangeStockTaller,
   empleadosSueldo, onChangeEmpleadosSueldo, liquidaciones, onChangeLiquidaciones, onCreatePurchase,
   admins, onChangeAdmins, auditoria, onRegistrar, kommoSubdominio, driveFacturasUrl, editorListas = "", linkResena = "",
@@ -31286,7 +31143,7 @@ function SectorPage({
       )}
 
       {subpage === "envios" && sector.id === "postventa" && (
-        canSeePedidos ? <EnviosPostventaPanel pedidos={pedidos} onChange={onChangePedidos} canEdit={canEditPostventa} reclamos={reclamos} onChangeReclamos={onChangeReclamos} onCreateIncome={onCreateIncome} onRegistrar={onRegistrar} salidas={enviosLogistica || []} onChangeSalidas={onChangeEnviosLogistica} proveedores={proveedores || []} vendedores={vendedores} stockEspejos={stockEspejos} ordenSalidas={ordenSalidas} onChangeOrdenSalidas={onChangeOrdenSalidas} />
+        canSeePedidos ? <EnviosPostventaPanel pedidos={pedidos} onChange={onChangePedidos} canEdit={canEditPostventa} reclamos={reclamos} onChangeReclamos={onChangeReclamos} onCreateIncome={onCreateIncome} onRegistrar={onRegistrar} salidas={enviosLogistica || []} onChangeSalidas={onChangeEnviosLogistica} proveedores={proveedores || []} vendedores={vendedores} stockEspejos={stockEspejos} ordenSalidas={ordenSalidas} onChangeOrdenSalidas={onChangeOrdenSalidas} fallidas={entregasFallidas} />
           : <LockedPage label="Envíos" onLogin={onRequestLogin} />
       )}
 
@@ -31301,9 +31158,9 @@ function SectorPage({
           : <LockedPage label="Envíos al interior" onLogin={onRequestLogin} />
       )}
 
-      {subpage === "historial" && sector.id === "logistica" && (
-        canSeePedidos ? <HistorialEnviosPanel pedidos={pedidos} salidas={enviosLogistica || []} reclamos={reclamos} />
-          : <LockedPage label="Historial de envíos" onLogin={onRequestLogin} />
+      {subpage === "viajes" && sector.id === "logistica" && (
+        canSeePedidos ? <ViajesPanel pedidos={pedidos} salidas={enviosLogistica || []} fallidas={entregasFallidas} />
+          : <LockedPage label="Viajes" onLogin={onRequestLogin} />
       )}
 
       {subpage === "retiros" && sector.id === "postventa" && (
@@ -31312,7 +31169,7 @@ function SectorPage({
       )}
 
       {subpage === "envios" && sector.id === "logistica" && (
-        canSeePedidos ? <EnviosLogisticaPanel pedidos={pedidos} onChange={onChangePedidos} canEdit={canEditLogistica} extra={enviosLogistica} onChangeExtra={onChangeEnviosLogistica} session={session} onCreateIncome={onCreateIncome} onRegistrar={onRegistrar} ordenSalidas={ordenSalidas} />
+        canSeePedidos ? <EnviosLogisticaPanel pedidos={pedidos} onChange={onChangePedidos} canEdit={canEditLogistica} extra={enviosLogistica} onChangeExtra={onChangeEnviosLogistica} session={session} onCreateIncome={onCreateIncome} onRegistrar={onRegistrar} ordenSalidas={ordenSalidas} fallidas={entregasFallidas} onChangeFallidas={onChangeEntregasFallidas} />
           : <LockedPage label="Envíos confirmados" onLogin={onRequestLogin} />
       )}
 
@@ -31563,25 +31420,8 @@ function Style() {
       .dg-chat-verif-err { font-size:11px; color:var(--dg-danger); }
       .dg-seguimiento-whatsapp-2 { justify-content:center; width:100%; margin-top:12px; text-decoration:none; font-size:13px; }
 
-      /* ---- Seguimiento en vivo del envío ---- */
-      .dg-mapa-wrap { margin-top:16px; border:1px solid var(--dg-accent); border-radius:var(--dg-r-tarjeta); overflow:hidden; }
-      .dg-mapa-estado { display:flex; align-items:center; gap:7px; padding:10px 13px; font-size:13px; color:var(--dg-text); background:color-mix(in srgb, var(--dg-accent) 12%, var(--dg-surface)); }
-      .dg-mapa-estado strong { color:var(--dg-accent); }
-      .dg-mapa-dot { width:9px; height:9px; flex:none; border-radius:50%; background:var(--dg-accent); box-shadow:0 0 0 4px color-mix(in srgb, var(--dg-accent) 25%, transparent); animation:dg-mapa-pulse 1.6s ease-in-out infinite; }
-      @keyframes dg-mapa-pulse { 50% { opacity:.35; } }
-      .dg-mapa-canvas { height:280px; width:100%; background:var(--dg-surface-2); }
-      .dg-mapa-canvas .leaflet-container { height:100%; width:100%; background:var(--dg-surface-2); font-family:'Jost', sans-serif; }
       .dg-mapa-nota { font-size:11px; color:var(--dg-text-faint); padding:7px 13px; margin:0; }
-      .dg-mapa-pin { font-size:24px; line-height:1; text-align:center; filter:drop-shadow(0 1px 3px rgba(0,0,0,.45)); }
-      .dg-recorrido { margin:0 0 14px; border:1px solid var(--dg-accent); border-radius:var(--dg-r-tarjeta); padding:11px 13px; background:color-mix(in srgb, var(--dg-accent) 9%, var(--dg-surface)); }
-      .dg-recorrido-info { display:flex; align-items:center; gap:7px; font-size:13px; font-weight:600; color:var(--dg-text); }
-      .dg-recorrido-info small { font-weight:500; color:var(--dg-text-dim); }
-      .dg-recorrido-dot { width:9px; height:9px; flex:none; border-radius:50%; background:var(--dg-success); box-shadow:0 0 0 4px color-mix(in srgb, var(--dg-success) 22%, transparent); }
-      .dg-cuando-filtro { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px; }
-      .dg-cuando-filtro button { display:inline-flex; align-items:center; gap:6px; min-height:36px; padding:7px 12px; border:1px solid rgba(var(--dg-line-rgb),.14); border-radius:99px; background:transparent; color:var(--dg-text-dim); font-family:'Jost',sans-serif; font-size:13px; font-weight:600; cursor:pointer; }
-      .dg-cuando-filtro button small { font-family:'JetBrains Mono',monospace; font-size:11px; font-weight:700; padding:1px 6px; border-radius:99px; background:rgba(var(--dg-line-rgb),.1); color:var(--dg-text); }
-      .dg-cuando-filtro .dg-cuando-on { border-color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),.12); color:var(--dg-text); }
-      .dg-cuando-filtro .dg-cuando-alerta small { background:rgba(var(--dg-danger-rgb),.2); color:var(--dg-text); }
+
       .dg-flete-resumen { display:flex; flex-wrap:wrap; gap:10px 26px; margin-bottom:12px; }
       .dg-flete-resumen > span { display:flex; flex-direction:column; gap:1px; }
       .dg-flete-resumen small { font-size:11px; font-weight:700; letter-spacing:.3px; text-transform:uppercase; color:var(--dg-text-dim); }
@@ -33939,64 +33779,91 @@ function Style() {
         .dg-rec-motivos { padding:8px 12px 12px; } .dg-rec-motivos li { grid-template-columns:128px minmax(0,1fr) 26px; font-size:13px; }
       }
 
-      /* ---- Logística: la lista de paradas (24/12/2026) ---- */
-      .dg-page.dg-logi { max-width:880px; margin-left:0; }
-      .dg-logi-resumen { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px; margin:0 0 14px; }
-      .dg-logi-resumen p { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; margin:0; color:var(--dg-text-dim); font-size:15px; }
-      .dg-logi-resumen p strong { color:var(--dg-text); font-size:20px; font-weight:600; }
-      .dg-logi-resumen > div { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
-      .dg-paradas { display:flex; flex-direction:column; gap:12px; }
-      .dg-paradas-dia { margin:10px 0 -2px; font-family:'Jost',sans-serif; font-size:16px; font-weight:600; color:var(--dg-text); }
-      .dg-parada { --tono:var(--dg-fucsia); display:grid; grid-template-columns:34px minmax(0,1fr); gap:14px; padding:16px 18px 12px 16px; border:1px solid rgba(var(--dg-line-rgb),.16); border-left:5px solid var(--tono); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); }
-      .dg-parada:is(.dg-fila-ent-envio, .dg-fila-ent-flex, .dg-fila-ent-coloca) { border-left-color:rgb(var(--e-rgb)); }
-      .dg-parada-cambio { --tono:var(--dg-cambio); } .dg-parada-visita { --tono:var(--dg-visita); } .dg-parada-retiro { --tono:var(--dg-retiro); }
-      .dg-parada-devolucion { --tono:var(--dg-devolucion); } .dg-parada-material { --tono:var(--dg-material); }
-      .dg-parada-num { display:flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:50%; background:color-mix(in srgb, var(--tono) 16%, transparent); color:var(--tono); font-family:'Jost',sans-serif; font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; }
-      .dg-parada-cuerpo { min-width:0; }
-      .dg-parada-cab { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-height:34px; }
-      .dg-parada-cab h3 { margin:0; font-family:'Jost',sans-serif; font-size:19px; font-weight:600; line-height:1.2; overflow-wrap:anywhere; }
-      .dg-parada-tipo { padding:2px 9px; border-radius:99px; background:color-mix(in srgb, var(--tono) 16%, transparent); color:var(--tono); font-size:12px; font-weight:600; }
-      .dg-parada-hora { display:inline-flex; align-items:center; gap:5px; margin-left:auto; color:var(--dg-text); font-size:14px; font-weight:600; }
-      .dg-parada-dir { margin:2px 0 0; font-size:16px; line-height:1.35; overflow-wrap:anywhere; }
-      .dg-parada-lleva { margin:3px 0 0; color:var(--dg-text-dim); font-size:14px; line-height:1.4; }
-      .dg-parada-plata { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 9px; margin-top:11px; }
-      .dg-parada-plata > span { font-size:14px; color:var(--dg-text-dim); }
-      .dg-parada-plata > strong { color:var(--dg-danger); font-size:21px; font-weight:700; font-variant-numeric:tabular-nums; }
-      .dg-parada-plata > small { color:var(--dg-text-dim); font-size:13px; }
-      .dg-parada-nada { display:flex; align-items:center; gap:6px; margin:11px 0 0; color:var(--dg-success); font-size:14px; font-weight:600; }
-      .dg-parada .dg-logistics-cobro { margin:9px 0 0; }
-      .dg-parada-botones { display:flex; flex-wrap:wrap; gap:8px; margin-top:13px; }
-      .dg-parada-botones > * { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:42px; padding:8px 14px; font-size:14px; text-decoration:none; }
-      .dg-parada-botones svg { flex:none; }
-      .dg-parada-botones .dg-corto { display:none; }
-      .dg-parada-listo { margin-left:auto; }
-      .dg-parada-listo:disabled { opacity:.45; cursor:not-allowed; }
-      .dg-parada-mas { margin-top:8px; }
-      .dg-parada-mas > summary { display:inline-flex; align-items:center; gap:4px; min-height:34px; color:var(--dg-text-dim); font-size:13px; font-weight:600; list-style:none; cursor:pointer; }
-      .dg-parada-mas > summary::-webkit-details-marker { display:none; }
-      .dg-parada-mas > summary svg { transition:transform .15s ease; }
-      .dg-parada-mas[open] > summary svg { transform:rotate(90deg); }
-      .dg-parada-mas-in { display:flex; flex-direction:column; align-items:flex-start; gap:10px; padding:4px 0 8px; }
-      .dg-parada-mas-in > .dg-flete-cobro { width:100%; }
-      .dg-parada-mas-in > div { justify-content:flex-start; margin-left:0; }
-      .dg-parada-mas-in .dg-logistics-plata-btn { margin-left:0; width:auto; }
-      .dg-parada-datos { display:flex; flex-wrap:wrap; gap:3px 16px; margin:0; font-size:13px; color:var(--dg-text-dim); }
-      .dg-parada-datos a { color:var(--dg-accent); }
-      .dg-parada-espejos { display:flex; flex-wrap:wrap; gap:6px; }
-      .dg-parada-espejos > span { flex-basis:100%; font-size:12px; font-weight:600; color:var(--dg-text-dim); }
-      @media (max-width:680px) {
-        .dg-parada { grid-template-columns:minmax(0,1fr); gap:0; padding:14px 13px 9px; }
-        .dg-parada-num { position:absolute; width:30px; height:30px; font-size:15px; }
-        .dg-parada-cab { padding-left:40px; min-height:30px; }
-        .dg-parada-hora { margin-left:0; flex-basis:100%; }
-        .dg-parada-dir { margin-top:7px; }
-        .dg-parada-botones { display:grid; grid-template-columns:repeat(auto-fit, minmax(92px, 1fr)); }
-        .dg-parada-botones > * { padding:8px 4px; gap:5px; font-size:13px; }
-        .dg-parada-botones .dg-largo { display:none; } .dg-parada-botones .dg-corto { display:inline; }
-        .dg-logi-resumen .dg-btn-ghost { padding:8px 10px; font-size:13px; }
-        .dg-parada-listo { grid-column:1 / -1; margin-left:0; min-height:48px; font-size:16px; }
+      /* Logística (28/12/2026): los cuadros por día de Envíos, hechos para el chofer. */
+      .dg-log-arriba { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 14px; margin-bottom:12px; }
+      .dg-log-choferes { display:flex; flex-wrap:wrap; gap:6px; }
+      .dg-log-choferes button { min-height:36px; padding:4px 14px; border:1px solid rgba(var(--dg-line-rgb),.28); border-radius:var(--dg-r-control); background:var(--dg-surface); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:15px; font-weight:600; cursor:pointer; }
+      .dg-log-choferes button small { margin-left:3px; font-size:13px; font-weight:600; opacity:.75; }
+      .dg-log-choferes .dg-env-vista-on { border-color:var(--dg-accent-solido); background:var(--dg-accent-solido); color:var(--dg-on-accent); }
+      .dg-log-form { padding:16px; }
+      @media (min-width:961px) { .dg-log-form .dg-field-grid { grid-template-columns:repeat(5, minmax(0,1fr)); align-items:end; } }
+      .dg-log-recorrido { flex:none; display:flex; align-items:center; padding:0 14px 0 2px; }
+      .dg-log-recorrido a.dg-btn-ghost { min-height:36px; padding:5px 12px; border-color:rgba(var(--dg-line-rgb),.3); background:var(--dg-surface); color:var(--dg-text); font-size:14px; font-weight:600; text-decoration:none; }
+      .dg-log-cab-quieta { cursor:default; }
+      .dg-log-fila { display:grid; grid-template-columns:32px minmax(0,1fr) minmax(0,1.35fr) 118px 292px; grid-template-areas:"num quien donde plata ir" "num nota nota plata anotar"; align-items:center; gap:6px 16px; padding:10px 14px 10px 12px; cursor:pointer; }
+      .dg-log-sinnota { grid-template-areas:"num quien donde plata ir" "num quien donde plata anotar"; }
+      .dg-log-num { grid-area:num; display:flex; align-items:center; justify-content:center; width:32px; height:32px; border-radius:50%; background:rgba(var(--e-rgb),.2); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:17px; font-weight:700; }
+      .dg-log-quien { grid-area:quien; min-width:0; }
+      .dg-log .dg-sal-nombre { font-size:18px; }
+      .dg-log-hora { display:inline-flex; align-items:center; gap:4px; font-size:14px; font-weight:600; color:var(--dg-text); }
+      .dg-log-donde { grid-area:donde; display:flex; flex-direction:column; gap:2px; min-width:0; }
+      .dg-log-dir { font-size:17px; line-height:1.3; color:var(--dg-text); overflow-wrap:break-word; }
+      .dg-log-dir b { font-weight:600; } .dg-log-dir em { color:var(--dg-danger); }
+      .dg-log-lleva { font-size:14px; line-height:1.3; color:var(--dg-text-dim); }
+      .dg-log-nota { grid-area:nota; padding:4px 10px; border-left:3px solid var(--dg-accent); background:rgba(var(--dg-accent-rgb),.12); font-size:14px; line-height:1.35; color:var(--dg-text); }
+      .dg-log-plata { grid-area:plata; font-size:14px; text-align:right; color:var(--dg-text); }
+      .dg-log-plata small { display:block; font-size:13px; color:var(--dg-text-dim); }
+      .dg-log-plata b { font-size:19px; font-weight:700; white-space:nowrap; font-variant-numeric:tabular-nums; }
+      .dg-log-plata-no { color:var(--dg-text-dim); }
+      .dg-log-ir { grid-area:ir; display:grid; grid-template-columns:1.25fr .9fr 1.1fr; gap:6px; }
+      .dg-log-anotar { grid-area:anotar; display:grid; grid-template-columns:1.4fr 1fr; gap:6px; }
+      .dg-log-ir, .dg-log-anotar { cursor:default; }
+      .dg-log-ir .dg-sal-btn { min-height:32px; padding:3px 6px; font-size:13px; gap:4px; }
+      .dg-log-anotar .dg-sal-btn:only-child { grid-column:1 / -1; }
+      .dg-log-listo { border-color:var(--dg-success); background:rgba(var(--dg-success-rgb),.22); }
+      .dg-log-listo svg { color:var(--dg-success); }
+      .dg-log-fallo { background:none; }
+      .dg-log-traba { margin:0; padding:0 14px 10px 60px; font-size:14px; font-weight:600; color:var(--dg-danger); }
+      .dg-log-pregunta { display:flex; flex-direction:column; gap:10px; padding:12px 16px 14px 60px; border-top:1px dashed rgba(var(--dg-line-rgb),.25); background:var(--dg-surface); }
+      .dg-log-pregunta > strong { font-size:18px; font-weight:600; } .dg-log-pregunta > small { margin-top:-6px; font-size:13px; color:var(--dg-text-dim); }
+      .dg-log-opciones { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
+      .dg-log-opciones > span:first-child:not(.dg-log-otro) { font-size:15px; color:var(--dg-text-dim); margin-right:3px; }
+      .dg-log-opciones > button { min-height:40px; padding:6px 15px; border:1px solid rgba(var(--dg-line-rgb),.32); border-radius:var(--dg-r-control); background:var(--dg-surface); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:15px; font-weight:600; cursor:pointer; }
+      .dg-log-opciones > button:hover { border-color:var(--dg-accent); }
+      .dg-log-opciones .dg-log-op-on { border-color:var(--dg-accent-solido); background:var(--dg-accent-solido); color:var(--dg-on-accent); }
+      .dg-log-otro { display:flex; flex:1 1 260px; gap:7px; }
+      .dg-log-otro input { flex:1; min-width:0; min-height:40px; padding:6px 11px; border:1px solid rgba(var(--dg-line-rgb),.32); border-radius:var(--dg-r-control); background:var(--dg-surface); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:15px; }
+      .dg-log-si { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; } .dg-log-si .dg-btn-primary { min-height:44px; padding:8px 22px; font-size:16px; }
+      .dg-log-volver { align-self:flex-start; min-height:36px; padding:4px 0; border:0; background:none; color:var(--dg-text-dim); font-family:'Jost',sans-serif; font-size:15px; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
+      .dg-log-si .dg-log-volver { align-self:center; }
+      .dg-log-mas { display:flex; flex-wrap:wrap; align-items:center; gap:6px 18px; padding:4px 14px 12px 60px; font-size:14px; color:var(--dg-text-dim); } .dg-log-mas a:not(.dg-sal-btn) { color:var(--dg-accent); }
+      .dg-log-partes { display:flex; flex:1 1 100%; flex-wrap:wrap; align-items:center; gap:6px; }
+      .dg-log-faltan { margin:0; padding:10px 16px; border-top:1px solid rgba(var(--dg-line-rgb),.14); font-size:14px; line-height:1.4; color:var(--dg-text-dim); } .dg-log-faltan b { color:var(--dg-text); }
+      .dg-log-hecha { display:flex; align-items:center; gap:9px; min-height:44px; padding:6px 16px; border-top:1px solid rgba(var(--dg-line-rgb),.12); font-size:15px; color:var(--dg-text-dim); } .dg-log-hecha > svg { flex:none; color:var(--dg-success); } .dg-log-hecha > span { flex:1; min-width:0; } .dg-log-hecha b { color:var(--dg-text); font-weight:600; }
+      @media (max-width:960px) {
+        .dg-log-fila, .dg-log-sinnota { grid-template-columns:32px minmax(0,1fr) auto; grid-template-areas:"num quien plata" "donde donde donde" "nota nota nota" "ir ir ir" "anotar anotar anotar"; gap:5px 10px; padding:10px 12px 12px 9px; }
+        .dg-log-ir .dg-sal-btn { min-height:38px; font-size:14px; } .dg-log-anotar .dg-sal-btn { min-height:44px; font-size:16px; }
+        .dg-log-traba, .dg-log-mas, .dg-log-pregunta { padding-left:12px; padding-right:12px; }
+        .dg-log-recorrido { padding:0 12px 11px; } .dg-log-recorrido .dg-recorrido-maps, .dg-log-recorrido a { width:100%; justify-content:center; }
+        .dg-log-agregar { flex:1 1 100%; min-height:40px; }
+        .dg-log .dg-sal-era { white-space:normal; }
       }
-      .dg-recorrido-barra { margin:0 0 12px; }
+      @media (max-width:370px) { .dg-log-ir .dg-sal-btn { padding:3px 2px; } .dg-log-ir svg { display:none; } }
+      /* Los viajes: la misma grilla de Facturas pendientes. */
+      .dg-via .dg-fac-fila { grid-template-columns:78px minmax(0,1.5fr) minmax(0,1fr) 112px 122px 196px; }
+      .dg-via .dg-via-todos .dg-fac-fila { grid-template-columns:72px minmax(0,1.4fr) minmax(0,.9fr) 104px 96px 112px 190px; }
+      .dg-via .dg-fac-fila > span { padding:8px 12px; font-size:15px; line-height:1.3; }
+      .dg-via .dg-fac-tit > span, .dg-via .dg-fac-tit > span:first-child { justify-content:flex-start; padding:9px 12px; font-size:14px; } .dg-via .dg-fac-tit .dg-fac-tit-monto { justify-content:flex-end; }
+      .dg-via-dia { color:var(--dg-text-dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
+      .dg-via-nombre { flex-wrap:wrap; gap:0 7px; } .dg-via-nombre b { font-weight:600; overflow-wrap:anywhere; } .dg-via-nombre small { font-size:13px; color:var(--dg-text-dim); }
+      .dg-via .dg-via-monto { justify-content:flex-end; font-weight:700; white-space:nowrap; font-variant-numeric:tabular-nums; }
+      .dg-via-chip { padding:3px 10px; border-radius:var(--dg-r-control); font-size:14px; font-weight:600; line-height:1.25; color:var(--dg-text); }
+      .dg-via-chip-si { background:rgba(var(--dg-success-rgb),.2); } .dg-via-chip-no { background:rgba(var(--dg-warning-rgb),.3); } .dg-via-chip-mal { background:rgba(var(--dg-danger-rgb),.2); }
+      .dg-via-chip-falta { border:1px dashed rgba(var(--dg-line-rgb),.45); } .dg-via-chip-nada { padding-left:0; color:var(--dg-text-dim); font-weight:400; }
+      .dg-via-cuenta { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px; margin:0 0 12px; }
+      .dg-via-cuenta > span { display:flex; flex-direction:column; gap:1px; padding:10px 14px; border:1px solid rgba(var(--dg-line-rgb),.2); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); }
+      .dg-via-cuenta small { font-size:14px; color:var(--dg-text-dim); } .dg-via-cuenta b { font-family:'Jost',sans-serif; font-size:22px; font-weight:700; line-height:1.2; font-variant-numeric:tabular-nums; }
+      .dg-via-cuenta .dg-via-si { border-color:rgba(var(--dg-success-rgb),.55); background:rgba(var(--dg-success-rgb),.12); } .dg-via-cuenta .dg-via-no { border-color:rgba(var(--dg-warning-rgb),.65); background:rgba(var(--dg-warning-rgb),.16); }
+      .dg-via-aviso { margin:0 0 12px; font-size:15px; color:var(--dg-text); }
+      @media (max-width:860px) {
+        .dg-via .dg-fac-fila, .dg-via .dg-via-todos .dg-fac-fila { grid-template-columns:52px minmax(0,1fr) auto; grid-template-areas:"dia nombre monto" "dia pie pie"; gap:2px 8px; padding:9px 12px; }
+        .dg-via .dg-fac-tit, .dg-via .dg-via-todos .dg-fac-tit { display:none; }
+        .dg-via .dg-fac-fila > span { padding:0; border-left:0; }
+        .dg-via .dg-via-dia { grid-area:dia; align-self:start; font-size:14px; } .dg-via .dg-via-nombre { grid-area:nombre; } .dg-via .dg-via-monto { grid-area:monto; }
+        .dg-via .dg-via-donde { display:none; } .dg-via .dg-via-quien { display:none; }
+        .dg-via .dg-via-que { grid-area:pie; justify-self:start; } .dg-via .dg-via-cobro { grid-area:pie; justify-self:end; } .dg-via-chip { padding:1px 9px; font-size:13px; }
+        .dg-via-cuenta { gap:7px; } .dg-via-cuenta > span { padding:8px 9px; } .dg-via-cuenta small { font-size:13px; } .dg-via-cuenta b { font-size:17px; }
+      }
       /* Ventas › Clientes */
       .dg-clientes { display:flex; flex-direction:column; gap:8px; }
       .dg-cliente { border:1px solid rgba(var(--dg-line-rgb),.12); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); }
@@ -34064,10 +33931,6 @@ function Style() {
       .dg-chip-medio { margin-left:6px; background:rgba(var(--dg-warning-rgb, 214,160,60),.2); color:color-mix(in srgb, var(--dg-warning) 70%, var(--dg-text)); }
       .dg-saldo-medio { margin-top:10px; align-items:start; }
       .dg-saldo-medio .dg-hint { margin:22px 0 0; }
-      .dg-logistics-cobro { flex-basis:100%; font-size:13px; font-weight:600; padding:7px 10px; border-radius:var(--dg-r-bloque); }
-      .dg-logistics-cobro-no { background:rgba(var(--dg-danger-rgb),.14); color:var(--dg-danger); }
-      .dg-logistics-cobro-falta { background:rgba(var(--dg-line-rgb),.1); color:var(--dg-warning); }
-      .dg-logistics-cobro-ok { background:rgba(var(--dg-line-rgb),.08); color:var(--dg-text); font-weight:500; }
       .dg-chip-nota { margin-left:6px; background:rgba(var(--dg-retiro-rgb),.22); color:color-mix(in srgb, var(--dg-retiro) 55%, var(--dg-text)); }
 
       .dg-fab-audit { margin-bottom:10px; font-size:11px; }
@@ -36030,9 +35893,6 @@ function Style() {
       .dg-plata-debe > strong { color:var(--dg-danger); }
       .dg-plata-ok > strong { color:var(--dg-success); }
       .dg-plata-falta > strong { color:var(--dg-warning); }
-      .dg-logistics-plata-btn { min-height:32px; margin-left:auto; padding:6px 11px; font-size:11px; }
-      /* Ya cobrado: el verde de "hecho" que usa el resto de la app. */
-      .dg-logistics-plata-btn-ok { border-color:rgba(var(--dg-success-rgb),.4); background:rgba(var(--dg-success-rgb),.12); color:var(--dg-success); }
 
       .dg-process-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-bottom:12px; }
       .dg-process-tabs button { --pc:var(--dg-accent); min-height:70px; display:flex; flex-direction:column; justify-content:center; align-items:flex-start; padding:11px 13px; border:1px solid rgba(var(--dg-line-rgb),.09); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface-2); color:var(--dg-text-dim); text-align:left; cursor:pointer; transition:border-color .15s ease,background .15s ease; }
@@ -36193,7 +36053,6 @@ function Style() {
         .dg-pedido-card:not(.dg-fabrica-card) .dg-pago-meta { font-size:11px; line-height:1.25; }
         .dg-fabrica-btn { min-width:0; padding:7px 5px; font-size:11px; line-height:1.15; }
         .dg-order-step { min-height:0; }
-        .dg-logistics-plata-btn { width:100%; min-height:38px; margin-left:0; justify-content:center; }
       }
       /* Teléfonos angostos (360): sin la flechita entra la medida en un renglón. */
       @media (max-width:370px) {
@@ -36450,7 +36309,7 @@ function Style() {
       .dg-section-card, .dg-panel-card, .dg-chart-card, .dg-total-card, .dg-sector-workbar { border-radius:var(--dg-r-tarjeta); }
       .dg-login-btn, .dg-btn-primary { border-radius:var(--dg-r-accion); }
       .dg-btn-ghost, .dg-btn-danger, .dg-icon-btn, .dg-form input, .dg-form select, .dg-form textarea { border-radius:var(--dg-r-control); }
-      .dg-sector-tab, .dg-quickview-btn, .dg-quickview-mas, .dg-filtro-btn, .dg-pendientes-filtros button, .dg-cuando-filtro button,
+      .dg-sector-tab, .dg-quickview-btn, .dg-quickview-mas, .dg-filtro-btn, .dg-pendientes-filtros button,
       .dg-periodo-toggle, .dg-periodo-toggle button, .dg-calendario-vista-toggle, .dg-calendario-vista-toggle button { border-radius:var(--dg-r-control); }
 
       /* La barra de pestañas de cada sector, más alta y con letra que se lee. */
@@ -38364,11 +38223,9 @@ function SeguimientoPublico({ pedidoId }) {
     return () => { activo = false; window.clearInterval(interval); document.removeEventListener("visibilitychange", alVolver); };
   }, [pedidoId, intento, puerta.abierta]);
 
-  const tracking = useEnvioTracking(pedido ? (pedido.grupoId ? `grupo:${pedido.grupoId}` : pedido.id) : null);
-  const enViaje = envioEnViaje(tracking);
 
   // OJO: esto va DESPUÉS de todos los hooks, nunca antes. Un return temprano
-  // arriba de useEnvioTracking cambia la cantidad de hooks entre un render y
+  // arriba de un hook cambia la cantidad de hooks entre un render y
   // el siguiente, y React tira la pantalla entera — que es justo lo que pasó:
   // los links que pedían código quedaban en blanco al aparecer la puerta.
   if (puerta.listo && !puerta.abierta) {
@@ -38437,9 +38294,7 @@ function SeguimientoPublico({ pedidoId }) {
           )}
           {pasoActual < pasosPub.length && <FechaAproximadaPublica pedido={pedido} />}
           {pasoActual === 3 && !esInterior && (
-            enViaje
-              ? <p className="dg-hint" style={{ marginTop: 10, color: "var(--dg-accent)" }}><strong>🚚 El flete está en viaje con tu pedido.</strong></p>
-              : <p className="dg-hint" style={{ marginTop: 10, color: "var(--dg-success)" }}><strong>Espejo listo para coordinar entrega.</strong></p>
+            <p className="dg-hint" style={{ marginTop: 10, color: "var(--dg-success)" }}><strong>Espejo listo para coordinar entrega.</strong></p>
           )}
           {pasoActual === 3 && esInterior && (
             <p className="dg-hint" style={{ marginTop: 10, color: "var(--dg-success)" }}>
@@ -38488,8 +38343,6 @@ function SeguimientoPublico({ pedidoId }) {
             <button className="dg-btn-ghost" onClick={() => abrirGarantia(pedido)}><ShieldCheck size={14} /> Descargar garantía</button>
           </div>
 
-          <MapaEnvioCliente row={tracking} />
-
           <ChatClientePublico
             hiloId={pedido.id}
             meta={{ pedidoId: pedido.id, grupoId: null, orden: `#${pedido.orden}`, clienteNombre: pedido.cliente || "", celular: celularParaClave(pedido), entregadoAt: pedido.entregadoFecha || null }}
@@ -38536,8 +38389,6 @@ function SeguimientoGrupoPublico({ grupoId }) {
     return () => { activo = false; window.clearInterval(interval); document.removeEventListener("visibilitychange", alVolver); };
   }, [grupoId, intento, puerta.abierta]);
 
-  const tracking = useEnvioTracking(grupoId ? `grupo:${grupoId}` : null);
-  const enViaje = envioEnViaje(tracking);
 
   // Igual que en el seguimiento de un pedido: la puerta se decide después de
   // TODOS los hooks. Ver el comentario de allá.
@@ -38638,9 +38489,7 @@ function SeguimientoGrupoPublico({ grupoId }) {
                   )}
                   {pasoActual < pasosPub.length && <FechaAproximadaPublica pedido={pedido} />}
                   {pasoActual === 3 && !esInterior && (
-                    enViaje
-                      ? <p className="dg-hint" style={{ marginTop: 8, color: "var(--dg-accent)" }}><strong>🚚 El flete está en viaje con tu pedido.</strong></p>
-                      : <p className="dg-hint" style={{ marginTop: 8, color: "var(--dg-success)" }}><strong>Espejo listo para coordinar entrega.</strong></p>
+                    <p className="dg-hint" style={{ marginTop: 8, color: "var(--dg-success)" }}><strong>Espejo listo para coordinar entrega.</strong></p>
                   )}
                   {pasoActual === 3 && esInterior && (
                     <p className="dg-hint" style={{ marginTop: 8, color: "var(--dg-success)" }}><strong>Espejo listo. Lo estamos preparando para despachar por {nombreTransporte(pedido)}.</strong></p>
@@ -38672,8 +38521,6 @@ function SeguimientoGrupoPublico({ grupoId }) {
             </div>
           </div>
         )}
-
-        {!todosCancelados && <MapaEnvioCliente row={tracking} />}
 
         {!todosCancelados && (
           <ChatClientePublico
