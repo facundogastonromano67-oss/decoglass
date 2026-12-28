@@ -1315,7 +1315,6 @@ const SECTOR_SUBPAGES = {
 };
 
 const RECLAMO_TIPOS = ["Producto dañado", "Demora en entrega", "Falla eléctrica/LED", "Error en el pedido", "Mal trato/atención", "Garantía", "Otro"];
-const RECLAMO_COLORS = ["var(--dg-danger)", "var(--dg-warning)", "var(--dg-accent)", "var(--dg-text-dim)", "var(--dg-estado-bisel)", "var(--dg-estado-grabado)", "var(--dg-success)"];
 
 const ESTADO_PEDIDO_COLOR = {
   "Sin pasar a fábrica": "var(--dg-text-dim)", "Verificado": "var(--dg-warning)", "Pasado a fábrica": "var(--dg-accent)", "Mandar a grabar": "var(--dg-warning)",
@@ -17011,7 +17010,7 @@ function EnviosPostventaPanel({ pedidos, onChange, canEdit, reclamos = [], onCha
     <div className="dg-page">
       <div className="dg-crm-filters">
         <Filter size={14} />
-        <input className="dg-pedido-search" placeholder={PISTA_BUSCAR_PEDIDO} value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+        <input className="dg-pedido-search dg-buscar-ancho" placeholder={PISTA_BUSCAR_PEDIDO} value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
         {puedeCargarSalidas && !formSalida && (
           <button type="button" className="dg-btn-primary dg-mini-btn dg-cargar-salida" onClick={() => setFormSalida(salidaManualVacia())}>
             <Plus size={14} /> Cargar salida
@@ -18740,7 +18739,7 @@ function SolucionDelReclamo({ r, onElegir, onComoLlega, disabled }) {
   );
 }
 
-function NuevoReclamoForm({ pedidos, onGuardar }) {
+function NuevoReclamoForm({ pedidos, onGuardar, onCerrar }) {
   const vacio = () => ({ id: uid(), motivo: "", cliente: "", celular: "", notas: "", solucionId: "", comoLlega: "retiramos", fotos: [] });
   const [r, setR] = useState(vacio);
   const [buscando, setBuscando] = useState(true);
@@ -18762,7 +18761,7 @@ function NuevoReclamoForm({ pedidos, onGuardar }) {
   }
   return (
     <div className="dg-section-card">
-      <div className="dg-section-header"><AlertTriangle size={14} /> Cargar reclamo</div>
+      <div className="dg-section-header dg-rec-nuevo-cab"><span><AlertTriangle size={14} /> Cargar reclamo</span><button type="button" className="dg-icon-btn" aria-label="Cerrar" onClick={onCerrar}><X size={16} /></button></div>
       <div className="dg-reclamo-paso-tit"><em>1</em> Motivo</div>
       <div className="dg-reclamo-opciones dg-reclamo-motivos">
         {RECLAMO_MOTIVOS.map((m) => (
@@ -18794,7 +18793,7 @@ function NuevoReclamoForm({ pedidos, onGuardar }) {
             </p>
           )}
           <div className="dg-form-actions" style={{ marginTop: 12 }}>
-            <button type="button" className="dg-btn-ghost" onClick={() => { setR(vacio()); setBuscando(true); }}>Cancelar</button>
+            <button type="button" className="dg-btn-ghost" onClick={onCerrar}>Cancelar</button>
             <button type="button" className="dg-btn-primary" onClick={guardar}><Check size={14} /> Guardar reclamo</button>
           </div>
         </>
@@ -18850,12 +18849,88 @@ function PasosDelReclamo({ r, editable, onAvanzar, onVolver, onFecha, accionEspe
   );
 }
 
+// ===== QUIÉN ESPERA, HACE CUÁNTO Y A QUIÉN LE TOCA (28/12/2026) =============
+// Facundo: «los pasos están bien; mejorar cómo se ve: color, quién espera y
+// hace cuánto». Los abiertos van en cuadros según a quién le toca moverse, y
+// adentro primero el que más espera.
+const GRUPOS_RECLAMO = [
+  { id: "nosotros", titulo: "Nos toca a nosotros", detalle: "el cliente está esperando" },
+  { id: "dia", titulo: "Con día puesto", detalle: "colectas, visitas y entregas" },
+  { id: "taller", titulo: "En el taller", detalle: "se está arreglando o haciendo de nuevo" },
+  { id: "cliente", titulo: "Esperamos al cliente", detalle: "falta algo de su parte" },
+];
+const DIAS_RECLAMO_URGENTE = 7;
+function fechaDelPasoReclamo(r) {
+  if (!solucionDeReclamo(r)) return reclamoVisitaPendiente(r) ? r.fechaEnvio || "" : "";
+  const { paso } = pasoActualReclamo(r);
+  if (paso?.fecha) return r[paso.fecha] || "";
+  return flujoDeReclamo(r) === "nuevo" && paso?.id === "coordinar" ? r.fechaEntrega || "" : "";
+}
+function aQuienLeTocaElReclamo(r, hoy, pedidos) {
+  const fecha = fechaDelPasoReclamo(r);
+  if (fecha) return fecha >= hoy ? "dia" : "nosotros";
+  if (!solucionDeReclamo(r)) return r.pedidoCreado && !reclamoVisitaPendiente(r) ? "taller" : "nosotros";
+  const id = pasoActualReclamo(r).paso?.id, flujo = flujoDeReclamo(r);
+  if (id === "cola" || (id === "reparacion" && flujo !== "domicilio")) return "taller";
+  if (id === "fabricacion" && pedidoDeCambioDe(r, pedidos)) return "taller";
+  return ["esperando", "listo", "enviado"].includes(id) ? "cliente" : "nosotros";
+}
+// En qué anda, dicho para el equipo (los pasos están escritos para el cliente).
+const AHORA_RECLAMO = {
+  esperando: "Falta que lo traiga", cola: "En el taller, en cola", reparacion: "En reparación", listo: "Listo, falta que lo retire",
+  aplicar: "Falta aplicarlo al pedido", preparando: "Falta mandarle el repuesto", contactamos: "Ya hablamos, falta cerrarlo", revision: "Falta empezarlo",
+};
+function ahoraDeReclamo(r, hoy, pedidos) {
+  if (reclamoFinalizado(r)) return "Resuelto";
+  const fecha = fechaDelPasoReclamo(r);
+  const { paso } = pasoActualReclamo(r);
+  if (!solucionDeReclamo(r)) {
+    if (reclamoVisitaPendiente(r)) return !fecha ? "Visita sin día" : fecha < hoy ? `La visita era el ${fechaLargaCorta(fecha)}` : `Visita el ${fechaLargaCorta(fecha)}`;
+    return r.pedidoCreado ? "Espejo nuevo en fábrica" : "Falta elegir la solución";
+  }
+  if (paso?.fecha || paso?.id === "coordinar") {
+    const que = { colecta: "Colecta", visita: "Visita" }[paso.id] || "Entrega";
+    return !fecha ? `${que} sin día` : fecha < hoy ? `La ${que.toLowerCase()} era el ${fechaLargaCorta(fecha)}` : `${que} el ${fechaLargaCorta(fecha)}`;
+  }
+  if (paso?.id === "fabricacion") {
+    const cambio = pedidoDeCambioDe(r, pedidos);
+    return cambio ? `Espejo nuevo en fábrica${cambio.orden ? `, pedido #${cambio.orden}` : ""}` : "Falta mandar a hacer el espejo";
+  }
+  return AHORA_RECLAMO[paso?.id] || textoPasoReclamo(paso, r);
+}
+function diasDelReclamo(r, hoy) { return diasEntreDias(r?.fecha, hoy) || 0; }
+function tonoDelReclamo(dias) { return dias >= DIAS_RECLAMO_URGENTE ? "alto" : dias >= DIAS_RECLAMO_DEMORADO ? "medio" : "bien"; }
+function cajasDeReclamos(reclamos, hoy, pedidos) {
+  const abiertos = (reclamos || []).filter((r) => r && !reclamoFinalizado(r))
+    .map((r) => ({ r, dias: diasDelReclamo(r, hoy), grupo: aQuienLeTocaElReclamo(r, hoy, pedidos) }))
+    .sort((a, b) => b.dias - a.dias);
+  return GRUPOS_RECLAMO.map((g) => ({ ...g, filas: abiertos.filter((x) => x.grupo === g.id) })).filter((g) => g.filas.length);
+}
+// Los cerrados, del último al primero. Los viejos no guardaron cuándo se
+// cerraron: van por el día que se cargaron.
+function reclamosCerrados(reclamos) {
+  const dia = (r) => diaDeFecha(r.finalizadoFecha) || diaDeFecha(r.fecha);
+  return (reclamos || []).filter((r) => r && reclamoFinalizado(r))
+    .map((r) => ({ r, dia: dia(r), dias: r.finalizadoFecha ? diasEntreDias(r.fecha, r.finalizadoFecha) : null }))
+    .sort((a, b) => b.dia.localeCompare(a.dia));
+}
+function coincideReclamo(r, texto) {
+  const q = textoComparable(texto);
+  if (!q) return true;
+  const numeros = soloDigitos(texto);
+  return textoComparable([r.cliente, r.ordenOrigen && `#${r.ordenOrigen}`, etiquetaMotivoReclamo(r), solucionDeReclamo(r)?.label, r.solucion, r.notas, r.barrio, r.detalleEntrega].filter(Boolean).join(" ")).includes(q)
+    || (numeros.length >= 4 && soloDigitos(r.celular).includes(numeros));
+}
+
 function ReclamosPanel({ reclamos, onChange, onCrearPedido, onChangePedidos, pedidos = [] }) {
   // Los clientes que ya compraron, para saber qué espejo le hicimos y con qué
   // datos mandar a hacer el de reemplazo.
   const clientesConocidos = clientesDeLosPedidos(pedidos);
-  const [vista, setVista] = useState("activos");
-  const [tablaAbierta, setTablaAbierta] = useState(true);
+  const [busqueda, setBusqueda] = useState("");
+  const [cargando, setCargando] = useState(false);
+  const [verCerrados, setVerCerrados] = useState(null);
+  const [topeCerrados, setTopeCerrados] = useState(10);
+  const [verMotivos, setVerMotivos] = useState(false);
   const [filaAbierta, setFilaAbierta] = useState(null);
   const [buscandoPedido, setBuscandoPedido] = useState(null);
   const [copiadoId, setCopiadoId] = useState(null);
@@ -18986,332 +19061,378 @@ function ReclamosPanel({ reclamos, onChange, onCrearPedido, onChangePedidos, ped
     setTimeout(() => setCopiadoId(null), 2000);
   }
 
-  const activos = reclamos.filter((r) => !reclamoFinalizado(r));
-  const finalizados = reclamos.filter((r) => reclamoFinalizado(r));
-  const visibles = vista === "activos" ? activos : finalizados;
+  function detalleDelReclamo(r, dias) {
+    const sol = solucionDeReclamo(r);
+    const cerrado = reclamoFinalizado(r);
+    const ficha = clienteDelReclamo(clientesConocidos, r);
+    const compras = ficha ? ficha.pedidos.slice(0, 4) : [];
+    const tieneCelular = !!waLink(r.celular);
+    const pedidoCambio = pedidoDeCambioDe(r, pedidos);
+    const flujo = flujoDeReclamo(r);
+    const { paso } = pasoActualReclamo(r);
+    const accionEspecial = flujo === "beneficio" && paso?.id === "aplicar"
+      ? <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => aplicarBeneficio(r)}><Check size={13} /> Aplicar al pedido</button>
+      : flujo === "nuevo" && paso?.id === "fabricacion" && !pedidoCambio
+        ? <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => mandarEspejoNuevo(r)}><Plus size={13} /> Mandar a hacer el espejo nuevo</button>
+        : null;
+    return (
+    <div className="dg-salida-panel" onClick={(ev) => ev.stopPropagation()}>
 
+      <div className="dg-salida-bloque">
+        <div className="dg-salida-tit">En qué anda</div>
+        {sol ? (
+          <PasosDelReclamo r={r} editable
+            accionEspecial={accionEspecial}
+            onAvanzar={() => avanzarAMano(r)}
+            onVolver={() => cambiarReclamo(r.id, (x) => reclamoRetrocedido(x))}
+            onFecha={(campo, v) => setCampoReclamo(r.id, { [campo]: v })} />
+        ) : (
+          <>
+            <p className="dg-salida-nota">{cerrado ? "Resuelto." : "Elegí la solución (abajo) y aparecen sus pasos."}</p>
+            {r.aDomicilio && (
+              <p className="dg-salida-nota">
+                Visita a domicilio{r.fechaEnvio ? ` el ${fechaEntregaCorta(r.fechaEnvio)}` : " sin fecha"}{r.visitaHecha ? ` · fuimos el ${fechaEntregaCorta(r.visitaHecha)}` : ""}.
+                {!r.visitaHecha && !cerrado && <button type="button" className="dg-btn-ghost dg-mini-btn" style={{ marginLeft: 6 }} onClick={() => setCampoReclamo(r.id, { visitaHecha: hoy })}><Check size={12} /> Ya fuimos</button>}
+              </p>
+            )}
+            {!cerrado && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => finalizar(r.id)}><Check size={13} /> Darlo por resuelto</button>}
+          </>
+        )}
+        {flujo === "nuevo" && pedidoCambio && (
+          <p className="dg-salida-nota">Pedido de cambio <b>#{pedidoCambio.orden}</b> · {pedidoCambio.estado}. Sus pasos se mueven solos con el pedido.</p>
+        )}
+      </div>
+
+      <div className="dg-salida-bloque">
+        <div className="dg-salida-tit">El reclamo</div>
+        {buscandoPedido === r.id
+          ? <BuscarPedidoReclamo pedidos={pedidos} autoFocus onElegir={(p) => {
+              const datos = datosDeReclamoDesdePedido(p);
+              // Lo ya escrito en el reclamo manda; el pedido completa lo que falta.
+              const patch = {};
+              Object.entries(datos).forEach(([k, v]) => { if (["pedidoOrigenId", "grupoOrigenId", "ordenOrigen", "espejoTexto", "fleteOrigen"].includes(k) || !String(r[k] || "").trim()) patch[k] = v; });
+              setCampoReclamo(r.id, patch); setBuscandoPedido(null);
+            }} />
+          : r.pedidoOrigenId
+            ? <EspejoDelReclamo r={r} onCambiar={() => setBuscandoPedido(r.id)} />
+            : <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setBuscandoPedido(r.id)}><Search size={13} /> Elegir el pedido del reclamo</button>}
+        <div className="dg-salida-campos" style={{ marginTop: 10 }}>
+          <label>
+            <span>Motivo</span>
+            <select value={r.motivo || ""} onChange={(e) => {
+              const m = RECLAMO_MOTIVOS.find((x) => x.id === e.target.value);
+              if (!m) return;
+              const sigue = m.soluciones.includes(r.solucionId);
+              cambiarReclamo(r.id, (x) => (sigue ? { ...x, motivo: m.id, tipo: m.label } : { ...x, motivo: m.id, tipo: m.label, solucionId: "", comoLlega: "", paso: "", pasosFechas: {} }));
+            }}>
+              {!r.motivo && <option value="">{r.tipo || "Elegí el motivo"}</option>}
+              {RECLAMO_MOTIVOS.map((m) => (<option key={m.id} value={m.id}>{m.label}</option>))}
+            </select>
+          </label>
+          <label><span>Cliente</span><CampoTextoGuardado value={r.cliente} onGuardar={(v) => setCampoReclamo(r.id, { cliente: v })} placeholder="Nombre" /></label>
+          <label><span>Teléfono</span><CampoTextoGuardado value={r.celular} onGuardar={(v) => setCampoReclamo(r.id, { celular: v })} placeholder="Ej: 1122334455" /></label>
+          <label><span>Qué pasó</span><CampoTextoGuardado value={r.notas} onGuardar={(v) => setCampoReclamo(r.id, { notas: v })} placeholder="Detalle del problema" /></label>
+        </div>
+        {r.detalleCliente && <p className="dg-salida-nota"><b>Lo que escribió el cliente:</b> {r.detalleCliente}</p>}
+        <div className="dg-reclamo-fotos">
+          <span>Fotos</span>
+          <FotosCampo lista={r.fotos} carpeta={`reclamo-${r.id}`} canEdit onCambiar={(l) => setCampoReclamo(r.id, { fotos: l })} textoSubir="Subir fotos del problema" />
+        </div>
+      </div>
+
+      <div className="dg-salida-bloque">
+        <div className="dg-salida-tit">Qué le hicimos</div>
+        {compras.length > 0 ? (
+          <>
+            <ul className="dg-interior-espejos">
+              {compras.map((c) => (
+                <li key={c.id}>
+                  <b>#{c.orden}</b>&nbsp;{c.ancho && c.alto ? medidaEspejo(c) : "sin medida"}
+                  {c.forma ? ` · ${c.forma}` : ""}{c.fecha ? ` · ${fechaEntregaCorta(c.fecha)}` : ""}
+                  {Array.isArray(c.fotosEntrega) && c.fotosEntrega.length > 0 && (
+                    <BotonArchivo bucket="facturas" valor={c.fotosEntrega[0]} className="dg-btn-ghost dg-mini-btn dg-foto-entrega-link"><Camera size={12} /> cómo se entregó</BotonArchivo>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {ficha.pedidos.length > compras.length && <p className="dg-salida-nota">…y {ficha.pedidos.length - compras.length} compra(s) más.</p>}
+          </>
+        ) : (
+          <p className="dg-salida-nota">No encontramos compras de este cliente. Fijate que el nombre o el teléfono coincidan con los del pedido.</p>
+        )}
+      </div>
+
+      <div className="dg-salida-bloque dg-salida-bloque-ancho">
+        <div className="dg-salida-tit">Solución</div>
+        <SolucionDelReclamo r={r} disabled={cerrado}
+          onElegir={(id) => elegirSolucion(r, id, r.comoLlega)}
+          onComoLlega={(c) => elegirSolucion(r, r.solucionId, c)} />
+        {r.solucionId === "descuento" && (
+          <label className="dg-reclamo-fecha" style={{ marginTop: 10 }}>
+            <span>Descuento ($)</span>
+            <CampoTextoGuardado value={r.descuento ? String(r.descuento) : ""} onGuardar={(v) => setCampoReclamo(r.id, { descuento: Math.max(0, Math.round(Number(String(v).replace(/[^\d]/g, "")) || 0)) })} placeholder="Ej: 10000" />
+          </label>
+        )}
+        {reclamoNecesitaDireccion(r) && (
+          <>
+            <div className="dg-salida-campos" style={{ marginTop: 10 }}>
+              <label><span>Barrio</span><CampoTextoGuardado value={r.barrio} onGuardar={(v) => setCampoReclamo(r.id, { barrio: v })} placeholder="Ej: Palermo" /></label>
+              <label><span>Dirección</span><CampoTextoGuardado value={r.detalleEntrega} onGuardar={(v) => setCampoReclamo(r.id, { detalleEntrega: v })} placeholder="Calle y número" /></label>
+              <label><span>Piso / Depto</span><CampoTextoGuardado value={r.piso} onGuardar={(v) => setCampoReclamo(r.id, { piso: v })} placeholder="Ej: 3 B — o la palabra casa" /></label>
+            </div>
+            <div className="dg-salida-horario">
+              <span>Horario</span>
+              <div className="dg-salida-turnos">
+                {TURNOS_ENVIO.map((t) => (
+                  <button key={t.id} type="button"
+                    className={`dg-salida-turno ${r.horarioEntrega === t.id ? "dg-salida-turno-on" : ""}`}
+                    onClick={() => setCampoReclamo(r.id, { horarioEntrega: r.horarioEntrega === t.id ? "" : t.id })}>
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              <CampoTextoGuardado className="dg-salida-horario-libre" value={r.horarioEntrega} onGuardar={(v) => setCampoReclamo(r.id, { horarioEntrega: v })} placeholder="o escribilo: 13 a 17 hs" />
+            </div>
+          </>
+        )}
+        <div className="dg-reclamo-dijo">
+          <span>Qué se le dijo</span>
+          <CampoTextoGuardado className="dg-reclamo-solucion" value={r.solucion} onGuardar={(v) => setCampoReclamo(r.id, { solucion: v })} placeholder="Ej: te reemplazamos el espejo sin cargo esta semana" />
+        </div>
+        <div className="dg-salida-acciones">
+          {cerrado && tieneCelular && (
+            <a className="dg-btn-ghost dg-mini-btn" href={`${waLink(r.celular)}?text=${encodeURIComponent(saludoReclamo(r))}`} target="_blank" rel="noopener noreferrer">
+              <MessageCircle size={13} /> Escribirle
+            </a>
+          )}
+          {tieneCelular && String(r.solucion || "").trim() && (
+            <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => enviarWhatsapp(r)}>
+              <MessageCircle size={13} /> {copiadoId === r.id ? "Abriendo…" : "Mandarle lo que se le dijo"}
+            </button>
+          )}
+          {tieneCelular && (
+            <a className="dg-btn-primary dg-mini-btn" href={`${waLink(r.celular)}?text=${encodeURIComponent(mensajeLinkReclamo(r))}`} target="_blank" rel="noopener noreferrer">
+              <ExternalLink size={13} /> Mandarle el link del reclamo
+            </a>
+          )}
+          <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => { try { navigator.clipboard.writeText(linkSeguimientoReclamo(r)); setCopiadoId(`link-${r.id}`); setTimeout(() => setCopiadoId(null), 2000); } catch (e) { window.prompt("Copiá el link:", linkSeguimientoReclamo(r)); } }}>
+            <Copy size={13} /> {copiadoId === `link-${r.id}` ? "Copiado" : "Copiar link"}
+          </button>
+          {!tieneCelular && <span className="dg-salida-nota" style={{ margin: 0 }}>Cargale el teléfono y se le puede escribir desde acá.</span>}
+          <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => avisarEquipo(r)} disabled={avisandoId === r.id}>
+            <Bell size={13} /> {avisandoId === r.id ? "Avisando…" : r.avisado ? "Avisar otra vez" : "Avisar al equipo"}
+          </button>
+        </div>
+      </div>
+
+      <div className="dg-salida-bloque dg-salida-bloque-ancho">
+        <div className="dg-salida-tit">Origen y costo</div>
+        <div className="dg-reclamo-llega" style={{ marginTop: 0 }}><span>¿De dónde vino el problema?</span></div>
+        <div className="dg-reclamo-opciones" role="radiogroup" aria-label="Origen del problema" style={{ marginTop: 6 }}>
+          {ORIGENES_RECLAMO.map((o) => (
+            <button key={o.id} type="button" role="radio" aria-checked={r.origen === o.id}
+              className={`dg-reclamo-opcion ${r.origen === o.id ? "dg-reclamo-opcion-on" : ""}`}
+              onClick={() => setCampoReclamo(r.id, { origen: r.origen === o.id ? "" : o.id })}>
+              {o.label}
+            </button>
+          ))}
+        </div>
+        {!r.origen && ORIGEN_SUGERIDO_RECLAMO[r.motivo] && (
+          <p className="dg-salida-nota">Para «{etiquetaMotivoReclamo(r)}» suele ser: {ORIGENES_RECLAMO.find((o) => o.id === ORIGEN_SUGERIDO_RECLAMO[r.motivo]).label.toLowerCase()}.</p>
+        )}
+        {r.origen === "transporte" && (
+          <label className="dg-reclamo-fecha" style={{ marginTop: 10 }}>
+            <span>Qué flete lo llevó</span>
+            <CampoTextoGuardado value={r.fleteOrigen} onGuardar={(v) => setCampoReclamo(r.id, { fleteOrigen: v })} placeholder="Nombre del flete" />
+          </label>
+        )}
+        <div className="dg-salida-campos dg-reclamo-costos" style={{ marginTop: 12 }}>
+          {COSTOS_RECLAMO.map((c) => (
+            <label key={c.id}>
+              <span>{c.label} ($)</span>
+              <CampoTextoGuardado value={r.costos?.[c.id] ? String(r.costos[c.id]) : ""} placeholder="0"
+                onGuardar={(v) => setCampoReclamo(r.id, { costos: { ...(r.costos || {}), [c.id]: Math.max(0, Math.round(Number(String(v).replace(/[^\d]/g, "")) || 0)) } })} />
+            </label>
+          ))}
+        </div>
+        <p className="dg-reclamo-costo-total">
+          {beneficioDeReclamo(r, pedidos) > 0 && <span>Beneficio al cliente: {money(beneficioDeReclamo(r, pedidos))} · </span>}
+          Costo del reclamo: <strong>{money(costoDeReclamo(r, pedidos))}</strong>
+        </p>
+      </div>
+
+      <div className="dg-salida-pie">
+        <span className="dg-salida-datos">
+          {cerrado
+            ? dias === null ? "Resuelto" : dias === 0 ? "Resuelto en el día" : `Resuelto en ${dias} ${dias === 1 ? "día" : "días"}`
+            : dias === 0 ? "Cargado hoy" : `Abierto hace ${dias} ${dias === 1 ? "día" : "días"}`}
+        </span>
+        {cerrado
+          ? <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => (sol ? cambiarReclamo(r.id, reclamoRetrocedido) : reabrir(r.id))}><RotateCcw size={13} /> Reabrir</button>
+          : <button type="button" className="dg-icon-btn dg-task-del" title="Borrar este reclamo" onClick={() => removeReclamo(r)}><Trash2 size={14} /></button>}
+      </div>
+    </div>
+    );
+  }
+
+  const cajas = cajasDeReclamos(reclamos.filter((r) => r && coincideReclamo(r, busqueda)), hoy, pedidos);
+  const abiertos = cajas.reduce((n, c) => n + c.filas.length, 0);
+  const masEspera = cajas.reduce((n, c) => Math.max(n, c.filas[0].dias), 0);
+  const cerrados = reclamosCerrados(reclamos).filter((x) => coincideReclamo(x.r, busqueda));
+  const buscando = !!busqueda.trim();
+  // Sin nada abierto, los cerrados quedan a la vista: la pantalla no queda vacía.
+  const verLosCerrados = buscando || (verCerrados === null ? abiertos === 0 : verCerrados);
   const porMotivo = new Map();
   reclamos.forEach((r) => { const k = etiquetaMotivoReclamo(r); porMotivo.set(k, (porMotivo.get(k) || 0) + 1); });
-  const chartData = [...porMotivo.entries()].sort((a, b) => b[1] - a[1]).map(([tipo, cantidad], i) => ({ tipo, cantidad, fill: RECLAMO_COLORS[i % RECLAMO_COLORS.length] }));
+  const motivos = [...porMotivo.entries()].sort((a, b) => b[1] - a[1]);
+  const textoDias = (n) => (n === 1 ? "1 día" : `${n} días`);
+  const abrir = (r) => setFilaAbierta(filaAbierta === r.id ? null : r.id);
+
+  // El botón de la tarjeta: lo próximo que hay que hacer con ese reclamo.
+  function loProximo(r) {
+    const { pasos, idx, paso } = pasoActualReclamo(r);
+    const flujo = flujoDeReclamo(r);
+    const ver = (texto) => ({ texto, hacer: () => setFilaAbierta(r.id) });
+    if (!solucionDeReclamo(r)) return reclamoVisitaPendiente(r) ? (r.fechaEnvio ? { texto: "Ya fuimos", hacer: () => setCampoReclamo(r.id, { visitaHecha: hoy }) } : ver("Ponerle día")) : ver(r.pedidoCreado ? "Ver el reclamo" : "Elegir la solución");
+    if (flujo === "beneficio" && paso?.id === "aplicar" && !r.pedidoOrigenId) return ver("Elegir el pedido");
+    if (flujo === "beneficio" && paso?.id === "aplicar") return r.solucionId === "descuento" && !(Number(r.descuento) > 0) ? ver("Poner el descuento") : { texto: "Aplicar al pedido", hacer: () => aplicarBeneficio(r) };
+    if (flujo === "nuevo" && paso?.id === "fabricacion") return pedidoDeCambioDe(r, pedidos) ? ver("Ver el reclamo") : { texto: "Mandarlo a hacer", hacer: () => mandarEspejoNuevo(r) };
+    if (paso?.fecha && !r[paso.fecha]) return ver("Ponerle día");
+    const sig = pasos[idx + 1];
+    if (!sig) return ver("Ver el reclamo");
+    return { texto: paso.accion, hacer: () => { if (sig.fin && !window.confirm(`«${paso.accion}» cierra el reclamo de ${r.cliente || "este cliente"}. ¿Lo cierro?`)) return; avanzarAMano(r); } };
+  }
+  function tarjeta({ r, dias, dia }) {
+    const cerrado = reclamoFinalizado(r);
+    const abierta = filaAbierta === r.id;
+    const sol = solucionDeReclamo(r);
+    const { pasos, idx, paso } = pasoActualReclamo(r);
+    // «En reparación hace 2 días». Con un día puesto lo que importa es ese día.
+    const enEstePaso = !cerrado && sol && idx > 0 && !fechaDelPasoReclamo(r) ? diasEntreDias(r.pasosFechas?.[paso?.id], hoy) : null;
+    const wa = waLink(r.celular);
+    const proximo = cerrado ? null : loProximo(r);
+    return (
+      <article key={r.id} className={`dg-sal dg-rec ${cerrado ? "dg-rec-cerrado" : `dg-rec-${tonoDelReclamo(dias)}`} ${abierta ? "dg-sal-abierta" : ""}`}>
+        <div className="dg-sal-fila" onClick={() => abrir(r)}>
+          {cerrado
+            ? <span className="dg-rec-dia">{dia ? fechaEntregaCorta(dia) : "sin fecha"}</span>
+            : <span className="dg-rec-dias" title="Desde que se cargó el reclamo">{dias === 0 ? <strong className="dg-rec-hoy">Hoy</strong> : <><strong>{dias}</strong><small>{dias === 1 ? "día" : "días"}</small></>}</span>}
+          <span className="dg-sal-quien">
+            <button type="button" className="dg-sal-nombre" aria-expanded={abierta}>{r.cliente || "Sin nombre"}</button>
+            <span className="dg-sal-marcas">
+              {r.ordenOrigen && <span className="dg-envios-chip-tipo">#{r.ordenOrigen}</span>}
+              {r.desdeLink && <span className="dg-envios-chip-tipo dg-chip-nota" title="Lo cargó el cliente desde su link">Desde el link</span>}
+              {Array.isArray(r.fotos) && r.fotos.length > 0 && <span className="dg-envios-chip-tipo" title="Tiene fotos"><Camera size={11} /> {r.fotos.length}</span>}
+            </span>
+          </span>
+          <span className="dg-rec-que">
+            <b>{etiquetaMotivoReclamo(r)}</b>
+            {!cerrado && (r.notas || r.detalleCliente) && <small>{r.notas || r.detalleCliente}</small>}
+          </span>
+          <span className="dg-rec-ahora">
+            {cerrado ? (
+              <span>{sol ? sol.label : String(r.solucion || "").trim() || "Resuelto"}{dias !== null && <small>{dias === 0 ? "se cerró en el día" : `tardó ${textoDias(dias)}`}</small>}</span>
+            ) : (
+              <>
+                <b>{ahoraDeReclamo(r, hoy, pedidos)}{enEstePaso ? <small> hace {textoDias(enEstePaso)}</small> : null}</b>
+                {sol && (
+                  <span className="dg-rec-pasos">
+                    <span className="dg-rec-rayas" role="img" aria-label={`Paso ${idx + 1} de ${pasos.length}`}>{pasos.map((p, i) => <i key={p.id} className={i < idx ? "dg-rec-raya-hecha" : i === idx ? "dg-rec-raya-ahora" : ""} />)}</span>
+                    <small>{sol.label}</small>
+                  </span>
+                )}
+              </>
+            )}
+          </span>
+          {!cerrado && (
+            <span className="dg-sal-botones" onClick={(ev) => ev.stopPropagation()}>
+              {wa ? (
+                <a className="dg-sal-btn dg-sal-msj dg-sal-msj-ya" href={`${wa}?text=${encodeURIComponent(saludoReclamo(r))}`} target="_blank" rel="noopener noreferrer" title={`Escribirle a ${r.cliente || "este cliente"} por WhatsApp`}><MessageCircle size={15} /> Mensaje</a>
+              ) : (
+                <button type="button" className="dg-sal-btn dg-sal-sintel" onClick={() => setFilaAbierta(r.id)}><Phone size={14} /> Sin teléfono</button>
+              )}
+              <button type="button" className="dg-sal-btn dg-rec-proximo" onClick={proximo.hacer}>{proximo.texto}</button>
+            </span>
+          )}
+        </div>
+        {abierta && <div className="dg-sal-detalle">{detalleDelReclamo(r, cerrado ? dias : diasDelReclamo(r, hoy))}</div>}
+      </article>
+    );
+  }
 
   return (
     <div className="dg-page">
-      {chartData.length > 0 && (
-        <div className="dg-chart-card" style={{ marginBottom: 16 }}>
-          <div className="dg-chart-title">Reclamos por motivo — qué falla más seguido</div>
-          <ResponsiveContainer width="100%" height={Math.max(120, chartData.length * 28)}>
-            <BarChart data={chartData} layout="vertical" margin={{ left: 10 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(var(--dg-line-rgb),0.06)" horizontal={false} />
-              <XAxis type="number" stroke="var(--dg-text-dim)" fontSize={11} tickLine={false} axisLine={false} allowDecimals={false} />
-              <YAxis type="category" dataKey="tipo" stroke="var(--dg-text-dim)" fontSize={11} tickLine={false} axisLine={false} width={150} />
-              <Tooltip contentStyle={{ background: "var(--dg-surface)", border: "1px solid rgba(var(--dg-line-rgb),0.1)", borderRadius: 8, fontSize: 13 }} />
-              <Bar dataKey="cantidad" radius={[0, 4, 4, 0]}>
-                {chartData.map((d, i) => (<Cell key={i} fill={d.fill} />))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      )}
-
-      <NuevoReclamoForm pedidos={pedidos} onGuardar={(nuevo) => { onChange([nuevo, ...reclamos]); setVista("activos"); setFilaAbierta(nuevo.id); }} />
-
-      <div className="dg-quickviews" style={{ margin: "16px 0" }}>
-        <button className={`dg-quickview-btn ${vista === "activos" ? "dg-quickview-on" : ""}`} onClick={() => setVista("activos")}>Activos ({activos.length})</button>
-        <button className={`dg-quickview-btn ${vista === "finalizados" ? "dg-quickview-on" : ""}`} onClick={() => setVista("finalizados")}>Finalizados ({finalizados.length})</button>
+      <div className="dg-crm-filters">
+        <Filter size={14} />
+        <input className="dg-pedido-search dg-buscar-ancho" placeholder="Cliente, teléfono, pedido o motivo…" aria-label="Buscar un reclamo" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+        {!cargando && (
+          <button type="button" className="dg-btn-primary dg-mini-btn dg-cargar-salida" onClick={() => setCargando(true)}><Plus size={14} /> Cargar reclamo</button>
+        )}
       </div>
 
-      {visibles.length > 0 && (() => {
-        const filas = visibles
-          .map((r) => ({
-            r,
-            dias: reclamoFinalizado(r) && r.finalizadoFecha ? (diasEntreDias(r.fecha, r.finalizadoFecha) ?? diasDesde(r.fecha)) : diasDesde(r.fecha),
-            demorado: !reclamoFinalizado(r) && diasDesde(r.fecha) >= DIAS_RECLAMO_DEMORADO,
-            salida: salidaDeReclamo(r),
-          }))
-          .sort((a, b) => (a.r.fecha || "") < (b.r.fecha || "") ? -1 : (a.r.fecha || "") > (b.r.fecha || "") ? 1 : 0);
-        const demorados = filas.filter((f) => f.demorado).length;
-        const salidas = filas.filter((f) => f.salida).length;
-        return (
-          <div className={`dg-section-card dg-envios-tabla-card ${tablaAbierta ? "dg-envios-tabla-abierta" : ""}`}>
-            <button type="button" className="dg-envios-tabla-head" onClick={() => setTablaAbierta((v) => !v)} aria-expanded={tablaAbierta}>
-              <span className="dg-envios-tabla-tit">
-                <strong><LayoutList size={14} /> Todos los reclamos {vista === "activos" ? "activos" : "finalizados"}</strong>
-                <small>
-                  {filas.length} {filas.length === 1 ? "reclamo" : "reclamos"}
-                  {salidas > 0 && ` · ${salidas} con salida en Envíos`}
-                  {demorados > 0 && <span className="dg-envios-tabla-atraso"> · {demorados} hace {DIAS_RECLAMO_DEMORADO} días o más</span>}
-                </small>
-              </span>
-              <ChevronRight size={16} className={tablaAbierta ? "dg-presu-chevron-on" : ""} />
-            </button>
-            {tablaAbierta && (
-              <div className="dg-envios-tabla-scroll">
-                <table className="dg-envios-tabla dg-reclamos-tabla">
-                  <thead>
-                    <tr>
-                      <th>Fecha</th><th>Cliente</th><th>Motivo</th><th>Solución</th><th>En qué anda</th>
-                      <th className="dg-num">{vista === "activos" ? "Días abierto" : "Días que llevó"}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filas.map((f) => {
-                      const r = f.r;
-                      const abierta = filaAbierta === r.id;
-                      const sol = solucionDeReclamo(r);
-                      const clase = reclamoFinalizado(r) ? "resuelto" : sol ? (f.salida ? "fabrica" : "acepto") : String(r.solucion || "").trim() ? "ofrecida" : "abierto";
-                      return (
-                        <Fragment key={r.id}>
-                        <tr
-                          className={`dg-envios-fila ${abierta ? "dg-envios-fila-abierta" : ""} ${f.demorado ? "dg-envios-fila-atrasada" : ""} ${f.salida ? "dg-envios-fila-visita" : ""}`}
-                          onClick={() => setFilaAbierta(abierta ? null : r.id)}
-                          aria-expanded={abierta}>
-                          <td className="dg-envios-fecha">{r.fecha ? fechaEntregaCorta(r.fecha) : <span className="dg-envios-falta">—</span>}</td>
-                          <td className="dg-envios-nombre">
-                            <button type="button" className="dg-envios-nombre-btn" title={abierta ? "Cerrar" : "Ver todo el reclamo"}>{r.cliente || "Sin nombre"}</button>
-                            {r.ordenOrigen && <span className="dg-envios-chip-tipo">#{r.ordenOrigen}</span>}
-                            {r.desdeLink && <span className="dg-envios-chip-tipo dg-chip-nota" title="Lo cargó el cliente desde su link">Desde el link</span>}
-                            {Array.isArray(r.fotos) && r.fotos.length > 0 && <span className="dg-envios-chip-tipo" title="Tiene fotos"><Camera size={11} /> {r.fotos.length}</span>}
-                            {f.salida && <span className="dg-envios-chip-visita"><Truck size={11} /> {f.salida.chip}</span>}
-                          </td>
-                          <td className="dg-envios-productos">{etiquetaMotivoReclamo(r)}</td>
-                          <td className="dg-envios-dir" data-label="Solución">{sol ? sol.label : String(r.solucion || "").trim() || <span className="dg-envios-falta">sin elegir</span>}</td>
-                          <td data-label="En qué anda"><span className={`dg-reclamo-estado dg-reclamo-estado-${clase}`}>{estadoReclamo(r)}</span></td>
-                          <td className="dg-num" data-label={vista === "activos" ? "Días abierto" : "Días que llevó"}>{f.dias}</td>
-                        </tr>
-                        {abierta && (
-                          <tr className="dg-envios-detalle">
-                            <td colSpan={6}>
-                              {(() => {
-                                const cerrado = reclamoFinalizado(r);
-                                const ficha = clienteDelReclamo(clientesConocidos, r);
-                                const compras = ficha ? ficha.pedidos.slice(0, 4) : [];
-                                const tieneCelular = !!waLink(r.celular);
-                                const pedidoCambio = pedidoDeCambioDe(r, pedidos);
-                                const flujo = flujoDeReclamo(r);
-                                const { paso } = pasoActualReclamo(r);
-                                const accionEspecial = flujo === "beneficio" && paso?.id === "aplicar"
-                                  ? <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => aplicarBeneficio(r)}><Check size={13} /> Aplicar al pedido</button>
-                                  : flujo === "nuevo" && paso?.id === "fabricacion" && !pedidoCambio
-                                    ? <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => mandarEspejoNuevo(r)}><Plus size={13} /> Mandar a hacer el espejo nuevo</button>
-                                    : null;
-                                return (
-                                <div className="dg-salida-panel" onClick={(ev) => ev.stopPropagation()}>
+      {cargando && (
+        <NuevoReclamoForm pedidos={pedidos} onCerrar={() => setCargando(false)}
+          onGuardar={(nuevo) => { onChange([nuevo, ...reclamos]); setCargando(false); setBusqueda(""); setFilaAbierta(nuevo.id); }} />
+      )}
 
-                                  <div className="dg-salida-bloque">
-                                    <div className="dg-salida-tit">En qué anda</div>
-                                    {sol ? (
-                                      <PasosDelReclamo r={r} editable
-                                        accionEspecial={accionEspecial}
-                                        onAvanzar={() => avanzarAMano(r)}
-                                        onVolver={() => cambiarReclamo(r.id, (x) => reclamoRetrocedido(x))}
-                                        onFecha={(campo, v) => setCampoReclamo(r.id, { [campo]: v })} />
-                                    ) : (
-                                      <>
-                                        <p className="dg-salida-nota">{cerrado ? "Resuelto." : "Elegí la solución (abajo) y aparecen sus pasos."}</p>
-                                        {r.aDomicilio && (
-                                          <p className="dg-salida-nota">
-                                            Visita a domicilio{r.fechaEnvio ? ` el ${fechaEntregaCorta(r.fechaEnvio)}` : " sin fecha"}{r.visitaHecha ? ` · fuimos el ${fechaEntregaCorta(r.visitaHecha)}` : ""}.
-                                            {!r.visitaHecha && !cerrado && <button type="button" className="dg-btn-ghost dg-mini-btn" style={{ marginLeft: 6 }} onClick={() => setCampoReclamo(r.id, { visitaHecha: hoy })}><Check size={12} /> Ya fuimos</button>}
-                                          </p>
-                                        )}
-                                        {!cerrado && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => finalizar(r.id)}><Check size={13} /> Darlo por resuelto</button>}
-                                      </>
-                                    )}
-                                    {flujo === "nuevo" && pedidoCambio && (
-                                      <p className="dg-salida-nota">Pedido de cambio <b>#{pedidoCambio.orden}</b> · {pedidoCambio.estado}. Sus pasos se mueven solos con el pedido.</p>
-                                    )}
-                                    {!cerrado && diasDesde(r.fecha) >= DIAS_RECLAMO_DEMORADO && (
-                                      <p className="dg-salida-falta">Abierto hace {diasDesde(r.fecha)} días.</p>
-                                    )}
-                                  </div>
-
-                                  <div className="dg-salida-bloque">
-                                    <div className="dg-salida-tit">El reclamo</div>
-                                    {buscandoPedido === r.id
-                                      ? <BuscarPedidoReclamo pedidos={pedidos} autoFocus onElegir={(p) => {
-                                          const datos = datosDeReclamoDesdePedido(p);
-                                          // Lo ya escrito en el reclamo manda; el pedido completa lo que falta.
-                                          const patch = {};
-                                          Object.entries(datos).forEach(([k, v]) => { if (["pedidoOrigenId", "grupoOrigenId", "ordenOrigen", "espejoTexto", "fleteOrigen"].includes(k) || !String(r[k] || "").trim()) patch[k] = v; });
-                                          setCampoReclamo(r.id, patch); setBuscandoPedido(null);
-                                        }} />
-                                      : r.pedidoOrigenId
-                                        ? <EspejoDelReclamo r={r} onCambiar={() => setBuscandoPedido(r.id)} />
-                                        : <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => setBuscandoPedido(r.id)}><Search size={13} /> Elegir el pedido del reclamo</button>}
-                                    <div className="dg-salida-campos" style={{ marginTop: 10 }}>
-                                      <label>
-                                        <span>Motivo</span>
-                                        <select value={r.motivo || ""} onChange={(e) => {
-                                          const m = RECLAMO_MOTIVOS.find((x) => x.id === e.target.value);
-                                          if (!m) return;
-                                          const sigue = m.soluciones.includes(r.solucionId);
-                                          cambiarReclamo(r.id, (x) => (sigue ? { ...x, motivo: m.id, tipo: m.label } : { ...x, motivo: m.id, tipo: m.label, solucionId: "", comoLlega: "", paso: "", pasosFechas: {} }));
-                                        }}>
-                                          {!r.motivo && <option value="">{r.tipo || "Elegí el motivo"}</option>}
-                                          {RECLAMO_MOTIVOS.map((m) => (<option key={m.id} value={m.id}>{m.label}</option>))}
-                                        </select>
-                                      </label>
-                                      <label><span>Cliente</span><CampoTextoGuardado value={r.cliente} onGuardar={(v) => setCampoReclamo(r.id, { cliente: v })} placeholder="Nombre" /></label>
-                                      <label><span>Teléfono</span><CampoTextoGuardado value={r.celular} onGuardar={(v) => setCampoReclamo(r.id, { celular: v })} placeholder="Ej: 1122334455" /></label>
-                                      <label><span>Qué pasó</span><CampoTextoGuardado value={r.notas} onGuardar={(v) => setCampoReclamo(r.id, { notas: v })} placeholder="Detalle del problema" /></label>
-                                    </div>
-                                    {r.detalleCliente && <p className="dg-salida-nota"><b>Lo que escribió el cliente:</b> {r.detalleCliente}</p>}
-                                    <div className="dg-reclamo-fotos">
-                                      <span>Fotos</span>
-                                      <FotosCampo lista={r.fotos} carpeta={`reclamo-${r.id}`} canEdit onCambiar={(l) => setCampoReclamo(r.id, { fotos: l })} textoSubir="Subir fotos del problema" />
-                                    </div>
-                                  </div>
-
-                                  <div className="dg-salida-bloque">
-                                    <div className="dg-salida-tit">Qué le hicimos</div>
-                                    {compras.length > 0 ? (
-                                      <>
-                                        <ul className="dg-interior-espejos">
-                                          {compras.map((c) => (
-                                            <li key={c.id}>
-                                              <b>#{c.orden}</b>&nbsp;{c.ancho && c.alto ? medidaEspejo(c) : "sin medida"}
-                                              {c.forma ? ` · ${c.forma}` : ""}{c.fecha ? ` · ${fechaEntregaCorta(c.fecha)}` : ""}
-                                              {Array.isArray(c.fotosEntrega) && c.fotosEntrega.length > 0 && (
-                                                <BotonArchivo bucket="facturas" valor={c.fotosEntrega[0]} className="dg-btn-ghost dg-mini-btn dg-foto-entrega-link"><Camera size={12} /> cómo se entregó</BotonArchivo>
-                                              )}
-                                            </li>
-                                          ))}
-                                        </ul>
-                                        {ficha.pedidos.length > compras.length && <p className="dg-salida-nota">…y {ficha.pedidos.length - compras.length} compra(s) más.</p>}
-                                      </>
-                                    ) : (
-                                      <p className="dg-salida-nota">No encontramos compras de este cliente. Fijate que el nombre o el teléfono coincidan con los del pedido.</p>
-                                    )}
-                                  </div>
-
-                                  <div className="dg-salida-bloque dg-salida-bloque-ancho">
-                                    <div className="dg-salida-tit">Solución</div>
-                                    <SolucionDelReclamo r={r} disabled={cerrado}
-                                      onElegir={(id) => elegirSolucion(r, id, r.comoLlega)}
-                                      onComoLlega={(c) => elegirSolucion(r, r.solucionId, c)} />
-                                    {r.solucionId === "descuento" && (
-                                      <label className="dg-reclamo-fecha" style={{ marginTop: 10 }}>
-                                        <span>Descuento ($)</span>
-                                        <CampoTextoGuardado value={r.descuento ? String(r.descuento) : ""} onGuardar={(v) => setCampoReclamo(r.id, { descuento: Math.max(0, Math.round(Number(String(v).replace(/[^\d]/g, "")) || 0)) })} placeholder="Ej: 10000" />
-                                      </label>
-                                    )}
-                                    {reclamoNecesitaDireccion(r) && (
-                                      <>
-                                        <div className="dg-salida-campos" style={{ marginTop: 10 }}>
-                                          <label><span>Barrio</span><CampoTextoGuardado value={r.barrio} onGuardar={(v) => setCampoReclamo(r.id, { barrio: v })} placeholder="Ej: Palermo" /></label>
-                                          <label><span>Dirección</span><CampoTextoGuardado value={r.detalleEntrega} onGuardar={(v) => setCampoReclamo(r.id, { detalleEntrega: v })} placeholder="Calle y número" /></label>
-                                          <label><span>Piso / Depto</span><CampoTextoGuardado value={r.piso} onGuardar={(v) => setCampoReclamo(r.id, { piso: v })} placeholder="Ej: 3 B — o la palabra casa" /></label>
-                                        </div>
-                                        <div className="dg-salida-horario">
-                                          <span>Horario</span>
-                                          <div className="dg-salida-turnos">
-                                            {TURNOS_ENVIO.map((t) => (
-                                              <button key={t.id} type="button"
-                                                className={`dg-salida-turno ${r.horarioEntrega === t.id ? "dg-salida-turno-on" : ""}`}
-                                                onClick={() => setCampoReclamo(r.id, { horarioEntrega: r.horarioEntrega === t.id ? "" : t.id })}>
-                                                {t.label}
-                                              </button>
-                                            ))}
-                                          </div>
-                                          <CampoTextoGuardado className="dg-salida-horario-libre" value={r.horarioEntrega} onGuardar={(v) => setCampoReclamo(r.id, { horarioEntrega: v })} placeholder="o escribilo: 13 a 17 hs" />
-                                        </div>
-                                      </>
-                                    )}
-                                    <div className="dg-reclamo-dijo">
-                                      <span>Qué se le dijo</span>
-                                      <CampoTextoGuardado className="dg-reclamo-solucion" value={r.solucion} onGuardar={(v) => setCampoReclamo(r.id, { solucion: v })} placeholder="Ej: te reemplazamos el espejo sin cargo esta semana" />
-                                    </div>
-                                    <div className="dg-salida-acciones">
-                                      {tieneCelular && (
-                                        <a className="dg-btn-ghost dg-mini-btn" href={`${waLink(r.celular)}?text=${encodeURIComponent(saludoReclamo(r))}`} target="_blank" rel="noopener noreferrer">
-                                          <MessageCircle size={13} /> Escribirle
-                                        </a>
-                                      )}
-                                      {tieneCelular && String(r.solucion || "").trim() && (
-                                        <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => enviarWhatsapp(r)}>
-                                          <MessageCircle size={13} /> {copiadoId === r.id ? "Abriendo…" : "Mandarle lo que se le dijo"}
-                                        </button>
-                                      )}
-                                      {tieneCelular && (
-                                        <a className="dg-btn-primary dg-mini-btn" href={`${waLink(r.celular)}?text=${encodeURIComponent(mensajeLinkReclamo(r))}`} target="_blank" rel="noopener noreferrer">
-                                          <ExternalLink size={13} /> Mandarle el link del reclamo
-                                        </a>
-                                      )}
-                                      <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => { try { navigator.clipboard.writeText(linkSeguimientoReclamo(r)); setCopiadoId(`link-${r.id}`); setTimeout(() => setCopiadoId(null), 2000); } catch (e) { window.prompt("Copiá el link:", linkSeguimientoReclamo(r)); } }}>
-                                        <Copy size={13} /> {copiadoId === `link-${r.id}` ? "Copiado" : "Copiar link"}
-                                      </button>
-                                      {!tieneCelular && <span className="dg-salida-nota" style={{ margin: 0 }}>Cargale el teléfono y se le puede escribir desde acá.</span>}
-                                      <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => avisarEquipo(r)} disabled={avisandoId === r.id}>
-                                        <Bell size={13} /> {avisandoId === r.id ? "Avisando…" : r.avisado ? "Avisar otra vez" : "Avisar al equipo"}
-                                      </button>
-                                    </div>
-                                  </div>
-
-                                  <div className="dg-salida-bloque dg-salida-bloque-ancho">
-                                    <div className="dg-salida-tit">Origen y costo</div>
-                                    <div className="dg-reclamo-llega" style={{ marginTop: 0 }}><span>¿De dónde vino el problema?</span></div>
-                                    <div className="dg-reclamo-opciones" role="radiogroup" aria-label="Origen del problema" style={{ marginTop: 6 }}>
-                                      {ORIGENES_RECLAMO.map((o) => (
-                                        <button key={o.id} type="button" role="radio" aria-checked={r.origen === o.id}
-                                          className={`dg-reclamo-opcion ${r.origen === o.id ? "dg-reclamo-opcion-on" : ""}`}
-                                          onClick={() => setCampoReclamo(r.id, { origen: r.origen === o.id ? "" : o.id })}>
-                                          {o.label}
-                                        </button>
-                                      ))}
-                                    </div>
-                                    {!r.origen && ORIGEN_SUGERIDO_RECLAMO[r.motivo] && (
-                                      <p className="dg-salida-nota">Para «{etiquetaMotivoReclamo(r)}» suele ser: {ORIGENES_RECLAMO.find((o) => o.id === ORIGEN_SUGERIDO_RECLAMO[r.motivo]).label.toLowerCase()}.</p>
-                                    )}
-                                    {r.origen === "transporte" && (
-                                      <label className="dg-reclamo-fecha" style={{ marginTop: 10 }}>
-                                        <span>Qué flete lo llevó</span>
-                                        <CampoTextoGuardado value={r.fleteOrigen} onGuardar={(v) => setCampoReclamo(r.id, { fleteOrigen: v })} placeholder="Nombre del flete" />
-                                      </label>
-                                    )}
-                                    <div className="dg-salida-campos dg-reclamo-costos" style={{ marginTop: 12 }}>
-                                      {COSTOS_RECLAMO.map((c) => (
-                                        <label key={c.id}>
-                                          <span>{c.label} ($)</span>
-                                          <CampoTextoGuardado value={r.costos?.[c.id] ? String(r.costos[c.id]) : ""} placeholder="0"
-                                            onGuardar={(v) => setCampoReclamo(r.id, { costos: { ...(r.costos || {}), [c.id]: Math.max(0, Math.round(Number(String(v).replace(/[^\d]/g, "")) || 0)) } })} />
-                                        </label>
-                                      ))}
-                                    </div>
-                                    <p className="dg-reclamo-costo-total">
-                                      {beneficioDeReclamo(r, pedidos) > 0 && <span>Beneficio al cliente: {money(beneficioDeReclamo(r, pedidos))} · </span>}
-                                      Costo del reclamo: <strong>{money(costoDeReclamo(r, pedidos))}</strong>
-                                    </p>
-                                  </div>
-
-                                  <div className="dg-salida-pie">
-                                    <span className="dg-salida-datos">
-                                      {cerrado
-                                        ? `Resuelto en ${f.dias} ${f.dias === 1 ? "día" : "días"}`
-                                        : `Abierto hace ${f.dias} ${f.dias === 1 ? "día" : "días"}`}
-                                    </span>
-                                    {cerrado
-                                      ? <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => (sol ? cambiarReclamo(r.id, reclamoRetrocedido) : reabrir(r.id))}><RotateCcw size={13} /> Reabrir</button>
-                                      : <button type="button" className="dg-icon-btn dg-task-del" title="Borrar este reclamo" onClick={() => removeReclamo(r)}><Trash2 size={14} /></button>}
-                                  </div>
-                                </div>
-                                );
-                              })()}
-                            </td>
-                          </tr>
-                        )}
-                        </Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+      <div className="dg-sdias dg-recs">
+        <p className="dg-sdias-total">
+          <strong>{abiertos === 0 ? (buscando ? "Ningún reclamo abierto con esa búsqueda" : "No hay reclamos abiertos") : `${abiertos} ${abiertos === 1 ? "reclamo abierto" : "reclamos abiertos"}`}</strong>
+          {masEspera > 0 && <span>{abiertos === 1 ? "espera" : "el que más espera,"} hace {textoDias(masEspera)}</span>}
+        </p>
+        {cajas.map((caja) => (
+          <section key={caja.id} className={`dg-sdia ${caja.id === "nosotros" ? "dg-sdia-cerca" : ""}`}>
+            <div className="dg-sdia-arriba dg-rec-cab">
+              <span className="dg-sdia-tit"><strong>{caja.titulo}</strong> <span>{caja.detalle}</span></span>
+              <span className="dg-rec-cuantos">{caja.filas.length}</span>
+            </div>
+            {caja.filas.map(tarjeta)}
+          </section>
+        ))}
+        {(cerrados.length > 0 || !buscando) && (
+          <section className="dg-sdia">
+            <div className="dg-sdia-arriba">
+              <button type="button" className="dg-sdia-cab" aria-expanded={verLosCerrados} onClick={() => setVerCerrados(!verLosCerrados)}>
+                <span className="dg-sdia-tit"><strong>Cerrados</strong> <span>{cerrados.length} {buscando ? "con esa búsqueda" : "en total"}</span></span>
+                <span />
+                <ChevronRight size={17} className={`dg-sdia-flecha ${verLosCerrados ? "dg-presu-chevron-on" : ""}`} aria-hidden="true" />
+              </button>
+            </div>
+            {verLosCerrados && cerrados.slice(0, topeCerrados).map((x, i, lista) => {
+              const mes = x.dia.slice(0, 7);
+              const titulo = mes ? `${ANOTADOR_MESES[Number(mes.slice(5)) - 1]} ${mes.slice(0, 4)}` : "Sin fecha";
+              return (
+                <Fragment key={x.r.id}>
+                  {(i === 0 || lista[i - 1].dia.slice(0, 7) !== mes) && <p className="dg-rec-mes">{titulo}</p>}
+                  {tarjeta(x)}
+                </Fragment>
+              );
+            })}
+            {verLosCerrados && cerrados.length === 0 && <p className="dg-rec-mes">Todavía no se cerró ninguno.</p>}
+            {verLosCerrados && cerrados.length > topeCerrados && (
+              <button type="button" className="dg-sal-btn dg-rec-mas" onClick={() => setTopeCerrados((n) => n + 20)}>Ver más ({cerrados.length - topeCerrados})</button>
             )}
-          </div>
-        );
-      })()}
-
-      {visibles.length === 0 && <div className="dg-empty">{vista === "activos" ? "No hay reclamos activos. ¡Buenas noticias!" : "Todavía no finalizaste ningún reclamo."}</div>}
-
+          </section>
+        )}
+        {!buscando && motivos.length > 0 && (
+          <section className="dg-sdia">
+            <div className="dg-sdia-arriba">
+              <button type="button" className="dg-sdia-cab" aria-expanded={verMotivos} onClick={() => setVerMotivos((v) => !v)}>
+                <span className="dg-sdia-tit"><strong>Qué falla más seguido</strong> <span>todos los reclamos, por motivo</span></span>
+                <span />
+                <ChevronRight size={17} className={`dg-sdia-flecha ${verMotivos ? "dg-presu-chevron-on" : ""}`} aria-hidden="true" />
+              </button>
+            </div>
+            {verMotivos && (
+              <ul className="dg-rec-motivos">
+                {motivos.map(([nombre, n]) => (
+                  <li key={nombre}><span>{nombre}</span><i style={{ width: `${Math.max(2, (n / motivos[0][1]) * 100)}%` }} aria-hidden="true" /><b>{n}</b></li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+      </div>
     </div>
   );
 }
@@ -31699,8 +31820,6 @@ function Style() {
       .dg-registro-dia { margin-bottom:16px; }
       /* En Logística, el tipo de la salida con su color. */
       .dg-envios-nombre .dg-envios-chip-visita { margin-left:7px; }
-      /* La tabla de reclamos tiene una columna menos y textos más largos. */
-      .dg-reclamos-tabla { min-width:700px; }
       .dg-orden-fab { display:flex; flex-direction:column; align-items:flex-start; gap:8px; margin:-4px 0 12px; }
       .dg-orden-fab-on { border-color:var(--dg-accent); color:var(--dg-accent); }
       .dg-orden-fab-lista { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; width:100%; max-width:420px; }
@@ -31783,7 +31902,6 @@ function Style() {
       .dg-reclamo-costo-total { margin:10px 0 0; font-size:13px; color:var(--dg-text-dim); }
       .dg-reclamo-costo-total strong { color:var(--dg-text); font-size:15px; font-variant-numeric:tabular-nums; }
       .dg-reclamo-dijo { margin-top:12px; display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--dg-text-dim); }
-      .dg-reclamos-tabla .dg-envios-dir { min-width:200px; color:var(--dg-text-dim); }
 
       /* El bloque de visita adentro de la tarjeta del reclamo */
       .dg-reclamo-visita { margin:12px 0; padding:11px 13px; border:1px dashed rgba(var(--dg-line-rgb),.18); border-radius:var(--dg-r-tarjeta); }
@@ -31795,13 +31913,6 @@ function Style() {
       .dg-reclamo-visita-pie { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 14px; margin-top:10px; }
       .dg-reclamo-visita-pie .dg-envios-pagado { display:inline-flex; align-items:center; gap:5px; font-size:13px; }
 
-      .dg-envios-tabla.dg-reclamos-tabla { table-layout:fixed; min-width:680px; }
-      .dg-reclamos-tabla thead th:nth-child(1) { width:88px; }
-      .dg-reclamos-tabla thead th:nth-child(2) { width:21%; }
-      .dg-reclamos-tabla thead th:nth-child(3) { width:17%; }
-      .dg-reclamos-tabla thead th:nth-child(4) { width:170px; }
-      .dg-reclamos-tabla thead th:nth-child(6) { width:112px; }
-      .dg-reclamos-tabla .dg-envios-fila > td { max-width:none; }
       .dg-envios-tabla th { overflow:hidden; text-overflow:ellipsis; }
 
       /* El botón rápido para cerrar la salida sin bajar hasta la tarjeta. */
@@ -33339,6 +33450,58 @@ function Style() {
         .dg-chof-pie > .dg-sal-btn { flex:1 1 40%; }
       }
       @media (max-width:680px) { .dg-chof-pie { bottom:-16px; margin:16px -16px -16px; padding:12px 16px 14px; } }
+      /* PostVenta › Reclamos (28/12/2026): las tarjetas de Envíos, con los días de espera adelante */
+      .dg-rec-bien { --e-rgb:var(--dg-success-rgb); } .dg-rec-medio { --e-rgb:var(--dg-warning-rgb); } .dg-rec-alto { --e-rgb:var(--dg-danger-rgb); }
+      .dg-rec-medio { background:rgba(var(--dg-warning-rgb),.07); } .dg-rec-alto { background:rgba(var(--dg-danger-rgb),.09); }
+      .dg-rec-cab { align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; }
+      .dg-rec-cuantos { min-width:30px; padding:2px 10px; border-radius:999px; background:rgba(var(--dg-line-rgb),.14); font-size:16px; font-weight:700; text-align:center; }
+      .dg-rec .dg-sal-fila { grid-template-columns:58px minmax(0,1fr) minmax(0,1fr) minmax(0,1.25fr) 286px; }
+      .dg-rec-dias { display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:46px; padding:3px 4px; border-radius:var(--dg-r-control); background:rgba(var(--e-rgb),.2); color:var(--dg-text); line-height:1.05; }
+      .dg-rec-dias strong { font-size:23px; font-weight:700; font-variant-numeric:tabular-nums; }
+      .dg-rec-dias strong.dg-rec-hoy { font-size:17px; }
+      .dg-rec-dias small { font-size:12px; }
+      .dg-rec-que, .dg-rec-ahora { min-width:0; font-size:15px; line-height:1.3; color:var(--dg-text); overflow-wrap:break-word; }
+      .dg-rec-que b, .dg-rec-ahora b { display:block; font-weight:600; } .dg-rec-que b { font-weight:500; }
+      .dg-rec-que small, .dg-rec-ahora small { font-size:13px; font-weight:400; color:var(--dg-text-dim); }
+      .dg-rec-que small { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+      .dg-rec-pasos { display:flex; flex-wrap:wrap; align-items:center; gap:2px 9px; margin-top:3px; }
+      .dg-rec-rayas { display:inline-flex; gap:3px; }
+      .dg-rec-rayas i { width:15px; height:5px; border-radius:3px; background:rgba(var(--dg-line-rgb),.22); }
+      .dg-rec-rayas .dg-rec-raya-hecha { background:var(--dg-success); } .dg-rec-rayas .dg-rec-raya-ahora { background:var(--dg-accent); }
+      .dg-rec .dg-sal-botones { grid-template-columns:118px minmax(0,1fr); }
+      .dg-rec-proximo { border-color:var(--dg-accent); background:rgba(var(--dg-accent-rgb),.16); line-height:1.15; }
+      .dg-sal.dg-rec-cerrado { border-left-color:transparent; background:none; }
+      .dg-rec-cerrado .dg-sal-fila { grid-template-columns:58px minmax(0,1fr) minmax(0,1fr) minmax(0,1.6fr); min-height:44px; padding-top:6px; padding-bottom:6px; }
+      .dg-rec-cerrado .dg-sal-quien { display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; }
+      .dg-rec-cerrado .dg-sal-nombre { width:auto; } .dg-rec-cerrado .dg-sal-marcas { margin-top:0; }
+      .dg-rec-cerrado .dg-rec-que b { font-weight:500; }
+      .dg-rec-cerrado .dg-rec-ahora { color:var(--dg-text-dim); font-size:14px; } .dg-rec-cerrado .dg-rec-ahora small { display:inline-block; margin-left:8px; white-space:nowrap; }
+      .dg-rec-dia { font-size:14px; color:var(--dg-text-dim); text-align:center; white-space:nowrap; }
+      .dg-rec-mes { margin:0; padding:9px 16px 5px; border-top:1px solid rgba(var(--dg-line-rgb),.12); font-size:14px; font-weight:600; color:var(--dg-text-dim); }
+      .dg-rec-mes::first-letter { text-transform:uppercase; }
+      .dg-rec-mas { margin:10px 16px 14px; }
+      .dg-rec-motivos { list-style:none; margin:0; padding:10px 16px 14px; }
+      .dg-rec-motivos li { display:grid; grid-template-columns:210px minmax(0,1fr) 34px; align-items:center; gap:10px; padding:4px 0; font-size:14px; }
+      .dg-rec-motivos i { height:12px; border-radius:0 4px 4px 0; background:var(--dg-accent); } .dg-rec-motivos b { text-align:right; font-variant-numeric:tabular-nums; }
+      .dg-rec-nuevo-cab { justify-content:space-between; }
+      .dg-sal-detalle .dg-reclamo-solucion, .dg-sal-detalle .dg-reclamo-fecha input { min-height:36px; padding:7px 10px; border:1px solid rgba(var(--dg-line-rgb),.3); border-radius:var(--dg-r-control); background:var(--dg-surface-2); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:14px; }
+      .dg-sal-detalle a.dg-mini-btn { text-decoration:none; }
+      @media (min-width:961px) { .dg-pedido-search.dg-buscar-ancho { width:320px; } }
+      @media (max-width:340px) { .dg-rec-proximo { white-space:normal; } }
+      @media (max-width:1100px) and (min-width:961px) { .dg-rec .dg-sal-fila { grid-template-columns:54px minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr) 240px; gap:4px 12px; } .dg-rec .dg-sal-botones { grid-template-columns:104px minmax(0,1fr); } }
+      @media (max-width:960px) {
+        .dg-rec-cab { flex-direction:row; padding:10px 12px; }
+        .dg-rec .dg-sal-fila { grid-template-columns:44px minmax(0,1fr); gap:3px 10px; padding:9px 12px 10px 8px; }
+        .dg-rec-dias { grid-row:1 / 5; align-self:start; }
+        .dg-sal-detalle .dg-reclamo-costos { grid-template-columns:1fr 1fr; }
+        .dg-rec-que { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:1; overflow:hidden; }
+        .dg-rec-que b, .dg-rec-que small { display:inline; } .dg-rec-que b { margin-right:7px; }
+        .dg-rec .dg-sal-botones { grid-template-columns:104px minmax(0,1fr); }
+        .dg-rec-cerrado .dg-sal-fila { gap:1px 10px; padding-top:7px; padding-bottom:7px; }
+        .dg-rec-dia { grid-row:1 / 4; align-self:start; padding-top:2px; font-size:13px; white-space:normal; line-height:1.2; }
+        .dg-rec-motivos { padding:8px 12px 12px; } .dg-rec-motivos li { grid-template-columns:128px minmax(0,1fr) 26px; font-size:13px; }
+      }
+
       /* ---- Logística: la lista de paradas (24/12/2026) ---- */
       .dg-page.dg-logi { max-width:880px; margin-left:0; }
       .dg-logi-resumen { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px; margin:0 0 14px; }
@@ -35654,33 +35817,33 @@ function Style() {
             columnas fijas le dejaba a «Dónde» 0,62 × ancho − 384px, o sea
             menos de 170px hasta que el contenedor pasa los ~900. */
       @media (max-width:960px) {
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) { display:block; width:100%; min-width:0; table-layout:auto; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) thead { display:none; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) tbody,
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) tfoot { display:block; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) .dg-envios-fila { display:grid; align-items:center; gap:4px 10px; padding:11px 14px; border-top:1px solid rgba(var(--dg-line-rgb),.08); }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) tbody > .dg-envios-fila:first-child { border-top:0; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) .dg-envios-fila > td { display:block; width:auto; height:auto; min-width:0; max-width:none; padding:0; border:0; text-align:left; box-shadow:none; }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) { display:block; width:100%; min-width:0; table-layout:auto; }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) thead { display:none; }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tbody,
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tfoot { display:block; }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-fila { display:grid; align-items:center; gap:4px 10px; padding:11px 14px; border-top:1px solid rgba(var(--dg-line-rgb),.08); }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tbody > .dg-envios-fila:first-child { border-top:0; }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-fila > td { display:block; width:auto; height:auto; min-width:0; max-width:none; padding:0; border:0; text-align:left; box-shadow:none; }
         /* Abierta, el fondo va en la fila: en las celdas dejaba rayas en los
            huecos de la grilla. */
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) .dg-envios-fila-abierta { background:rgba(var(--dg-accent-rgb),.08); }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) .dg-envios-fila-abierta > td { white-space:normal; overflow:visible; overflow-wrap:break-word; background:transparent; }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-fila-abierta { background:rgba(var(--dg-accent-rgb),.08); }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-fila-abierta > td { white-space:normal; overflow:visible; overflow-wrap:break-word; background:transparent; }
         /* break-word y no anywhere: con anywhere el nombre de una visita (que
            va en un flex con el chip «A domicilio») se dejaba aplastar hasta
            una letra por renglón. Y el chip baja abajo si no entra. */
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) td[data-label]::before { content:attr(data-label); display:block; margin-bottom:1px; font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; color:var(--dg-text-dim); }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) td[data-label]::before { content:attr(data-label); display:block; margin-bottom:1px; font-family:'JetBrains Mono', monospace; font-size:10px; font-weight:700; letter-spacing:.4px; text-transform:uppercase; color:var(--dg-text-dim); }
         /* Las franjas del costado las llevaba la primera celda; ahora la fila. */
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) .dg-envios-fila-visita { box-shadow:inset 3px 0 0 rgb(var(--dg-visita-rgb)); }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) :is(.dg-fila-ent-envio, .dg-fila-ent-flex, .dg-fila-ent-coloca, .dg-fila-ent-interior, .dg-fila-ent-retira) { box-shadow:inset 4px 0 0 rgb(var(--e-rgb)); }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-fila-visita { box-shadow:inset 3px 0 0 rgb(var(--dg-visita-rgb)); }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) :is(.dg-fila-ent-envio, .dg-fila-ent-flex, .dg-fila-ent-coloca, .dg-fila-ent-interior, .dg-fila-ent-retira) { box-shadow:inset 4px 0 0 rgb(var(--e-rgb)); }
         /* El renglón del día también es ficha: a todo el ancho. */
         .dg-cargar-salida { margin-left:0; flex:1 1 100%; justify-content:center; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) .dg-envios-fila-elegida { box-shadow:inset 3px 0 0 var(--dg-accent); }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) .dg-envios-detalle { display:block; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) .dg-envios-detalle > td { display:block; padding:0 14px 14px; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) tfoot tr { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; padding:11px 14px; border-top:2px solid rgba(var(--dg-line-rgb),.18); }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) tfoot td { display:block; padding:0; border:0; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) tfoot td:first-child { flex:1 0 100%; }
-        .dg-envios-tabla:is(.dg-interior-tabla, .dg-reclamos-tabla, .dg-retiros-tabla) tfoot td:empty { display:none; }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-fila-elegida { box-shadow:inset 3px 0 0 var(--dg-accent); }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-detalle { display:block; }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) .dg-envios-detalle > td { display:block; padding:0 14px 14px; }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tfoot tr { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; padding:11px 14px; border-top:2px solid rgba(var(--dg-line-rgb),.18); }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tfoot td { display:block; padding:0; border:0; }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tfoot td:first-child { flex:1 0 100%; }
+        .dg-envios-tabla:is(.dg-interior-tabla, .dg-retiros-tabla) tfoot td:empty { display:none; }
         .dg-envios-tabla .dg-sel-check { width:20px; height:20px; }
         .dg-envios-tabla .dg-envios-hecho { width:36px; height:36px; }
 
@@ -35707,13 +35870,6 @@ function Style() {
         .dg-retiros-tabla .dg-envios-fila > td:nth-child(8) { grid-area:retiro; justify-self:end; }
 
         /* Reclamos: cliente · estado / motivo / qué se le dijo / fecha · días */
-        .dg-envios-tabla.dg-reclamos-tabla .dg-envios-fila { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"nombre estado" "prod prod" "dir dir" "fecha dias"; }
-        .dg-reclamos-tabla .dg-envios-fila > td:nth-child(1) { grid-area:fecha; }
-        .dg-reclamos-tabla .dg-envios-fila > td:nth-child(2) { grid-area:nombre; }
-        .dg-reclamos-tabla .dg-envios-fila > td:nth-child(3) { grid-area:prod; }
-        .dg-reclamos-tabla .dg-envios-fila > td:nth-child(4) { grid-area:estado; justify-self:end; }
-        .dg-reclamos-tabla .dg-envios-fila > td:nth-child(5) { grid-area:dir; }
-        .dg-reclamos-tabla .dg-envios-fila > td:nth-child(6) { grid-area:dias; justify-self:end; text-align:right; }
       }
 
       /* ===== Regla de radios (09/12/2026) =====
