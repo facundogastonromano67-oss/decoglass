@@ -10,7 +10,7 @@ import {
   Instagram, MessageCircle, UserPlus, Users, Filter, ExternalLink, BarChart3,
   Wrench, Package, CheckCircle2, XCircle, CircleDollarSign, ArrowLeft, Download, PackagePlus, ChevronRight, CalendarDays, MoreVertical, Sun, Moon, Phone, MapPin, Bell, BellOff, Bluetooth, AlertCircle, Camera, Search, Send, MessageSquare,
   Mic, NotebookPen, CalendarClock, Clock, Undo2, Scissors, Ruler, ImageDown,
-  Landmark, Receipt, PiggyBank, CalendarRange, LayoutList, ChevronUp, ChevronDown, ChevronLeft, GripVertical, Eye, WifiOff, ListChecks, AlarmClock, Lightbulb, RectangleVertical, FlaskConical
+  Landmark, Receipt, Coins, PiggyBank, CalendarRange, LayoutList, ChevronUp, ChevronDown, ChevronLeft, GripVertical, Eye, WifiOff, ListChecks, AlarmClock, Lightbulb, RectangleVertical, FlaskConical
 } from "lucide-react";
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid,
@@ -89,6 +89,7 @@ const SUBPAGE_ICONS = {
   registro: ListChecks,
   guia: ClipboardList,
   finanzas: Wallet,
+  caja: Coins,
   comisiones: CircleDollarSign,
   vendedores: BarChart3,
   historial: CalendarRange,
@@ -1286,6 +1287,7 @@ const SECTOR_SUBPAGES = {
   ],
   administracion: [
     { id: "finanzas", label: "Finanzas" },
+    { id: "caja", label: "Caja" },
     { id: "comisiones", label: "Comisiones" },
     { id: "vendedores", label: "Ventas por vendedor" },
     { id: "fletes", label: "Fletes" },
@@ -2289,7 +2291,7 @@ const CLAVES_DEL_ARRANQUE = [
   "sectors", "last-reset-date", "payments", "incomes", "quote-config", "quotes", "leads", "vendedores",
   "proveedores", "gastos-fijos-plantillas", "deudas-v2", "deudas",
   "anotador-notas", "recursos-venta", "guias-trabajo", "misiones", "tareas-sector", "turnos-postventa",
-  "facturas-manuales", "envios-logistica", "entregas-fallidas", "trabas-taller", "orden-salidas", "accesos-sectores", "orden-fabrica", "stock-taller",
+  "facturas-manuales", "caja-efectivo", "envios-logistica", "entregas-fallidas", "trabas-taller", "orden-salidas", "accesos-sectores", "orden-fabrica", "stock-taller",
   "empleados-sueldo", "liquidaciones-sueldo", "auditoria", "admins", "integraciones",
 ];
 
@@ -2297,7 +2299,7 @@ const CLAVES_DEL_ARRANQUE = [
 // claves se siguen pidiendo siempre a la base. Y ninguna contraseña: se saca
 // todo campo «clave» (está en admins y en los sectores viejos).
 const CLAVES_FUERA_DE_COPIA = ["payments", "incomes", "deudas-v2", "deudas", "empleados-sueldo", "liquidaciones-sueldo",
-  "gastos-fijos-plantillas", "anotador-notas", "integraciones", "auditoria", "facturas-manuales"];
+  "gastos-fijos-plantillas", "anotador-notas", "integraciones", "auditoria", "facturas-manuales", "caja-efectivo"];
 const CLAVES_VIEJAS_DE_MIGRACION = ["pedidos", "reclamos", "stock-espejos", "stock-materiales", "admin-key"];
 const VERSION_COPIA = 1;
 function armarCopiaLocal(quien, filasKv, tablas) {
@@ -2315,7 +2317,7 @@ function copiaSirve(copia, sesion) {
 
 const SHARED_SYNC_KEYS = [
   "sectors", "payments", "incomes", "quote-config", "quotes", "leads",
-  "vendedores", "recursos-venta", "guias-trabajo", "turnos-postventa", "facturas-manuales", "envios-logistica", "entregas-fallidas",
+  "vendedores", "recursos-venta", "guias-trabajo", "turnos-postventa", "facturas-manuales", "caja-efectivo", "envios-logistica", "entregas-fallidas",
   "empleados-sueldo", "liquidaciones-sueldo",
   "auditoria", "admins", "integraciones", "proveedores", "gastos-fijos-plantillas",
   "deudas-v2", "anotador-notas", "misiones",
@@ -2360,6 +2362,7 @@ function App() {
   // Lo que no se pudo entregar y por qué (28/12/2026). Va aparte y no en el
   // pedido, así el motivo no viaja al link del cliente. null = no se leyó.
   const [entregasFallidas, setEntregasFallidas] = useState(null);
+  const [caja, setCaja] = useState(null);
   // null = todavía no se leyó. Mientras tanto no se traba nada solo: si se
   // escribiera sin haber leído, se pisarían las trabas guardadas.
   const [trabasTaller, setTrabasTaller] = useState(null);
@@ -2681,6 +2684,7 @@ function App() {
       misiones: (v) => setMisiones(Array.isArray(v) ? v : []),
       "tareas-sector": (v) => setTareasSector(tareasConDefecto(v)),
       "facturas-manuales": setFacturas,
+      "caja-efectivo": (v) => setCaja(Array.isArray(v) ? v : []),
       "envios-logistica": setEnviosLogistica,
       "entregas-fallidas": (v) => setEntregasFallidas(Array.isArray(v) ? v : []),
       "trabas-taller": (v) => setTrabasTaller(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
@@ -3215,6 +3219,13 @@ function App() {
       const leidas = ef ? JSON.parse(ef.value) : [];
       setEntregasFallidas(Array.isArray(leidas) ? leidas : []);
     } catch (e) { /* no se pudo leer: queda en null y no se pisa nada */ }
+    // Si no se pudo leer queda en null y la pantalla no deja anotar: así no se
+    // pisa la caja guardada con una vacía.
+    try {
+      const cj = await storage.get("caja-efectivo", true);
+      const filasCaja = cj ? JSON.parse(cj.value) : [];
+      setCaja(Array.isArray(filasCaja) ? filasCaja : []);
+    } catch (e) { /* queda en null */ }
     try {
       const tt = await storage.get("trabas-taller", true);
       const leidas = tt ? JSON.parse(tt.value) : {};
@@ -3447,6 +3458,7 @@ function App() {
   async function persistTurnos(next) { guardar("turnos-postventa", next, () => setTurnos(next)); }
   async function persistMisiones(next) { guardar("misiones", next, () => setMisiones(next)); }
   async function persistTareasSector(next) { guardar("tareas-sector", next, () => setTareasSector(next)); }
+  async function persistCaja(next) { guardar("caja-efectivo", next, () => setCaja(next)); }
   async function persistFacturas(next) { guardar("facturas-manuales", next, () => setFacturas(next)); }
   async function persistEnviosLogistica(next) { guardar("envios-logistica", next, () => setEnviosLogistica(next)); }
   async function persistEntregasFallidas(next) { guardar("entregas-fallidas", next, () => setEntregasFallidas(next)); }
@@ -3811,6 +3823,7 @@ function App() {
             tareasSector={tareasSector || {}} onChangeTareasSector={persistTareasSector}
             facturas={facturas} onChangeFacturas={persistFacturas}
             enviosLogistica={enviosLogistica} onChangeEnviosLogistica={persistSalidasAnotado}
+            caja={caja || []} onChangeCaja={caja ? persistCaja : null}
             entregasFallidas={entregasFallidas || []} onChangeEntregasFallidas={entregasFallidas ? persistEntregasFallidas : null}
             reclamos={reclamos} onChangeReclamos={persistReclamosAnotado}
             stockEspejos={stockEspejos} onChangeStockEspejos={persistStockEspejosAnotado}
@@ -3856,7 +3869,7 @@ function App() {
           auditoria={auditoria}
           integraciones={integraciones} onChangeIntegraciones={persistIntegraciones}
           accesosSectores={accesosSectores || {}} onChangeAccesosSectores={persistAccesosSectores}
-          datos={{ pedidos, incomes, purchases, leads, reclamos, facturas, stockEspejos, stockMateriales, liquidaciones, empleados: empleadosSueldo, sectors, recursos, quotes, admins, auditoria }}
+          datos={{ pedidos, incomes, purchases, leads, reclamos, facturas, caja, stockEspejos, stockMateriales, liquidaciones, empleados: empleadosSueldo, sectors, recursos, quotes, admins, auditoria }}
         />
       )}
 
@@ -5735,6 +5748,7 @@ function RespaldoPanel({ datos, auditoria }) {
     { key: "leads", label: "CRM (contactos)", filas: datos.leads || [] },
     { key: "reclamos", label: "Reclamos", filas: datos.reclamos || [] },
     { key: "facturas", label: "Facturas pendientes", filas: datos.facturas || [] },
+    { key: "caja", label: "Caja", filas: datos.caja || [] },
     { key: "stockEspejos", label: "Stock de espejos", filas: datos.stockEspejos || [] },
     { key: "stockMateriales", label: "Stock de materiales", filas: datos.stockMateriales || [] },
     { key: "liquidaciones", label: "Sueldos", filas: datos.liquidaciones || [] },
@@ -18071,6 +18085,183 @@ function FacturasPendientesPanel({ facturas, onChange }) {
   );
 }
 // ===== FIN FACTURAS PENDIENTES ===============================================
+
+// ===== CAJA (Administración, 29/12/2026) ====================================
+// Pedido de Facundo: «Sí, tabla simple». Fecha, qué, entra o sale y cuánto;
+// cada Enter carga una fila. La app dice cuánto tendría que haber y él anota lo
+// que contó. Es solo la plata en efectivo que hay en la caja: no suma ni resta
+// nada en Ingresos ni en Compras.
+// Una fila es { id, fecha, que, sale, monto, cargado } y un conteo es
+// { id, fecha, conteo: true, contado, cargado }. Desde un conteo se sigue con lo
+// que había de verdad, así una diferencia vieja no se arrastra para siempre.
+const FILAS_DE_CAJA = 40;
+const aCentavos = (n) => Math.round((Number(n) || 0) * 100) / 100;
+function pesosDeCaja(n) {
+  const v = aCentavos(n), c = Number.isInteger(v) ? 0 : 2;
+  return `${v < 0 ? "- " : ""}$ ${Math.abs(v).toLocaleString("es-AR", { minimumFractionDigits: c, maximumFractionDigits: c })}`;
+}
+function cuentaDeCaja(movimientos) {
+  const orden = (movimientos || []).filter((m) => m && m.fecha).map((m, i) => ({ m, i }))
+    .sort((a, b) => a.m.fecha.localeCompare(b.m.fecha) || (Number(a.m.cargado) || 0) - (Number(b.m.cargado) || 0) || b.i - a.i);
+  let queda = 0, conteo = null, desde = 0;
+  const filas = orden.map(({ m }, i) => {
+    const esperado = queda;
+    if (m.conteo) {
+      queda = aCentavos(m.contado); conteo = m; desde = 0;
+      return { ...m, queda, esperado, arranque: i === 0, diferencia: i === 0 ? 0 : aCentavos(queda - esperado) };
+    }
+    queda = aCentavos(queda + (m.sale ? -1 : 1) * (Number(m.monto) || 0)); desde++;
+    return { ...m, queda };
+  });
+  return { filas: filas.reverse(), hay: queda, ultimoConteo: conteo, desdeElConteo: desde };
+}
+function textoDeDiferencia(dif, yaPaso = false) {
+  if (!dif) return "Coincide";
+  return `${dif < 0 ? (yaPaso ? "Faltaban" : "Faltan") : (yaPaso ? "Sobraban" : "Sobran")} ${pesosDeCaja(Math.abs(dif))}`;
+}
+const CAJA_VACIA = { que: "", entra: "", sale: "" };
+function movimientoDeCaja(d, hoy) {
+  const entra = Math.abs(montoEscrito(d.entra)), sale = Math.abs(montoEscrito(d.sale));
+  if (!d.que.trim() || (!entra && !sale)) return null;
+  return { id: uid(), fecha: d.fecha && d.fecha <= hoy ? d.fecha : hoy, que: d.que.trim(), sale: !entra, monto: entra || sale, cargado: Date.now() };
+}
+
+function CajaPanel({ movimientos, onChange, onRegistrar }) {
+  const hoy = isoLocal(hoyLocal());
+  const [nueva, setNueva] = useState(CAJA_VACIA);
+  const [fecha, setFecha] = useState(hoy);
+  const [contado, setContado] = useState("");
+  const [todas, setTodas] = useState(false);
+  const [enQue, setEnQue] = useState(false);
+  const [cambiandoFecha, setCambiandoFecha] = useState(null);
+  const [aviso, setAviso] = useState(null);
+  const casillas = useRef([]);   // 0 qué, 1 entra, 2 sale
+  const casillaContado = useRef(null);
+  const lista = movimientos || [];
+  const { filas, hay, ultimoConteo, desdeElConteo } = useMemo(() => cuentaDeCaja(movimientos), [movimientos]);
+  const repetidos = useMemo(() => motivosRepetidos(lista.map((m) => ({ detalle: m?.que })), 4), [movimientos]);
+  const vacia = filas.length === 0;
+  const conto = contado.trim() !== "" && /\d/.test(contado);
+  const dif = conto ? aCentavos(montoEscrito(contado) - hay) : 0;
+  const irA = (i) => casillas.current[i]?.focus();
+  useEffect(() => { if (!aviso) return; const t = setTimeout(() => setAviso(null), 9000); return () => clearTimeout(t); }, [aviso]);
+
+  if (!onChange) return <div className="dg-page"><div className="dg-empty">Leyendo la caja… Si sigue así, cerrá y volvé a abrir la app.</div></div>;
+
+  function cargar() {
+    const m = movimientoDeCaja({ ...nueva, fecha }, hoy);
+    if (!m) { irA(nueva.que.trim() ? 1 : 0); return; }
+    onChange([m, ...lista]);
+    setNueva(CAJA_VACIA);
+    irA(0);
+  }
+  // Enter pasa de «Qué» a «Entra» y de ahí a «Sale» si no se puso nada; con el
+  // monto puesto, carga la fila y vuelve a «Qué» para la próxima.
+  function alEnter(e, i) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (!nueva.que.trim()) { irA(0); return; }
+    if (montoEscrito(nueva.entra) || montoEscrito(nueva.sale)) cargar(); else irA(i === 1 ? 2 : 1);
+  }
+  const cambiar = (id, patch) => onChange(lista.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  function guardarConteo() {
+    if (!conto) { casillaContado.current?.focus(); return; }
+    const m = { id: uid(), fecha: hoy, conteo: true, contado: Math.abs(montoEscrito(contado)), cargado: Date.now() };
+    onChange([m, ...lista]);
+    if (onRegistrar) onRegistrar("Contó la caja", vacia ? "Arranque de la caja" : dif ? "Con diferencia" : "Coincidió");
+    setAviso({ id: m.id, texto: vacia ? `La caja arranca con ${pesosDeCaja(m.contado)}.` : `Quedó anotado: ${textoDeDiferencia(dif).toLowerCase()}. La caja sigue con ${pesosDeCaja(m.contado)}.` });
+    setContado("");
+  }
+  function borrar(f) {
+    const que = f.conteo ? `el conteo del ${fechaLargaCorta(f.fecha)}` : `«${f.que}» por ${pesosDeCaja(f.monto)}`;
+    if (!window.confirm(`¿Borrás ${que}?\n\nLa cuenta de la caja se vuelve a hacer sin esa fila.`)) return;
+    onChange(lista.filter((x) => x.id !== f.id));
+    if (onRegistrar) onRegistrar("Borró una fila de la caja", f.conteo ? "Un conteo" : f.que);
+  }
+  const celdaFecha = (f) => (cambiandoFecha === f.id && !f.conteo ? (
+    <input type="date" className="dg-fac-celda dg-fac-escribiendo" autoFocus aria-label={`Día de ${f.que}`} defaultValue={f.fecha} max={hoy}
+      onBlur={(e) => { const v = e.target.value; setCambiandoFecha(null); if (v && v <= hoy && v !== f.fecha) cambiar(f.id, { fecha: v }); }}
+      onKeyDown={(e) => { if (e.key === "Enter") e.target.blur(); else if (e.key === "Escape") { e.target.value = f.fecha; e.target.blur(); } }} />
+  ) : f.conteo ? <span className="dg-fac-celda dg-caja-dia">{fechaEntregaCorta(f.fecha)}</span>
+    : <button type="button" className="dg-fac-celda dg-caja-dia" aria-label={`${f.que}: ${fechaLargaCorta(f.fecha)}. Tocá para cambiar el día`} onClick={() => setCambiandoFecha(f.id)}>{fechaEntregaCorta(f.fecha)}</button>);
+  // La celda de plata del lado vacío también se toca: sirve para pasar de «Sale»
+  // a «Entra» una que se cargó del lado equivocado.
+  const celdaPlata = (f, sale) => (
+    <CeldaFactura f={{ nombre: f.que, monto: !!f.sale === sale ? f.monto : 0 }} col={{ campo: "monto", label: sale ? "Sale" : "Entra", pista: "Monto" }}
+      onGuardar={({ monto }) => { if (Math.abs(monto)) cambiar(f.id, { monto: Math.abs(monto), sale }); }} />
+  );
+  const fila = (f) => (f.conteo ? (
+    <div className="dg-fac-fila dg-caja-conteo" role="row" key={f.id}>
+      <span role="cell" className="dg-caja-c-dia">{celdaFecha(f)}</span>
+      <span role="cell" className="dg-caja-c-conteo"><strong>{f.arranque ? "Arranque de la caja" : "Conteo"}</strong>{!f.arranque && <span className={`dg-caja-dif ${f.diferencia ? "dg-caja-dif-mal" : ""}`}>{textoDeDiferencia(f.diferencia, true)}</span>}</span>
+      <span role="cell" className="dg-caja-c-queda">{pesosDeCaja(f.queda)}</span>
+      <span className="dg-fac-borrar" role="cell"><button type="button" className="dg-icon-btn" aria-label={`Borrar el conteo del ${fechaLargaCorta(f.fecha)}`} onClick={() => borrar(f)}><Trash2 size={15} /></button></span>
+    </div>
+  ) : (
+    <div className={`dg-fac-fila ${f.sale ? "dg-caja-sale" : "dg-caja-entra"}`} role="row" key={f.id}>
+      <span role="cell" className="dg-caja-c-dia">{celdaFecha(f)}</span>
+      <span role="cell" className="dg-fac-c dg-caja-c-que"><CeldaFactura f={{ nombre: f.que }} col={{ campo: "nombre", label: "Qué", pista: "Qué fue" }} onGuardar={(p) => cambiar(f.id, { que: p.nombre })} /></span>
+      <span role="cell" className={`dg-fac-c dg-caja-c-entra ${f.sale ? "dg-caja-nada" : ""}`}>{celdaPlata(f, false)}</span>
+      <span role="cell" className={`dg-fac-c dg-caja-c-sale ${f.sale ? "" : "dg-caja-nada"}`}>{celdaPlata(f, true)}</span>
+      <span role="cell" className={`dg-caja-c-queda ${f.queda < 0 ? "dg-caja-negativo" : ""}`}><small>Queda</small> {pesosDeCaja(f.queda)}</span>
+      <span className="dg-fac-borrar" role="cell"><button type="button" className="dg-icon-btn" aria-label={`Borrar ${f.que}`} onClick={() => borrar(f)}><Trash2 size={15} /></button></span>
+    </div>
+  ));
+  const casilla = (i, campo, label, pista) => (
+    <input ref={(el) => { casillas.current[i] = el; }} className={`dg-fac-celda ${i ? "dg-fac-monto" : "dg-fac-nombre"}`} aria-label={label} placeholder={pista} autoComplete="off"
+      inputMode={i ? "decimal" : undefined} enterKeyHint={i ? "done" : "next"} value={nueva[campo]}
+      onChange={(e) => { const v = e.target.value; setNueva((n) => ({ ...n, ...(i && v.trim() ? { entra: "", sale: "" } : {}), [campo]: v })); }}
+      onKeyDown={(e) => alEnter(e, i)} onFocus={() => setEnQue(i === 0)} onBlur={() => setEnQue(false)} />
+  );
+  const diasSinContar = ultimoConteo ? diasEntreDias(ultimoConteo.fecha, hoy) : null;
+  const ultimaVez = ultimoConteo && (diasSinContar === 0 ? "Se contó hoy" : diasSinContar === 1 ? "Se contó ayer" : `Se contó hace ${diasSinContar} días`);
+
+  return (
+    <div className="dg-page dg-fac dg-caja">
+      <div className="dg-caja-arriba">
+        <div className="dg-caja-hay">
+          <span>Tendría que haber</span>
+          <strong className={hay < 0 ? "dg-caja-negativo" : ""}>{vacia ? "—" : pesosDeCaja(hay)}</strong>
+          <small>{vacia ? "Contala una vez para arrancar" : hay < 0 ? "Falta anotar algo que entró" : ultimaVez ? `${ultimaVez}${desdeElConteo ? ` · ${desdeElConteo} ${desdeElConteo === 1 ? "movimiento" : "movimientos"} desde entonces` : ""}` : "Todavía no se contó"}</small>
+        </div>
+        <div className={`dg-caja-contar ${conto && !vacia ? (dif ? "dg-caja-contar-mal" : "dg-caja-contar-bien") : ""}`}>
+          <label htmlFor="dg-caja-contado">{vacia ? "¿Con cuánto arranca?" : "Hay contado"}</label>
+          <div className="dg-caja-contar-linea">
+            <input id="dg-caja-contado" ref={casillaContado} inputMode="decimal" autoComplete="off" placeholder="$" value={contado} onChange={(e) => setContado(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); guardarConteo(); } }} />
+            <button type="button" className="dg-btn-primary" disabled={!conto} onClick={guardarConteo}>Guardar</button>
+          </div>
+          <small aria-live="polite">{vacia ? "Es la plata que hay ahora" : !conto ? "Contá la plata y poné el total" : dif ? <><b>{textoDeDiferencia(dif)}.</b> Si te olvidaste de algo, anotalo antes de guardar.</> : <b>Coincide.</b>}</small>
+        </div>
+      </div>
+      {aviso && lista.some((x) => x.id === aviso.id) && (
+        <div className="dg-fac-aviso dg-caja-aviso" role="status">
+          <span>{aviso.texto}</span>
+          <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => { onChange(lista.filter((x) => x.id !== aviso.id)); setAviso(null); }}><RotateCcw size={13} /> Deshacer</button>
+        </div>
+      )}
+      <div className="dg-fac-tabla" role="table" aria-label="Movimientos de la caja">
+        <div className="dg-fac-fila dg-fac-tit" role="row">
+          <span role="columnheader">Día</span><span role="columnheader">Qué</span><span role="columnheader" className="dg-fac-tit-monto dg-caja-tit-entra">Entra</span><span role="columnheader" className="dg-fac-tit-monto dg-caja-tit-sale">Sale</span><span role="columnheader" className="dg-fac-tit-monto">Queda</span><span />
+        </div>
+        <div className="dg-fac-fila dg-fac-nueva" role="row">
+          <span role="cell" className="dg-caja-c-dia"><input type="date" className={`dg-fac-celda ${fecha !== hoy ? "dg-caja-otro-dia" : ""}`} aria-label="Día" value={fecha} max={hoy} onChange={(e) => setFecha(e.target.value && e.target.value <= hoy ? e.target.value : hoy)} /></span>
+          <span role="cell" className="dg-fac-c dg-caja-c-que">{casilla(0, "que", "Qué fue", "Qué fue")}</span>
+          <span role="cell" className="dg-fac-c dg-caja-c-entra">{casilla(1, "entra", "Cuánto entra", "Entra $")}</span>
+          <span role="cell" className="dg-fac-c dg-caja-c-sale">{casilla(2, "sale", "Cuánto sale", "Sale $")}</span>
+          <span className="dg-fac-cargar" role="cell"><button type="button" className="dg-btn-primary dg-mini-btn" disabled={!movimientoDeCaja({ ...nueva, fecha }, hoy)} onClick={cargar}>Cargar</button></span>
+        </div>
+        {enQue && !nueva.que && repetidos.length > 0 && (
+          <div className="dg-fac-motivos dg-caja-motivos">
+            {repetidos.map((m) => <button type="button" key={m} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => { setNueva((n) => ({ ...n, que: m })); irA(1); }}>{m}</button>)}
+          </div>
+        )}
+        {(todas ? filas : filas.slice(0, FILAS_DE_CAJA)).map(fila)}
+      </div>
+      {!todas && filas.length > FILAS_DE_CAJA && <button type="button" className="dg-fac-mas" onClick={() => setTodas(true)}>Ver las {filas.length - FILAS_DE_CAJA} anteriores</button>}
+    </div>
+  );
+}
+// ===== FIN CAJA ==============================================================
 
 // ===== RECLAMOS COMO PEDIDOS (20/11/2026) =====================================
 // Facundo: «quiero que cada reclamo funcione como un pedido». Se carga con su
@@ -30522,7 +30713,7 @@ function SectorPage({
   pedidos, onChangePedidos, vendedores, onChangeVendedores, incomes, onChangeIncomes,
   purchases, onChangePurchases, quoteConfig, onChangeQuoteConfig, quotes, onChangeQuotes,
   leads, onChangeLeads, onCreateIncome, sectors, recursos, onChangeRecursos,
-  facturas, onChangeFacturas, enviosLogistica, onChangeEnviosLogistica, entregasFallidas = [], onChangeEntregasFallidas = null, reclamos, onChangeReclamos, stockEspejos, onChangeStockEspejos,
+  facturas, onChangeFacturas, caja = [], onChangeCaja = null, enviosLogistica, onChangeEnviosLogistica, entregasFallidas = [], onChangeEntregasFallidas = null, reclamos, onChangeReclamos, stockEspejos, onChangeStockEspejos,
   stockMateriales, onChangeStockMateriales, stockTaller, onChangeStockTaller,
   empleadosSueldo, onChangeEmpleadosSueldo, liquidaciones, onChangeLiquidaciones, onCreatePurchase,
   admins, onChangeAdmins, auditoria, onRegistrar, kommoSubdominio, driveFacturasUrl, editorListas = "", linkResena = "",
@@ -30771,6 +30962,11 @@ function SectorPage({
       {subpage === "envios" && sector.id === "logistica" && (
         canSeePedidos ? <EnviosLogisticaPanel pedidos={pedidos} onChange={onChangePedidos} canEdit={canEditLogistica} extra={enviosLogistica} onChangeExtra={onChangeEnviosLogistica} session={session} onCreateIncome={onCreateIncome} onRegistrar={onRegistrar} ordenSalidas={ordenSalidas} fallidas={entregasFallidas} onChangeFallidas={onChangeEntregasFallidas} />
           : <LockedPage label="Envíos confirmados" onLogin={onRequestLogin} />
+      )}
+
+      {subpage === "caja" && (
+        isAdmin ? <CajaPanel movimientos={caja} onChange={onChangeCaja} onRegistrar={onRegistrar} />
+          : <LockedPage label="Caja" onLogin={onRequestLogin} />
       )}
 
       {subpage === "facturas" && (
@@ -33942,6 +34138,76 @@ function Style() {
         .dg-ret-tel { display:none; }
         .dg-ret-plata { align-self:center; }
         .dg-ret-buscar .dg-pedido-search { flex:1 1 100%; }
+      }
+      .dg-caja-arriba { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; margin-bottom:14px; }
+      .dg-caja-hay, .dg-caja-contar { padding:13px 16px; border:1px solid rgba(var(--dg-accent-rgb),.42); border-radius:var(--dg-r-tarjeta); background:linear-gradient(rgba(var(--dg-accent-rgb),.12),rgba(var(--dg-accent-rgb),.12)), var(--dg-surface); font-family:'Jost',sans-serif; color:var(--dg-text); }
+      .dg-caja-hay { display:flex; flex-direction:column; justify-content:center; }
+      .dg-caja-hay > span, .dg-caja-contar label { display:block; font-size:15px; font-weight:600; color:var(--dg-text); }
+      .dg-caja-hay strong { font-size:34px; line-height:1.2; font-weight:700; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+      .dg-caja-hay small, .dg-caja-contar small { display:block; font-size:14px; line-height:1.35; color:var(--dg-text-dim); }
+      .dg-caja .dg-caja-negativo { color:var(--dg-danger); }
+      .dg-caja-contar { border-color:rgba(var(--dg-line-rgb),.28); background:var(--dg-surface); }
+      .dg-caja-contar-bien { border-color:var(--dg-success); background:linear-gradient(rgba(var(--dg-success-rgb),.13),rgba(var(--dg-success-rgb),.13)), var(--dg-surface); }
+      .dg-caja-contar-mal { border-color:var(--dg-warning); background:linear-gradient(rgba(var(--dg-warning-rgb),.13),rgba(var(--dg-warning-rgb),.13)), var(--dg-surface); }
+      .dg-caja-contar small b { color:var(--dg-text); font-weight:700; }
+      .dg-caja-contar-linea { display:flex; gap:8px; margin:5px 0 6px; }
+      .dg-caja-contar-linea input { flex:1 1 0; min-width:0; min-height:44px; padding:6px 12px; border:1px solid rgba(var(--dg-line-rgb),.36); border-radius:var(--dg-r-control); background:var(--dg-bg); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
+      .dg-caja-contar-linea input:focus { outline:2px solid var(--dg-accent); outline-offset:-1px; }
+      .dg-caja-contar-linea .dg-btn-primary { min-height:44px; padding:0 18px; }
+      .dg-caja-aviso { margin:0 0 14px; }
+      .dg-caja .dg-fac-fila { grid-template-columns:118px minmax(0,1fr) 138px 138px 142px 46px; }
+      .dg-caja .dg-fac-tit > span:first-child { justify-content:flex-start; padding:9px 12px; }
+      .dg-caja-tit-entra { color:var(--dg-success); } .dg-caja-tit-sale { color:var(--dg-danger); }
+      .dg-caja .dg-fac-tit .dg-caja-tit-entra { color:var(--dg-success); } .dg-caja .dg-fac-tit .dg-caja-tit-sale { color:var(--dg-danger); }
+      .dg-caja .dg-caja-dia { white-space:nowrap; }
+      .dg-caja span.dg-caja-dia { display:flex; align-items:center; }
+      .dg-caja .dg-caja-c-dia input.dg-fac-celda { padding:6px 4px 6px 8px; font-size:14px; }
+      .dg-caja .dg-caja-otro-dia { color:var(--dg-accent); font-weight:700; }
+      .dg-caja-entra .dg-caja-c-entra .dg-fac-monto { color:var(--dg-success); }
+      .dg-caja-sale .dg-caja-c-sale .dg-fac-monto { color:var(--dg-danger); }
+      .dg-caja .dg-caja-nada .dg-fac-vacia { color:transparent; }
+      .dg-caja .dg-caja-nada .dg-fac-vacia:hover, .dg-caja .dg-caja-nada .dg-fac-vacia:focus { color:var(--dg-text-dim); }
+      .dg-caja .dg-fac-fila > .dg-caja-c-queda { justify-content:flex-end; padding:0 12px; font-family:'Jost',sans-serif; font-size:15px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--dg-text); }
+      .dg-caja .dg-fac-fila > .dg-caja-c-queda.dg-caja-negativo { color:var(--dg-danger); }
+      .dg-caja-c-queda small { display:none; }
+      .dg-caja .dg-fac-fila > .dg-fac-cargar { grid-column:5 / -1; }
+      .dg-caja-motivos { justify-content:flex-start; padding-left:128px; }
+      .dg-caja .dg-caja-conteo { background:rgba(var(--dg-accent-rgb),.12); }
+      .dg-caja .dg-fac-fila > .dg-caja-c-conteo { grid-column:2 / 5; gap:10px; padding:6px 12px; font-family:'Jost',sans-serif; font-size:15px; color:var(--dg-text); }
+      .dg-caja-c-conteo strong { font-weight:700; }
+      .dg-caja-dif { white-space:nowrap; padding:2px 10px; border-radius:var(--dg-r-detalle); background:rgba(var(--dg-success-rgb),.2); color:var(--dg-text); font-size:14px; font-weight:600; }
+      .dg-caja-dif-mal { background:rgba(var(--dg-warning-rgb),.26); }
+      @media (max-width:900px) { .dg-caja .dg-fac-fila { grid-template-columns:104px minmax(0,1fr) 108px 108px 112px 38px; } .dg-caja-motivos { padding-left:10px; } }
+      @media (max-width:640px) {
+        .dg-caja-arriba { grid-template-columns:minmax(0,1fr); gap:9px; margin-bottom:10px; }
+        .dg-caja-hay, .dg-caja-contar { padding:10px 14px; }
+        .dg-caja-hay strong { font-size:30px; }
+        .dg-caja .dg-fac-fila { grid-template-columns:58px minmax(0,1fr) auto 36px; padding:6px 2px 6px 8px; }
+        .dg-caja .dg-fac-tit { display:none; }
+        .dg-caja .dg-fac-fila > .dg-caja-c-dia { grid-column:1; grid-row:1 / 3; }
+        .dg-caja .dg-fac-fila > .dg-caja-c-que { grid-column:2; grid-row:1 / 3; }
+        .dg-caja .dg-fac-fila > .dg-caja-c-entra, .dg-caja .dg-fac-fila > .dg-caja-c-sale { grid-column:3; grid-row:1; }
+        .dg-caja .dg-fac-fila > .dg-caja-nada { display:none; }
+        .dg-caja .dg-fac-fila > .dg-caja-c-queda { grid-column:3; grid-row:2; padding:0 8px; font-size:13px; font-weight:500; color:var(--dg-text-dim); }
+        .dg-caja-c-queda small { display:inline; margin-right:4px; font-size:13px; }
+        .dg-caja .dg-fac-fila > .dg-fac-borrar { grid-column:4; grid-row:1 / 3; }
+        .dg-caja .dg-caja-dia { padding:1px 0; font-size:14px; color:var(--dg-text-dim); text-align:left; }
+        .dg-caja .dg-caja-c-dia input.dg-fac-escribiendo { width:150px; z-index:2; }
+        .dg-caja .dg-fac-fila > .dg-caja-c-conteo { grid-column:2; grid-row:1 / 3; flex-wrap:wrap; gap:3px 8px; padding:2px 8px; }
+        .dg-caja .dg-caja-conteo > .dg-caja-c-queda { grid-row:1 / 3; font-size:16px; font-weight:700; color:var(--dg-text); }
+        .dg-caja .dg-fac-nueva { grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:7px; padding:10px; }
+        .dg-caja .dg-fac-nueva > .dg-caja-c-que { grid-column:1 / 3; grid-row:1; }
+        .dg-caja .dg-fac-nueva > .dg-caja-c-entra { grid-column:1; grid-row:2; } .dg-caja .dg-fac-nueva > .dg-caja-c-sale { grid-column:2; grid-row:2; }
+        .dg-caja .dg-fac-nueva > .dg-caja-c-dia { grid-column:1; grid-row:3; } .dg-caja .dg-fac-nueva > .dg-fac-cargar { grid-column:2; grid-row:3; padding:0; }
+        .dg-caja .dg-fac-nueva .dg-caja-c-dia input.dg-fac-celda { padding:6px 8px; }
+        .dg-caja-entra .dg-caja-c-entra button.dg-fac-monto::before { content:"+ "; }
+        .dg-caja-sale .dg-caja-c-sale button.dg-fac-monto::before { content:"− "; }
+      }
+      @media (max-width:370px) {
+        .dg-caja .dg-fac-fila:not(.dg-fac-nueva) { grid-template-columns:42px minmax(0,1fr) auto 32px; padding-left:6px; }
+        .dg-caja .dg-caja-c-queda small { display:none; }
+        .dg-caja .dg-caja-dia { white-space:normal; }
+        .dg-caja .dg-fac-fila:not(.dg-fac-nueva) .dg-fac-nombre { padding-left:4px; padding-right:4px; font-size:15px; }
       }
       .dg-hist-tabs { display:inline-flex; gap:4px; }
       .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
