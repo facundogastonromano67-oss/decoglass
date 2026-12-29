@@ -146,7 +146,6 @@ function RoomScene({ sector }) {
     </div>
   );
 }
-const CHART_PALETTE = ["var(--dg-accent)", "var(--dg-warning)", "var(--dg-danger)", "var(--dg-success)", "var(--dg-estado-bisel)", "var(--dg-estado-grabado)"];
 
 const DEFAULT_SECTORS = [
   { id: "ventas",         name: "Ventas",                   icon: "ShoppingCart", tipo: "oficina",  encargado: "", clave: null, operarios: [], tasks: [] },
@@ -2334,6 +2333,7 @@ function App() {
   const [leads, setLeads] = useState(null);
   const [vendedores, setVendedores] = useState(null);
   const [abrirML, setAbrirML] = useState(0);
+  const [abrirPague, setAbrirPague] = useState(0);
   // Todos los botones de WhatsApp de la app (links wa.me): en la compu van
   // directo a WhatsApp Web (ver abrirWhatsApp).
   useEffect(() => {
@@ -2607,6 +2607,11 @@ function App() {
     }
     if (params.get("consultas") === "1") {
       setVistaConsultas(true); setActiveSectorId(null); setVistaPanel(false); setVistaPendientes(false);
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+    // El recordatorio de anotar los pagos abre «Pagué algo» (api/recordar-pagos.js).
+    if (params.get("pague") === "1") {
+      setAbrirPague(Date.now());
       window.history.replaceState({}, "", window.location.pathname);
     }
     // El aviso de Mercado Libre (y la vuelta de conectar la cuenta) abre su pestaña.
@@ -3576,7 +3581,8 @@ function App() {
   // Van en fila: dos entregas seguidas no se pisan entre sí. (28/10/2026)
   incomesRef.current = incomes;
   function createIncomeFromPedido(entry) {
-    const arr = Array.isArray(entry) ? entry : [entry];
+    const ahora = Date.now();
+    const arr = (Array.isArray(entry) ? entry : [entry]).map((i) => (i.senaDe ? { ...i, cargado: ahora } : i));
     if (!arr.length) return;
     colaIngresosRef.current = colaIngresosRef.current.then(async () => {
       let base = incomesRef.current || [];
@@ -3639,6 +3645,11 @@ function App() {
       setVistaPanel(false); setVistaPendientes(false); setVistaConsultas(false);
     }
   }, [session?.nombre, session?.role]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!abrirPague || session?.role !== "admin") return;
+    setActiveSectorId("administracion");
+    setVistaPanel(false); setVistaPendientes(false); setVistaConsultas(false);
+  }, [abrirPague, session?.role]);
   useEffect(() => {
     if (!abrirML || !puedeVerML(session)) return;
     setActiveSectorId(session.sectorId === "postventa" ? "postventa" : "ventas");
@@ -3815,7 +3826,7 @@ function App() {
             onRequestLogin={() => setLoginOpen(true)}
             onBack={() => setActiveSectorId(null)}
             pedidos={pedidos} onChangePedidos={persistPedidosAnotado} onRegistrar={registrarActividad}
-            ml={ml} abrirML={abrirML} onMLAbierto={() => setAbrirML(0)}
+            ml={ml} abrirML={abrirML} onMLAbierto={() => setAbrirML(0)} abrirPague={abrirPague} onPagueAbierto={() => setAbrirPague(0)}
             vendedores={vendedores} onChangeVendedores={persistVendedores}
             incomes={incomes} onChangeIncomes={persistIncomes}
             purchases={purchases} onChangePurchases={persistPurchases}
@@ -6584,7 +6595,32 @@ function valoresDeSueldo(emp) {
   return `${money(emp.valorHora)} la hora${nnum(emp.comisionPct) > 0 ? `, ${emp.comisionPct}% de comisión` : ""}`;
 }
 
-function SueldosPanel({ empleados, onChangeEmpleados, liquidaciones, onChangeLiquidaciones, pedidos, onRegistrar, onIrAComisiones }) {
+// Marcar un sueldo como pagado lo anota solo en Compras (Facundo, 29/12/2026: «sí,
+// que se marque como compra»). La comisión no va: Comisiones ya la anota cuando
+// la liquida. El gasto guarda qué pagos lo forman, así al sacar la marca de uno se
+// descuenta justo ese; no es un «gasto fijo», porque el Resumen ya suma los sueldos.
+const refDelPago = (empId, periodo, clave) => `${empId}|${periodo}|${clave}`;
+function compraDelSueldo(emp, partes, periodo, fecha) {
+  const pagosDeSueldo = partes.map((p) => ({ ref: refDelPago(emp.id, periodo, p.clave), monto: Math.round((p.pago ? p.falta : p.monto) * 100) / 100 }));
+  const monto = Math.round(pagosDeSueldo.reduce((t, p) => t + p.monto, 0) * 100) / 100;
+  if (monto <= 0) return null;
+  return {
+    id: uid(), concepto: `${partes.every((p) => p.pago) ? "Diferencia de sueldo" : "Sueldo"} ${emp.nombre} — ${listaDePagos(partes)} de ${nombreMesLargo(periodo).toLowerCase().replace(/ \d+$/, "")}`,
+    monto, fecha, estado: "pagado", tipo: "sueldos", proveedor: emp.nombre, proveedorId: "", sectorId: emp.sector === "Taller" ? "fabrica" : "ventas",
+    conIva: false, gastoFijo: false, origen: "sueldo", pagosDeSueldo,
+  };
+}
+function comprasSinEsosPagos(compras, refs) {
+  return (compras || []).flatMap((c) => {
+    const saca = (c?.pagosDeSueldo || []).filter((p) => refs.includes(p.ref));
+    if (!saca.length) return [c];
+    const quedan = c.pagosDeSueldo.filter((p) => !refs.includes(p.ref));
+    const monto = Math.round((Number(c.monto || 0) - saca.reduce((t, p) => t + p.monto, 0)) * 100) / 100;
+    return quedan.length && monto > 0 ? [{ ...c, monto, pagosDeSueldo: quedan }] : [];
+  });
+}
+
+function SueldosPanel({ empleados, onChangeEmpleados, liquidaciones, onChangeLiquidaciones, pedidos, compras, onChangeCompras, onRegistrar, onIrAComisiones }) {
   const hoy = isoLocal(new Date());
   const esteMes = hoy.slice(0, 7);
   const [periodo, setPeriodo] = useState(esteMes);
@@ -6615,6 +6651,13 @@ function SueldosPanel({ empleados, onChangeEmpleados, liquidaciones, onChangeLiq
     ultimas.current = next;
     onChangeLiquidaciones(next);
   }
+  const ultimasCompras = useRef(compras);
+  ultimasCompras.current = compras;
+  function cambiarCompras(cambio) {
+    if (!onChangeCompras) return;
+    ultimasCompras.current = cambio(ultimasCompras.current || []);
+    onChangeCompras(ultimasCompras.current);
+  }
   function cargar(empId, numero, campo, valor) {
     cambiarFila(empId, (f) => ({ ...f, semanas: { ...f.semanas, [numero]: { ...celdaVacia(), ...f.semanas?.[numero], [campo]: valor } } }));
   }
@@ -6622,10 +6665,15 @@ function SueldosPanel({ empleados, onChangeEmpleados, liquidaciones, onChangeLiq
     if (partes.length > 1 && !window.confirm(`¿Marcar todo esto como pagado?\n\n${emp.nombre}: ${listaDePagos(partes)}. Son ${money(partes.reduce((t, p) => t + p.falta, 0))}.`)) return;
     const marcas = Object.fromEntries(partes.map((p) => [p.clave, { fecha: hoy, monto: Math.round(p.monto * 100) / 100, con: p.con }]));
     cambiarFila(emp.id, (f) => ({ ...f, pagos: { ...f.pagos, ...marcas } }));
+    const compra = compraDelSueldo(emp, partes, periodo, hoy);
+    if (compra) cambiarCompras((lista) => [compra, ...lista]);
     if (onRegistrar) onRegistrar("Marcó un sueldo como pagado", `${emp.nombre} — ${partes.every(esHoraExtra) ? "Horas extra" : nombreDelPago(partes)} de ${nombreMesLargo(periodo).toLowerCase()}`);
   }
   function sacarPago(emp, partes) {
-    if (!window.confirm(`¿Sacar la marca de pagado?\n\nVuelve a quedar sin pagar lo de ${emp.nombre}: ${listaDePagos(partes)} de ${mesTxt}.`)) return;
+    const refs = partes.map((p) => refDelPago(emp.id, periodo, p.clave));
+    const enCompras = (compras || []).some((c) => (c.pagosDeSueldo || []).some((p) => refs.includes(p.ref)));
+    if (!window.confirm(`¿Sacar la marca de pagado?\n\nVuelve a quedar sin pagar lo de ${emp.nombre}: ${listaDePagos(partes)} de ${mesTxt}.${enCompras ? " También se saca de Compras." : ""}`)) return;
+    if (enCompras) cambiarCompras((lista) => comprasSinEsosPagos(lista, refs));
     cambiarFila(emp.id, (f) => { const pagos = { ...f.pagos }; partes.forEach((p) => delete pagos[p.clave]); return { ...f, pagos }; });
     if (onRegistrar) onRegistrar("Sacó la marca de un sueldo pagado", `${emp.nombre} — ${listaDePagos(partes)} de ${nombreMesLargo(periodo).toLowerCase()}`);
   }
@@ -6859,6 +6907,8 @@ function SueldosPanel({ empleados, onChangeEmpleados, liquidaciones, onChangeLiq
       {grupo("Local", local, 1)}
       {grupo("Taller", taller, taller.some((e) => estadoDeExtras(resumenes[e.id].partes, hoy).estado !== "nada") ? 3 : 2)}
 
+      {conPagos && empleados.length > 0 && <p className="dg-solas dg-solas-abajo">Lo que marcás como pagado queda anotado solo en Compras.</p>}
+
       {(verEmpleados || editingEmp) && (
         <div className="dg-overlay" onClick={cerrarEditorEmpleados}>
           <div className="dg-modal dg-modal-empleados" onClick={(e) => e.stopPropagation()}>
@@ -6993,7 +7043,7 @@ function ProveedoresPanel({ proveedores, purchases, onChange }) {
       </div>
 
       {(proveedores || []).length === 0 && <div className="dg-empty">Todavía no cargaste ningún proveedor.</div>}
-      <div className="dg-task-list">
+      <div className="dg-task-list dg-fin-lista">
         {(proveedores || []).map((p) => (
           <div className="dg-task dg-pago-row" key={p.id}>
             <div className="dg-pago-info">
@@ -7067,7 +7117,7 @@ function GastosFijosPanel({ plantillas, onChangePlantillas, proveedores, purchas
       </div>
 
       {(plantillas || []).length === 0 && <div className="dg-empty">Todavía no armaste ninguna plantilla de gasto fijo (alquiler, servicios, etc.).</div>}
-      <div className="dg-task-list">
+      <div className="dg-task-list dg-fin-lista">
         {(plantillas || []).map((pl) => {
           const cargado = yaCargadoEsteMes(pl.id);
           return (
@@ -7111,7 +7161,30 @@ function GastosFijosPanel({ plantillas, onChangePlantillas, proveedores, purchas
   );
 }
 
-function FinanzasPanel({ pagosPorCompletar = [], onCambiarPagosPorCompletar = null, incomes, purchases, sectors, onChangeIncomes, onChangePurchases, proveedores, onChangeProveedores, gastosFijosPlantillas, onChangeGastosFijosPlantillas, empleadosSueldo, liquidaciones, pedidos, driveFacturasUrl, deudas, onChangeDeudas, notasAnotador, onChangeNotasAnotador, session, onRegistrar }) {
+// Las ocho pestañas de Finanzas (29/12/2026: «Dejalas, dales color»), en el
+// orden en que se usa la plata: lo que hay que pagar, lo que ya se gastó y lo
+// que entró. Cada una tiene su color y ese color sigue adentro, en los títulos
+// y en las tablas. En el celular entran las ocho juntas y queda solo `palabra`.
+const PESTANAS_FINANZAS = [
+  { id: "resumen", tono: "azul", Icono: Wallet, palabra: "Resumen" },
+  { id: "vencimientos", tono: "naranja", Icono: CalendarClock, palabra: "Agenda", despues: " de pagos" },
+  { id: "deudas-tabla", tono: "violeta", Icono: Landmark, antes: "Tabla de ", palabra: "deudas" },
+  { id: "fijos", tono: "amarillo", Icono: CalendarDays, antes: "Gastos ", palabra: "fijos" },
+  { id: "compras", tono: "rojo", Icono: TrendingDown, palabra: "Compras" },
+  { id: "gastos", tono: "indigo", Icono: Receipt, palabra: "Gastos", despues: " del mes" },
+  { id: "proveedores", tono: "fucsia", Icono: Truck, palabra: "Proveedores" },
+  { id: "ingresos", tono: "verde", Icono: TrendingUp, palabra: "Ingresos" },
+];
+
+// Para la torta: los cinco más grandes con su color y todo lo demás junto.
+function porcionesDeTorta(partes) {
+  const orden = (partes || []).filter((p) => Number(p.value) > 0).sort((a, b) => b.value - a.value);
+  if (orden.length <= 6) return orden.map((p, i) => ({ ...p, color: i < 5 ? `var(--torta-${i + 1})` : "var(--torta-resto)" }));
+  const resto = orden.slice(5).reduce((a, p) => a + Number(p.value), 0);
+  return [...orden.slice(0, 5).map((p, i) => ({ ...p, color: `var(--torta-${i + 1})` })), { name: "El resto", value: resto, color: "var(--torta-resto)" }];
+}
+
+function FinanzasPanel({ abrirPague = 0, onPagueAbierto, pagosPorCompletar = [], onCambiarPagosPorCompletar = null, incomes, purchases, sectors, onChangeIncomes, onChangePurchases, proveedores, onChangeProveedores, gastosFijosPlantillas, onChangeGastosFijosPlantillas, empleadosSueldo, liquidaciones, pedidos, driveFacturasUrl, deudas, onChangeDeudas, notasAnotador, onChangeNotasAnotador, session, onRegistrar }) {
   const [tab, setTab] = useState("resumen");
   const hoyFin = isoLocal(hoyLocal());
   const deudasPendientes = (deudas || []).filter((d) => deudaActiva(d) && tipoDeuda(d) !== "flexible")
@@ -7130,21 +7203,23 @@ function FinanzasPanel({ pagosPorCompletar = [], onCambiarPagosPorCompletar = nu
   const iva = ivaAPagarEnMes(mesActual, incomes, purchases);
 
   return (
-    <div className="dg-page">
-      <div className="dg-quickviews" style={{ marginBottom: 16 }}>
-        <button className={`dg-quickview-btn ${tab === "resumen" ? "dg-quickview-on" : ""}`} onClick={() => setTab("resumen")}><Wallet size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Resumen{porCompletar > 0 && <span className="dg-venc-tab-badge">{porCompletar}</span>}</button>
-        <button className={`dg-quickview-btn ${tab === "vencimientos" ? "dg-quickview-on" : ""}`} onClick={() => setTab("vencimientos")}><CalendarClock size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Agenda de pagos{vencidasFin.length > 0 && <span className="dg-venc-tab-badge">{vencidasFin.length}</span>}</button>
-        <button className={`dg-quickview-btn ${tab === "deudas-tabla" ? "dg-quickview-on" : ""}`} onClick={() => setTab("deudas-tabla")}><Landmark size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Tabla de deudas</button>
-        <button className={`dg-quickview-btn ${tab === "gastos" ? "dg-quickview-on" : ""}`} onClick={() => setTab("gastos")}><Receipt size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Gastos del mes</button>
-        <button className={`dg-quickview-btn ${tab === "ingresos" ? "dg-quickview-on" : ""}`} onClick={() => setTab("ingresos")}><TrendingUp size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Ingresos</button>
-        <button className={`dg-quickview-btn ${tab === "compras" ? "dg-quickview-on" : ""}`} onClick={() => setTab("compras")}><TrendingDown size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Compras</button>
-        <button className={`dg-quickview-btn ${tab === "proveedores" ? "dg-quickview-on" : ""}`} onClick={() => setTab("proveedores")}><Truck size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Proveedores</button>
-        <button className={`dg-quickview-btn ${tab === "fijos" ? "dg-quickview-on" : ""}`} onClick={() => setTab("fijos")}><CalendarDays size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Gastos fijos</button>
+    <div className={`dg-page dg-fin dg-tf-${(PESTANAS_FINANZAS.find((p) => p.id === tab) || PESTANAS_FINANZAS[0]).tono}`}>
+      <div className="dg-fin-tabs">
+        {PESTANAS_FINANZAS.map(({ id, tono, Icono, antes, palabra, despues }) => {
+          const aviso = id === "resumen" ? porCompletar : id === "vencimientos" ? vencidasFin.length : 0;
+          return (
+            <button key={id} type="button" aria-pressed={tab === id} className={`dg-fin-tab dg-tf-${tono} ${tab === id ? "dg-fin-tab-on" : ""}`} onClick={() => setTab(id)}>
+              <Icono size={16} />
+              <span className="dg-fin-tab-txt">{antes && <i>{antes}</i>}<b>{palabra}</b>{despues && <i>{despues}</i>}</span>
+              {aviso > 0 && <span className="dg-venc-tab-badge">{aviso}</span>}
+            </button>
+          );
+        })}
       </div>
 
       {tab === "resumen" && (
         <div className="dg-fin-resumen">
-          <PagueAlgo avisos={pagosPorCompletar} onCambiar={onCambiarPagosPorCompletar} purchases={purchases} onChangePurchases={onChangePurchases} deudas={deudas} onChangeDeudas={onChangeDeudas}
+          <PagueAlgo abrirYa={abrirPague} onAbierto={onPagueAbierto} avisos={pagosPorCompletar} onCambiar={onCambiarPagosPorCompletar} purchases={purchases} onChangePurchases={onChangePurchases} deudas={deudas} onChangeDeudas={onChangeDeudas}
             plantillas={gastosFijosPlantillas} driveUrl={driveFacturasUrl} session={session} onRegistrar={onRegistrar} />
           <AnotadorVoz
             session={session} onRegistrar={onRegistrar}
@@ -7170,17 +7245,17 @@ function FinanzasPanel({ pagosPorCompletar = [], onCambiarPagosPorCompletar = nu
             </div>
           )}
 
-          <div className="dg-panel-grid">
-            <div className="dg-panel-card">
+          <div className="dg-panel-grid dg-fin-tres">
+            <div className="dg-panel-card dg-tono dg-tono-verde">
               <div className="dg-panel-card-label">Facturación de {labelMes(mesActual)}</div>
               <div className="dg-panel-card-valor">{money(facturacionMes)}</div>
             </div>
-            <div className="dg-panel-card">
+            <div className="dg-panel-card dg-tono dg-tono-rojo">
               <div className="dg-panel-card-label">Gastos fijos de {labelMes(mesActual)}</div>
               <div className="dg-panel-card-valor" style={{ color: "var(--dg-danger)" }}>{money(gastosFijosTotalMes)}</div>
               <div className="dg-panel-card-variacion">Sueldos {money(sueldosMes)} + fijos {money(gastosFijosCargados + gastosFijosPendientesEstimado)}</div>
             </div>
-            <div className="dg-panel-card">
+            <div className="dg-panel-card dg-tono dg-tono-ambar">
               <div className="dg-panel-card-label">IVA a pagar este mes</div>
               <div className="dg-panel-card-valor" style={{ color: "var(--dg-warning)" }}>{money(iva.aPagar)}</div>
               <div className="dg-panel-card-variacion">{money(iva.debito)} de {labelMes(iva.mesDeVentaOrigen)} − {money(iva.credito)} de compras</div>
@@ -7666,7 +7741,7 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
   const totalPendiente = entries.filter((e) => e.estado === "pendiente").reduce((a, e) => a + Number(e.monto || 0), 0);
   const totalConfirmado = entries.filter((e) => e.estado === "pagado").reduce((a, e) => a + Number(e.monto || 0), 0);
   const chartData = monthlyTotals(entries);
-  const breakdown = breakdownBy(entries, typeField, TYPES);
+  const porciones = porcionesDeTorta(breakdownBy(entries, typeField, TYPES));
 
   const cuentaTotals = isIncome ? Object.keys(CUENTA_INGRESO).map((k) => ({
     key: k, label: CUENTA_INGRESO[k], total: entries.filter((e) => (e.cuenta || "ingresos_bancarios") === k).reduce((a, e) => a + Number(e.monto || 0), 0),
@@ -7715,14 +7790,14 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
   return (
     <div className="dg-page">
       <div className="dg-totales">
-        <div className="dg-total-card" style={{ "--c": "var(--dg-danger)" }}><span>Pendiente</span><strong>{money(totalPendiente)}</strong></div>
-        <div className="dg-total-card" style={{ "--c": "var(--dg-success)" }}><span>{isIncome ? "Cobrado" : "Pagado"}</span><strong>{money(totalConfirmado)}</strong></div>
+        <div className="dg-total-card" style={{ "--c": "var(--dg-danger)", "--c-rgb": "var(--dg-danger-rgb)" }}><span>Pendiente</span><strong>{money(totalPendiente)}</strong></div>
+        <div className="dg-total-card" style={{ "--c": "var(--dg-success)", "--c-rgb": "var(--dg-success-rgb)" }}><span>{isIncome ? "Cobrado" : "Pagado"}</span><strong>{money(totalConfirmado)}</strong></div>
       </div>
 
       {isIncome && (
         <div className="dg-totales dg-cuenta-totales">
           {cuentaTotals.map((c) => (
-            <div className="dg-total-card" style={{ "--c": "var(--dg-accent)" }} key={c.key}><span>{c.label}</span><strong>{money(c.total)}</strong></div>
+            <div className="dg-total-card" style={{ "--c": "var(--dg-accent)", "--c-rgb": "var(--dg-accent-rgb)" }} key={c.key}><span>{c.label}</span><strong>{money(c.total)}</strong></div>
           ))}
         </div>
       )}
@@ -7734,22 +7809,27 @@ function MoneyPage({ kind, entries, sectors, onChange, proveedores, onChangeProv
             <BarChart data={chartData}>
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(var(--dg-line-rgb),0.06)" vertical={false} />
               <XAxis dataKey="mes" stroke="var(--dg-text-dim)" fontSize={11} tickLine={false} axisLine={false} />
-              <YAxis stroke="var(--dg-text-dim)" fontSize={11} tickLine={false} axisLine={false} width={40} />
+              <YAxis stroke="var(--dg-text-dim)" fontSize={11} tickLine={false} axisLine={false} width={46} tickFormatter={montoCorto} />
               <Tooltip contentStyle={{ background: "var(--dg-surface)", border: "1px solid rgba(var(--dg-line-rgb),0.1)", borderRadius: 8, fontSize: 13 }} formatter={(v) => money(v)} />
-              <Bar dataKey="total" fill={isIncome ? "var(--dg-success)" : "var(--dg-danger)"} radius={[4, 4, 0, 0]} />
+              <Bar dataKey="total" fill={isIncome ? "var(--dg-success)" : "var(--dg-danger)"} radius={[4, 4, 0, 0]} maxBarSize={56} isAnimationActive={false} />
             </BarChart>
           </ResponsiveContainer>
         </div>
         <div className="dg-chart-card">
           <div className="dg-chart-title">Por {isIncome ? "canal" : "tipo"}</div>
-          <ResponsiveContainer width="100%" height={180}>
-            <PieChart>
-              <Pie data={breakdown} dataKey="value" nameKey="name" innerRadius={38} outerRadius={62} paddingAngle={2}>
-                {breakdown.map((_, i) => (<Cell key={i} fill={CHART_PALETTE[i % CHART_PALETTE.length]} />))}
-              </Pie>
-              <Tooltip contentStyle={{ background: "var(--dg-surface)", border: "1px solid rgba(var(--dg-line-rgb),0.1)", borderRadius: 8, fontSize: 13 }} formatter={(v) => money(v)} />
-            </PieChart>
-          </ResponsiveContainer>
+          <div className="dg-torta">
+            <ResponsiveContainer width="100%" height={180}>
+              <PieChart>
+                <Pie data={porciones} dataKey="value" nameKey="name" innerRadius={42} outerRadius={70} paddingAngle={porciones.length > 1 ? 2 : 0} stroke="none" isAnimationActive={false}>
+                  {porciones.map((p) => (<Cell key={p.name} fill={p.color} />))}
+                </Pie>
+                <Tooltip contentStyle={{ background: "var(--dg-surface)", border: "1px solid rgba(var(--dg-line-rgb),0.1)", borderRadius: 8, fontSize: 13 }} formatter={(v) => money(v)} />
+              </PieChart>
+            </ResponsiveContainer>
+            <ul className="dg-torta-lista">
+              {porciones.map((p) => (<li key={p.name}><i style={{ background: p.color }} /><span>{p.name}</span><b>{money(p.value)}</b></li>))}
+            </ul>
+          </div>
         </div>
       </div>
 
@@ -11224,9 +11304,13 @@ function ingresoPorCambioDeMonto(pedido, medioPedido = "") {
   let cuenta = determineCuentaPedido(pedido);
   if (medio && cuenta !== "ahorro_importados") cuenta = medio === "efectivo" ? "caja_efectivo" : "ingresos_bancarios";
   const etiqueta = delta < 0 ? "Ajuste" : (yaRegistrado > 0 ? "Saldo" : "Anticipo");
+  // Lo que se paga en efectivo antes de entregarlo entra solo a la Caja (ver
+  // senasParaLaCaja). Si después se corrige para abajo, también se corrige ahí.
+  const enEfectivo = medio ? medio === "efectivo" : delta < 0 || pedido?.tipoFactura === "Efectivo / No";
   return {
     cobrado,
     ingreso: {
+      ...(pedido?.estado !== "Entregado" && enEfectivo ? { senaDe: pedido?.id || "", orden: pedido?.orden || "" } : {}),
       id: uid(),
       concepto: `${etiqueta} pedido #${pedido?.orden || "?"} — ${pedido?.cliente || "Sin nombre"}${medio ? ` (${MEDIOS_PAGO[medio].toLowerCase()})` : ""}`,
       monto: delta,
@@ -11236,6 +11320,12 @@ function ingresoPorCambioDeMonto(pedido, medioPedido = "") {
       sectorId: "ventas", fecha: new Date().toISOString().slice(0, 10), estado: "pagado",
     },
   };
+}
+
+// Cuánta plata va a quedar anotada al guardar el formulario: la de ese espejo o,
+// si se editan los montos del pedido entero, la de todos.
+function plataPorAnotar(draft, espejos) {
+  return (espejos || [draft]).reduce((t, p) => t + (((draft.estado === "Entregado" ? Number(p.monto) : Number(p.anticipo)) || 0) - (Number(p.montoRegistrado) || 0)), 0);
 }
 
 const RECLAMO_CICLO = ["Abierto", "Solución ofrecida", "Cliente aceptó", "Espejo en fábrica", "Resuelto"];
@@ -12617,7 +12707,9 @@ function validarPedido(p) {
 // Envíos usan ESTA función, así guardar desde cualquiera de los dos hace lo
 // mismo. Devuelve { error } si no se puede guardar.
 function prepararGuardadoPedido(pedidos, pedido, nuevoNumero) {
-  pedido = normalizarPedidoFunciones(pedido);
+  // Con qué pagó la seña se usa solo para anotar la plata: no queda en el pedido.
+  const { medioSena = "", ...sinMedio } = pedido;
+  pedido = normalizarPedidoFunciones(sinMedio);
   pedido = { ...pedido, cliente: nombrePropio(pedido.cliente) };
   const exists = pedidos.some((p) => p.id === pedido.id);
   const previous = pedidos.find((p) => p.id === pedido.id);
@@ -12666,7 +12758,7 @@ function prepararGuardadoPedido(pedidos, pedido, nuevoNumero) {
 
   // Cuánto plata entró realmente por este pedido:
   // si ya se entregó, se cobró todo; si no, solo el anticipo.
-  const cambio = ingresoPorCambioDeMonto(withOrden);
+  const cambio = ingresoPorCambioDeMonto(withOrden, withOrden.estado === "Entregado" ? "" : medioSena);
   return { pedido, exists, previous, withOrden, cambio };
 }
 
@@ -12705,7 +12797,7 @@ function prepararEntregaEditada(pedidos, grupo, editado, montosPorEspejo, regist
       nuevo = { ...nuevo, estado: "Despachado", despachadoFecha: nuevo.despachadoFecha || editado.despachadoFecha || hoyDespacho };
     }
     if (m) nuevo = { ...nuevo, monto: m.monto, anticipo: m.anticipo };
-    const cambio = ingresoPorCambioDeMonto(nuevo);
+    const cambio = ingresoPorCambioDeMonto(nuevo, nuevo.estado === "Entregado" ? "" : editado.medioSena);
     if (cambio && registraPlata) {
       ingresos.push(cambio.ingreso);
       nuevo = { ...nuevo, montoRegistrado: cambio.cobrado };
@@ -12754,7 +12846,7 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
       if (!ids.has(x.id)) return x;
       let nuevo = { ...(conPago.get(x.id) || x), pagos };
       const c = conPago.has(x.id) ? ingresoPorCambioDeMonto(nuevo, pago.medio) : null;
-      if (c && onCreateIncome) { ingresos.push(c.ingreso); nuevo = { ...nuevo, montoRegistrado: c.cobrado }; }
+      if (c && onCreateIncome) { ingresos.push(c.ingreso.senaDe ? { ...c.ingreso, dia: pago.fecha } : c.ingreso); nuevo = { ...nuevo, montoRegistrado: c.cobrado }; }
       return nuevo;
     });
     if (ingresos.length) onCreateIncome(ingresos);
@@ -12834,6 +12926,7 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
   function nextOrden() { return pedidos.reduce((m, p) => Math.max(m, p.orden || 0), 0) + 1; }
 
   function savePedido(pedido, opts) {
+    const { medioSena } = pedido;
     const prep = prepararGuardadoPedido(pedidos, pedido, nextOrden);
     if (prep.error) { window.alert(prep.error); return; }
     pedido = prep.pedido;
@@ -12866,6 +12959,7 @@ function PedidosPage({ pedidos, onChange, vendedores, canEditFull, puedeBorrar =
         vendedor: toSave.vendedor, tipoFactura: toSave.tipoFactura, metodo: toSave.metodo, barrio: toSave.barrio, detalleEntrega: toSave.detalleEntrega, piso: toSave.piso,
         tipoPedido: toSave.tipoPedido, urgente: toSave.urgente, reclamoId: toSave.reclamoId, sinCargo: toSave.sinCargo, saldoMedio: toSave.saldoMedio,
       }));
+      if (medioSena) setNextDraft((d) => ({ ...d, medioSena }));
       const motivoCambio = toSave.tipoPedido === "reclamo" ? partesCambioReclamo(toSave.aclaracionTaller).motivo : "";
       if (motivoCambio) setNextDraft((d) => ({ ...d, aclaracionTaller: textoCambioReclamo(motivoCambio) }));
       if (Object.keys(delPresupuesto).length) setNextDraft((d) => ({ ...d, ...delPresupuesto }));
@@ -14452,14 +14546,28 @@ function PedidoModal({ pedido, vendedores, canEditFull, canEditEstadoOnly, onClo
             </div>
           )}
           {canEditFull && (() => {
-            const cobrado = draft.estado === "Entregado" ? Number(draft.monto) || 0 : Number(draft.anticipo) || 0;
-            const delta = cobrado - (Number(draft.montoRegistrado) || 0);
+            const delta = plataPorAnotar(draft, porEspejo ? grupo.map((p) => ({ ...p, ...montos[p.id] })) : null);
             if (delta === 0) return null;
-            return (
+            const entregado = draft.estado === "Entregado";
+            const medio = draft.medioSena || (draft.tipoFactura === "Efectivo / No" ? "efectivo" : "transferencia");
+            const cuenta = determineCuentaPedido(draft);
+            const donde = entregado || delta < 0 || cuenta === "ahorro_importados" ? cuenta : medio === "efectivo" ? "caja_efectivo" : "ingresos_bancarios";
+            const texto = (
               <p className="dg-hint" style={{ marginTop: 10 }}>
-                Al guardar se {delta > 0 ? "registran" : "descuentan"} <strong>{money(Math.abs(delta))}</strong> en <strong>{CUENTA_INGRESO[determineCuentaPedido(draft)]}</strong>
-                {draft.estado === "Entregado" ? " (pedido entregado: se cobra el total)." : " (anticipo)."}
+                Al guardar se {delta > 0 ? "registran" : "descuentan"} <strong>{money(Math.abs(delta))}</strong> en <strong>{CUENTA_INGRESO[donde]}</strong>
+                {entregado ? " (pedido entregado: se cobra el total)." : " (anticipo)."}
               </p>
+            );
+            if (entregado || delta < 0) return texto;
+            return (
+              <div className="dg-field-grid dg-saldo-medio">
+                <Field label="¿Cómo pagó la seña?">
+                  <select value={medio} onChange={(e) => set("medioSena", e.target.value)}>
+                    {Object.entries(MEDIOS_PAGO).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  </select>
+                </Field>
+                {texto}
+              </div>
             );
           })()}
         </div>}
@@ -18318,7 +18426,7 @@ function CompletarPago({ aviso, opciones, compras, driveUrl, onListo, onCerrar }
 
 // `onCambiar` recibe una función y la aplica sobre lo último guardado: Sergio y
 // Facundo tocan esta lista desde dos aparatos distintos.
-function PagueAlgo({ avisos, onCambiar, purchases, onChangePurchases, deudas, onChangeDeudas, plantillas, driveUrl, session, onRegistrar }) {
+function PagueAlgo({ abrirYa = 0, onAbierto, avisos, onCambiar, purchases, onChangePurchases, deudas, onChangeDeudas, plantillas, driveUrl, session, onRegistrar }) {
   const [abierto, setAbierto] = useState(false);
   const [completando, setCompletando] = useState("");
   const [hecho, setHecho] = useState("");
@@ -18327,6 +18435,8 @@ function PagueAlgo({ avisos, onCambiar, purchases, onChangePurchases, deudas, on
   const faltan = useMemo(() => avisosSinCompletar(avisos, purchases), [avisos, purchases]);
   const total = faltan.reduce((t, a) => t + (Number(a.monto) || 0), 0);
   useEffect(() => { if (!hecho) return; const t = setTimeout(() => setHecho(""), 7000); return () => clearTimeout(t); }, [hecho]);
+  const puede = !!onCambiar;
+  useEffect(() => { if (abrirYa && puede) { setAbierto(true); if (onAbierto) onAbierto(); } }, [abrirYa, puede]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!onCambiar) return null;
 
   async function avisar(a) {
@@ -18384,7 +18494,7 @@ function PagueAlgo({ avisos, onCambiar, purchases, onChangePurchases, deudas, on
 // Pedido de Facundo: «Sí, tabla simple». Fecha, qué, entra o sale y cuánto;
 // cada Enter carga una fila. La app dice cuánto tendría que haber y él anota lo
 // que contó. Es solo la plata en efectivo que hay en la caja: no suma ni resta
-// nada en Ingresos ni en Compras.
+// nada en Ingresos ni en Compras. Lo único que entra solo son las señas.
 // Una fila es { id, fecha, que, sale, monto, cargado } y un conteo es
 // { id, fecha, conteo: true, contado, cargado }. Desde un conteo se sigue con lo
 // que había de verdad, así una diferencia vieja no se arrastra para siempre.
@@ -18413,6 +18523,42 @@ function textoDeDiferencia(dif, yaPaso = false) {
   if (!dif) return "Coincide";
   return `${dif < 0 ? (yaPaso ? "Faltaban" : "Faltan") : (yaPaso ? "Sobraban" : "Sobran")} ${pesosDeCaja(Math.abs(dif))}`;
 }
+// Las señas en efectivo de los pedidos entran solas (Facundo, 29/12/2026). No se
+// copian a la caja: salen de Ingresos, así ninguna se pierde ni se repite aunque
+// la cargue un vendedor desde otro lado mientras acá se está anotando algo.
+//   · Cuentan desde que la caja arrancó: lo de antes ya está en lo contado.
+//   · Las de varios espejos de un mismo pago van en una sola fila.
+//   · Si se corrige la seña para abajo, se achica la que había entrado.
+// Si acá se cambia o se borra una, eso queda guardado en la caja con su mismo id
+// y manda sobre la automática.
+const ES_SENA = /^sena-/;
+function senasParaLaCaja(incomes, propios) {
+  const arranque = (propios || []).reduce((t, m) => (m && m.cargado && !ES_SENA.test(m.id) ? Math.min(t, m.cargado) : t), Infinity);
+  const cobros = [];
+  (incomes || []).filter((i) => i && i.senaDe && i.cargado).sort((a, b) => a.cargado - b.cargado).forEach((i) => {
+    let monto = Number(i.monto) || 0;
+    if (monto > 0) { cobros.push({ ...i, resta: monto }); return; }
+    for (let k = cobros.length - 1; k >= 0 && monto < 0; k--) {
+      if (cobros[k].senaDe !== i.senaDe) continue;
+      const saca = Math.min(cobros[k].resta, -monto);
+      cobros[k].resta -= saca; monto += saca;
+    }
+  });
+  const filas = new Map();
+  cobros.filter((i) => i.cargado >= arranque).forEach((i) => {
+    const clave = `${i.orden || i.senaDe}|${i.cargado}`, ya = filas.get(clave);
+    if (ya) { ya.monto = aCentavos(ya.monto + i.resta); return; }
+    filas.set(clave, {
+      id: `sena-${i.id}`, fecha: i.dia || isoLocal(new Date(i.cargado)), sale: false, monto: aCentavos(i.resta), cargado: i.cargado,
+      que: `${/^Saldo/.test(i.concepto || "") ? "Pago" : "Seña"} #${i.orden || "?"}, ${i.cliente || "Sin nombre"}`,
+    });
+  });
+  return [...filas.values()].filter((f) => f.monto > 0);
+}
+function cajaConSenas(propios, incomes) {
+  const lista = (propios || []).filter(Boolean), ya = new Set(lista.map((m) => m.id));
+  return [...senasParaLaCaja(incomes, lista).filter((s) => !ya.has(s.id)).reverse(), ...lista.filter((m) => !m.borrada)];
+}
 const CAJA_VACIA = { que: "", entra: "", sale: "" };
 function movimientoDeCaja(d, hoy) {
   const entra = Math.abs(montoEscrito(d.entra)), sale = Math.abs(montoEscrito(d.sale));
@@ -18420,7 +18566,7 @@ function movimientoDeCaja(d, hoy) {
   return { id: uid(), fecha: d.fecha && d.fecha <= hoy ? d.fecha : hoy, que: d.que.trim(), sale: !entra, monto: entra || sale, cargado: Date.now() };
 }
 
-function CajaPanel({ movimientos, onChange, onRegistrar }) {
+function CajaPanel({ movimientos, incomes, onChange, onRegistrar }) {
   const hoy = isoLocal(hoyLocal());
   const [nueva, setNueva] = useState(CAJA_VACIA);
   const [fecha, setFecha] = useState(hoy);
@@ -18432,7 +18578,8 @@ function CajaPanel({ movimientos, onChange, onRegistrar }) {
   const casillas = useRef([]);   // 0 qué, 1 entra, 2 sale
   const casillaContado = useRef(null);
   const lista = movimientos || [];
-  const { filas, hay, ultimoConteo, desdeElConteo } = useMemo(() => cuentaDeCaja(movimientos), [movimientos]);
+  const todos = useMemo(() => cajaConSenas(movimientos, incomes), [movimientos, incomes]);
+  const { filas, hay, ultimoConteo, desdeElConteo } = useMemo(() => cuentaDeCaja(todos), [todos]);
   const repetidos = useMemo(() => motivosRepetidos(lista.map((m) => ({ detalle: m?.que })), 4), [movimientos]);
   const vacia = filas.length === 0;
   const conto = contado.trim() !== "" && /\d/.test(contado);
@@ -18457,7 +18604,7 @@ function CajaPanel({ movimientos, onChange, onRegistrar }) {
     if (!nueva.que.trim()) { irA(0); return; }
     if (montoEscrito(nueva.entra) || montoEscrito(nueva.sale)) cargar(); else irA(i === 1 ? 2 : 1);
   }
-  const cambiar = (id, patch) => onChange(lista.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  const cambiar = (id, patch) => onChange(lista.some((x) => x.id === id) ? lista.map((x) => (x.id === id ? { ...x, ...patch } : x)) : [{ ...todos.find((x) => x.id === id), ...patch }, ...lista]);
   function guardarConteo() {
     if (!conto) { casillaContado.current?.focus(); return; }
     const m = { id: uid(), fecha: hoy, conteo: true, contado: Math.abs(montoEscrito(contado)), cargado: Date.now() };
@@ -18469,7 +18616,7 @@ function CajaPanel({ movimientos, onChange, onRegistrar }) {
   function borrar(f) {
     const que = f.conteo ? `el conteo del ${fechaLargaCorta(f.fecha)}` : `«${f.que}» por ${pesosDeCaja(f.monto)}`;
     if (!window.confirm(`¿Borrás ${que}?\n\nLa cuenta de la caja se vuelve a hacer sin esa fila.`)) return;
-    onChange(lista.filter((x) => x.id !== f.id));
+    onChange([...(ES_SENA.test(f.id) ? [{ id: f.id, fecha: f.fecha, cargado: f.cargado, borrada: true }] : []), ...lista.filter((x) => x.id !== f.id)]);
     if (onRegistrar) onRegistrar("Borró una fila de la caja", f.conteo ? "Un conteo" : f.que);
   }
   const celdaFecha = (f) => (cambiandoFecha === f.id && !f.conteo ? (
@@ -18533,6 +18680,7 @@ function CajaPanel({ movimientos, onChange, onRegistrar }) {
           <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => { onChange(lista.filter((x) => x.id !== aviso.id)); setAviso(null); }}><RotateCcw size={13} /> Deshacer</button>
         </div>
       )}
+      {!vacia && <p className="dg-solas">Las señas en efectivo de los pedidos entran solas.</p>}
       <div className="dg-fac-tabla" role="table" aria-label="Movimientos de la caja">
         <div className="dg-fac-fila dg-fac-tit" role="row">
           <span role="columnheader">Día</span><span role="columnheader">Qué</span><span role="columnheader" className="dg-fac-tit-monto dg-caja-tit-entra">Entra</span><span role="columnheader" className="dg-fac-tit-monto dg-caja-tit-sale">Sale</span><span role="columnheader" className="dg-fac-tit-monto">Queda</span><span />
@@ -29777,8 +29925,8 @@ function GastosEmpresaPanel({ purchases, deudas, proveedores, onIrACompras }) {
         {ym !== mesHoy && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => { setYm(mesHoy); setAbierta(null); }}>Volver a este mes</button>}
       </div>
 
-      <div className="dg-panel-grid">
-        <div className="dg-panel-card">
+      <div className="dg-panel-grid dg-fin-cuatro">
+        <div className="dg-panel-card dg-tono dg-tono-rojo">
           <div className="dg-panel-card-label">Total pagado en {nombreMesLargo(ym).split(" ")[0].toLowerCase()}</div>
           <div className="dg-panel-card-valor" style={{ color: "var(--dg-danger)" }}>{money(total)}</div>
           <div className="dg-panel-card-variacion">
@@ -29787,17 +29935,17 @@ function GastosEmpresaPanel({ purchases, deudas, proveedores, onIrACompras }) {
               : `${variacion > 0 ? "+" : ""}${variacion}% contra ${nombreMesCorto(mesAnterior)} (${money(totalAnterior)})`}
           </div>
         </div>
-        <div className="dg-panel-card">
+        <div className="dg-panel-card dg-tono dg-tono-azul">
           <div className="dg-panel-card-label">Promedio de los 3 meses anteriores</div>
           <div className="dg-panel-card-valor">{money(promedio3)}</div>
           <div className="dg-panel-card-variacion">{promedio3 > 0 ? (total > promedio3 ? `${money(total - promedio3)} por encima del promedio` : `${money(promedio3 - total)} por debajo del promedio`) : "Faltan meses cargados"}</div>
         </div>
-        <div className="dg-panel-card">
+        <div className="dg-panel-card dg-tono dg-tono-ambar">
           <div className="dg-panel-card-label">El gasto más grande</div>
           <div className="dg-panel-card-valor">{masGrandes.length ? money(masGrandes[0].monto) : money(0)}</div>
           <div className="dg-panel-card-variacion">{masGrandes.length ? masGrandes[0].concepto || PURCHASE_TYPES[categoriaGasto(masGrandes[0])] : "Sin pagos cargados"}</div>
         </div>
-        <div className="dg-panel-card">
+        <div className="dg-panel-card dg-tono dg-tono-violeta">
           <div className="dg-panel-card-label">Deudas y financiamiento</div>
           <div className="dg-panel-card-valor">{money((porCategoria.find((f) => f.cat === "deudas") || {}).monto || 0)}</div>
           <div className="dg-panel-card-variacion">{total > 0 ? `${Math.round((((porCategoria.find((f) => f.cat === "deudas") || {}).monto || 0) / total) * 100)}% de todo lo que se pagó` : "—"}</div>
@@ -31016,7 +31164,7 @@ function SectorPage({
   trabasTaller = {}, onCambiarTrabas, ordenSalidas = {}, onChangeOrdenSalidas, ordenFabrica = {}, onChangeOrdenFabrica,
   proveedores, onChangeProveedores, gastosFijosPlantillas, onChangeGastosFijosPlantillas,
   deudas, onChangeDeudas, notasAnotador, onChangeNotasAnotador,
-  ml, abrirML = 0, onMLAbierto, accesosSectores = {},
+  ml, abrirML = 0, onMLAbierto, abrirPague = 0, onPagueAbierto, accesosSectores = {},
 }) {
   const tabs = (SECTOR_SUBPAGES[sector.id] || [{ id: "", label: sector.name }]).filter((t) => !t.soloAdmin || isAdmin);
   const [subpage, setSubpage] = useState(tabs[0].id);
@@ -31191,7 +31339,7 @@ function SectorPage({
       )}
 
       {subpage === "finanzas" && (
-        isAdmin ? <FinanzasPanel
+        isAdmin ? <FinanzasPanel abrirPague={abrirPague} onPagueAbierto={onPagueAbierto}
             pagosPorCompletar={pagosPorCompletar} onCambiarPagosPorCompletar={onCambiarPagosPorCompletar}
             incomes={incomes} purchases={purchases} sectors={sectors} onChangeIncomes={onChangeIncomes} onChangePurchases={onChangePurchases}
             proveedores={proveedores} onChangeProveedores={onChangeProveedores} driveFacturasUrl={driveFacturasUrl}
@@ -31219,7 +31367,7 @@ function SectorPage({
       )}
 
       {subpage === "sueldos" && (
-        isAdmin ? <SueldosPanel empleados={empleadosSueldo} onChangeEmpleados={onChangeEmpleadosSueldo} liquidaciones={liquidaciones} onChangeLiquidaciones={onChangeLiquidaciones} pedidos={pedidos} onRegistrar={onRegistrar} onIrAComisiones={() => setSubpage("comisiones")} />
+        isAdmin ? <SueldosPanel empleados={empleadosSueldo} onChangeEmpleados={onChangeEmpleadosSueldo} liquidaciones={liquidaciones} onChangeLiquidaciones={onChangeLiquidaciones} pedidos={pedidos} compras={purchases} onChangeCompras={onChangePurchases} onRegistrar={onRegistrar} onIrAComisiones={() => setSubpage("comisiones")} />
           : <LockedPage label="Sueldos" onLogin={onRequestLogin} />
       )}
 
@@ -31260,7 +31408,7 @@ function SectorPage({
       )}
 
       {subpage === "caja" && (
-        isAdmin ? <CajaPanel movimientos={caja} onChange={onChangeCaja} onRegistrar={onRegistrar} />
+        isAdmin ? <CajaPanel movimientos={caja} incomes={incomes} onChange={onChangeCaja} onRegistrar={onRegistrar} />
           : <LockedPage label="Caja" onLogin={onRequestLogin} />
       )}
 
@@ -34555,6 +34703,124 @@ function Style() {
         .dg-pague-fin .dg-btn-primary { flex:1; justify-content:center; }
       }
       @media (max-width:370px) { .dg-pague-que { grid-template-columns:minmax(0,1fr); } .dg-pague-que small { grid-column:1; grid-row:3; white-space:normal; } .dg-pague-form .dg-pague-tres { grid-template-columns:minmax(0,1fr); } .dg-pague-cuenta { grid-column:1; } }
+      /* ===== Finanzas con color (29/12/2026) =====
+         Cada pestaña tiene un color para el tema oscuro (-o) y otro para el
+         claro (-c). Los botones que hacen algo siguen azules, como en toda la app. */
+      .dg-tf-azul { --tc-o:#4FC3F7; --tc-o-rgb:79,195,247; --tc-c:#1F6FA8; --tc-c-rgb:31,111,168; }
+      .dg-tf-naranja { --tc-o:#FF9A4D; --tc-o-rgb:255,154,77; --tc-c:#A84600; --tc-c-rgb:236,115,20; }
+      .dg-tf-violeta { --tc-o:#C48BFF; --tc-o-rgb:196,139,255; --tc-c:#6D3CC4; --tc-c-rgb:109,60,196; }
+      .dg-tf-amarillo { --tc-o:#FFDA3D; --tc-o-rgb:255,218,61; --tc-c:#7A5C00; --tc-c-rgb:245,196,0; }
+      .dg-tf-rojo { --tc-o:#FF6B7A; --tc-o-rgb:255,107,122; --tc-c:#B23A48; --tc-c-rgb:178,58,72; }
+      .dg-tf-indigo { --tc-o:#8FA2FF; --tc-o-rgb:143,162,255; --tc-c:#3F46A8; --tc-c-rgb:63,70,168; }
+      .dg-tf-fucsia { --tc-o:#F26BC1; --tc-o-rgb:242,107,193; --tc-c:#B0307F; --tc-c-rgb:205,50,145; }
+      .dg-tf-verde { --tc-o:#3DD6B0; --tc-o-rgb:61,214,176; --tc-c:#1A6B53; --tc-c-rgb:26,107,83; }
+      .dg-fin, .dg-fin-tab { --tc:var(--tc-o); --tc-rgb:var(--tc-o-rgb); --tc-sobre:#12151C; }
+      .dg-fin { --torta-1:#3FA9DB; --torta-2:#E07F2E; --torta-3:#A773E8; --torta-4:#B99700; --torta-5:#D9549F; --torta-resto:#7C8592; }
+      .dg-app[data-theme="light"] .dg-fin, .dg-app[data-theme="light"] .dg-fin-tab { --tc:var(--tc-c); --tc-rgb:var(--tc-c-rgb); --tc-sobre:#FFFFFF; }
+      .dg-app[data-theme="light"] .dg-fin { --torta-1:#1F6FA8; --torta-2:#C4620F; --torta-3:#6D3CC4; --torta-4:#8A6A00; --torta-5:#B0307F; --torta-resto:#8B8798; }
+      /* Las ventanas del tema claro son índigo: ahí van los tonos claros. */
+      .dg-app[data-theme="light"] .dg-fin .dg-modal { --tc:var(--tc-o); --tc-rgb:var(--tc-o-rgb); --tc-sobre:#12151C; }
+
+      .dg-fin-tabs { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
+      .dg-fin-tab { position:relative; flex:1 1 auto; display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:44px; padding:8px 12px; border-radius:var(--dg-r-control); border:1px solid rgba(var(--tc-rgb),.4); background:linear-gradient(rgba(var(--tc-rgb),.1), rgba(var(--tc-rgb),.1)), var(--dg-surface); color:var(--dg-text); font:500 13.5px/1.2 'Jost', sans-serif; white-space:nowrap; cursor:pointer; transition:background .15s ease, border-color .15s ease; }
+      .dg-fin-tab svg { flex:none; color:var(--tc); }
+      .dg-fin-tab i { font-style:normal; font-weight:inherit; }
+      .dg-fin-tab b { font-weight:inherit; }
+      .dg-fin-tab:hover { border-color:var(--tc); background:linear-gradient(rgba(var(--tc-rgb),.2), rgba(var(--tc-rgb),.2)), var(--dg-surface); }
+      .dg-fin-tab:focus-visible { outline:2px solid var(--tc); outline-offset:2px; }
+      .dg-fin-tab.dg-fin-tab-on { background:var(--tc); border-color:var(--tc); color:var(--tc-sobre); font-weight:700; }
+      .dg-fin-tab.dg-fin-tab-on svg { color:var(--tc-sobre); }
+      /* El amarillo en claro: letra oscura sobre amarillo vivo, no blanco sobre marrón. */
+      .dg-app[data-theme="light"] .dg-fin-tab.dg-tf-amarillo { --tc-sobre:#221E3D; }
+      .dg-app[data-theme="light"] .dg-fin-tab.dg-tf-amarillo.dg-fin-tab-on { background:#F5C400; border-color:#F5C400; }
+      .dg-fin-tab .dg-venc-tab-badge { margin-left:0; }
+      .dg-fin-tab.dg-fin-tab-on .dg-venc-tab-badge { box-shadow:0 0 0 2px var(--tc-sobre); }
+
+      /* Adentro, el color de la pestaña sigue en los títulos y las tablas. */
+      .dg-app .dg-fin .dg-section-header, .dg-app .dg-fin .dg-chart-title { color:var(--tc); }
+      .dg-app .dg-fin .dg-chart-title { margin-bottom:8px; font-family:'Jost', sans-serif; font-weight:600; letter-spacing:.4px; text-transform:uppercase; }
+      .dg-app .dg-fin .dg-venc .dg-section-header { border-bottom-color:rgba(var(--tc-rgb),.5); }
+      .dg-app .dg-fin .dg-aldia .dg-section-header { color:var(--dg-danger); border-bottom-color:rgba(var(--dg-danger-rgb),.45); }
+      .dg-app .dg-fin .dg-tabla th, .dg-app .dg-fin .dg-recorrido-tabla th, .dg-app .dg-fin .dg-venc .dg-agenda-tabla th, .dg-app .dg-fin .dg-venc .dg-agenda-tabla th:first-child { background:linear-gradient(rgba(var(--tc-rgb),.26), rgba(var(--tc-rgb),.26)), var(--dg-surface); color:var(--dg-text); }
+      .dg-app[data-theme="light"] .dg-fin .dg-tabla th, .dg-app[data-theme="light"] .dg-fin .dg-recorrido-tabla th, .dg-app[data-theme="light"] .dg-fin .dg-venc .dg-agenda-tabla th, .dg-app[data-theme="light"] .dg-fin .dg-venc .dg-agenda-tabla th:first-child { background:var(--tc); color:var(--tc-sobre); }
+      .dg-app .dg-fin .dg-tabla tbody tr:nth-child(even) td, .dg-app .dg-fin .dg-venc .dg-agenda-tabla tbody tr.dg-agenda-fila:nth-of-type(even) td { background:linear-gradient(rgba(var(--tc-rgb),.07), rgba(var(--tc-rgb),.07)), var(--dg-surface); }
+      .dg-app .dg-fin .dg-tabla tbody tr:hover td, .dg-app .dg-fin .dg-venc .dg-agenda-tabla tbody tr.dg-agenda-fila:hover td { background:linear-gradient(rgba(var(--tc-rgb),.14), rgba(var(--tc-rgb),.14)), var(--dg-surface); }
+      .dg-app .dg-fin .dg-venc .dg-agenda-tabla tbody tr.dg-agenda-pie td, .dg-app .dg-fin .dg-venc .dg-agenda-tabla tbody tr.dg-agenda-pie td:first-child { background:linear-gradient(rgba(var(--tc-rgb),.16), rgba(var(--tc-rgb),.16)), var(--dg-surface); }
+      .dg-app .dg-fin .dg-recorrido-tabla tr.dg-recorrido-actual td { background:linear-gradient(rgba(var(--tc-rgb),.12), rgba(var(--tc-rgb),.12)), var(--dg-surface); }
+      .dg-app .dg-fin .dg-recorrido-tabla tr.dg-recorrido-actual td:first-child { box-shadow:inset 3px 0 0 var(--tc); }
+      .dg-app .dg-fin .dg-venc .dg-venc-lista-head { background:linear-gradient(rgba(var(--tc-rgb),.12), rgba(var(--tc-rgb),.12)), var(--dg-surface); border-color:rgba(var(--tc-rgb),.45); }
+      .dg-app .dg-fin .dg-venc .dg-deuda-chip-unico { background:rgba(var(--dg-naranja-rgb),.2); border-color:rgba(var(--dg-naranja-rgb),.6); }
+      .dg-app .dg-fin .dg-tdeu-seg button.dg-tdeu-seg-on, .dg-app .dg-fin .dg-filtro-on { background:linear-gradient(rgba(var(--tc-rgb),.16), rgba(var(--tc-rgb),.16)), var(--dg-surface); border-color:var(--tc); color:var(--tc); }
+      .dg-app[data-theme="light"] .dg-fin .dg-filtro-on { color:var(--tc); }
+      .dg-app .dg-fin .dg-tdeu-mes-col i { background:rgba(var(--tc-rgb),.38); }
+      .dg-app .dg-fin .dg-tdeu-mes-hoy .dg-tdeu-mes-col i { background:var(--tc); }
+      .dg-app .dg-fin .dg-gasto-cat-barra { background:rgba(var(--tc-rgb),.14); }
+      .dg-app .dg-fin .dg-gasto-cat-barra > span { background:var(--tc); }
+      .dg-app .dg-fin .dg-mov-chip { background:rgba(var(--tc-rgb),.14); }
+
+      .dg-app .dg-fin .dg-hint { border-color:rgba(var(--tc-rgb),.35); background:linear-gradient(rgba(var(--tc-rgb),.06), rgba(var(--tc-rgb),.06)), var(--dg-surface); }
+      .dg-app .dg-fin .dg-modal .dg-hint { border-color:rgba(var(--dg-accent-rgb),.2); background:rgba(var(--dg-accent-rgb),.06); }
+      .dg-app .dg-fin .dg-agenda-hint { padding:9px 12px; }
+      .dg-app .dg-fin .dg-pf-vencida { background:linear-gradient(rgba(var(--dg-danger-rgb),.07), rgba(var(--dg-danger-rgb),.07)), var(--dg-surface); }
+
+      /* Calendario de pagos */
+      .dg-app .dg-fin .dg-cal-dow { background:rgba(var(--tc-rgb),.16); }
+      .dg-app .dg-fin .dg-cal-vacio { background:rgba(var(--tc-rgb),.05); }
+      .dg-app .dg-fin .dg-cal-hoy { box-shadow:inset 0 0 0 2px var(--tc); }
+      .dg-app .dg-fin .dg-cal-hoy .dg-cal-num { color:var(--tc); }
+      .dg-app .dg-fin .dg-cal-pie > div:first-child { border-color:rgba(var(--tc-rgb),.45); background:rgba(var(--tc-rgb),.1); }
+
+      /* Tarjetas con números */
+      .dg-app .dg-fin .dg-panel-card.dg-tono { background:linear-gradient(rgba(var(--tono),.1), rgba(var(--tono),.1)), var(--dg-surface) !important; }
+      .dg-app .dg-fin .dg-fin-tres { grid-template-columns:repeat(3, minmax(0,1fr)); }
+      .dg-app .dg-fin .dg-fin-cuatro { grid-template-columns:repeat(4, minmax(0,1fr)); }
+      @media (max-width: 900px) { .dg-app .dg-fin .dg-fin-cuatro { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+      .dg-app .dg-fin .dg-total-card { border-color:rgba(var(--c-rgb),.35); background:linear-gradient(rgba(var(--c-rgb),.08), rgba(var(--c-rgb),.08)), var(--dg-surface); }
+      .dg-app .dg-fin .dg-total-card span { font-size:12px; font-weight:600; color:var(--dg-text); }
+
+      /* Cargar un ingreso o una compra */
+      .dg-app .dg-fin .dg-cargafac { border-color:rgba(var(--tc-rgb),.55); }
+      .dg-app .dg-fin .dg-cargafac-btn, .dg-app .dg-fin .dg-pago-form > .dg-btn-ghost { border-color:rgba(var(--tc-rgb),.45); background:linear-gradient(rgba(var(--tc-rgb),.08), rgba(var(--tc-rgb),.08)), var(--dg-surface); }
+      .dg-app .dg-fin .dg-cargafac-btn svg, .dg-app .dg-fin .dg-pago-form > .dg-btn-ghost svg { color:var(--tc); }
+
+      /* La torta, con el nombre de cada color al lado */
+      .dg-torta { display:grid; grid-template-columns:170px minmax(0,1fr); gap:14px; align-items:center; }
+      .dg-torta-lista { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; min-width:0; }
+      .dg-torta-lista li { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--dg-text); min-width:0; }
+      .dg-torta-lista i { flex:none; width:11px; height:11px; border-radius:3px; }
+      .dg-torta-lista span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .dg-torta-lista b { font-family:'JetBrains Mono', monospace; font-size:12.5px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+
+      /* Proveedores y gastos fijos: una fila por renglón, con su color */
+      .dg-app .dg-fin .dg-fin-lista { max-height:none; overflow:visible; gap:7px; border:0; border-radius:0; background:none; box-shadow:none; }
+      .dg-app .dg-fin .dg-fin-lista .dg-task { padding:10px 12px; border:1px solid rgba(var(--tc-rgb),.35); border-left:4px solid rgb(var(--tc-rgb)); border-radius:var(--dg-r-control); background:linear-gradient(rgba(var(--tc-rgb),.05), rgba(var(--tc-rgb),.05)), var(--dg-surface); }
+      .dg-app .dg-fin .dg-fin-lista .dg-pago-info > span:first-child { font-size:14px; font-weight:600; }
+      .dg-app .dg-fin .dg-fin-lista .dg-pago-monto { font-size:14px; font-weight:700; }
+      .dg-app .dg-fin .dg-empty { border-color:rgba(var(--tc-rgb),.5); background:linear-gradient(rgba(var(--tc-rgb),.05), rgba(var(--tc-rgb),.05)), var(--dg-surface); }
+
+      @media (max-width: 760px) {
+        /* Las ocho a la vista, en dos renglones de cuatro */
+        .dg-fin-tabs { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:6px; margin-bottom:12px; }
+        .dg-fin-tab { flex-direction:column; gap:3px; min-height:50px; padding:6px 2px 5px; font-size:12px; }
+        .dg-fin-tab i { display:none; }
+        .dg-fin-tab b { text-transform:capitalize; }
+        .dg-fin-tab .dg-venc-tab-badge { position:absolute; top:3px; right:3px; }
+        .dg-app .dg-fin .dg-fin-tres, .dg-app .dg-fin .dg-fin-cuatro { grid-template-columns:repeat(2, minmax(0,1fr)); }
+        .dg-app .dg-fin .dg-fin-tres > :first-child { grid-column:1 / -1; }
+        .dg-app .dg-fin .dg-panel-card { padding:13px 12px; }
+        .dg-app .dg-fin .dg-panel-card-valor { font-size:20px; white-space:nowrap; }
+        .dg-app .dg-fin .dg-totales { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); }
+        .dg-app .dg-fin .dg-total-card { min-width:0; padding:12px; }
+        .dg-app .dg-fin .dg-cuenta-totales .dg-total-card:nth-child(3) { grid-column:1 / -1; }
+        .dg-torta { grid-template-columns:minmax(0,1fr); gap:4px; }
+      }
+      @media (max-width: 350px) {
+        .dg-app .dg-fin .dg-panel-card-valor { font-size:17px; }
+        .dg-app .dg-fin .dg-total-card strong { font-size:13.5px; }
+        .dg-fin-tab { font-size:11px; }
+      }
+      .dg-solas { margin:0 0 8px; padding:0 2px; font-size:14px; color:var(--dg-text-dim); }
+      .dg-solas-abajo { margin:14px 0 0; }
       .dg-hist-tabs { display:inline-flex; gap:4px; }
       .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
       .dg-hist-tabs .dg-hist-tab-on { background:var(--dg-surface-2); color:var(--dg-text); border-color:var(--dg-accent); }

@@ -17,6 +17,10 @@
     {
       "path": "/api/check-alerts",
       "schedule": "0 10 * * *"
+    },
+    {
+      "path": "/api/recordar-pagos",
+      "schedule": "0 22 * * 1-6"
     }
   ],
   "headers": [
