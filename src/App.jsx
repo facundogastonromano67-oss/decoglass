@@ -8155,89 +8155,112 @@ function espejoParaRepetir(p) {
   CAMPOS_DEL_ESPEJO.forEach((c) => { if (p?.[c] !== undefined && p?.[c] !== "") out[c] = p[c]; });
   return out;
 }
+// ===== CLIENTES (29/12/2026) ================================================
+// Facundo: «sin colores, la tarjeta se ve desordenada». Cada dato tiene su
+// columna y los colores quieren decir algo: el de la entrega es el mismo que en
+// Pedidos, verde el que volvió a comprar, rojo solo si hay un reclamo abierto.
+// La misma regla que usan los reclamos (clienteDelReclamo): por teléfono, y si
+// no, por nombre solo cuando hay UN cliente con ese nombre. Si hay dos «Hernán
+// Oliva», no se le cuelga el reclamo a los dos.
+function reclamosPorCliente(clientes, reclamos) {
+  const mapa = new Map();
+  (reclamos || []).forEach((r) => {
+    const c = clienteDelReclamo(clientes, r);
+    if (c) mapa.set(c.clave, [...(mapa.get(c.clave) || []), r]);
+  });
+  return mapa;
+}
+const inicialDe = (nombre) => (String(nombre || "").match(/[A-Za-zÀ-ÿ0-9]/) || ["?"])[0].toUpperCase();
+const FILTROS_CLIENTES = [{ id: "todos", label: "Todos" }, { id: "volvieron", label: "Volvieron", resto: " a comprar" }, { id: "reclamo", label: "Con reclamos" }];
+
 function ClientesPanel({ pedidos, reclamos = [], onRepetir }) {
   const [busqueda, setBusqueda] = useState("");
+  const [filtro, setFiltro] = useState("todos");
   const [abierto, setAbierto] = useState(null);
-  const todos = clientesDeLosPedidos(pedidos);
-  const lista = busqueda.trim().length >= 2 || soloNumeros(busqueda).length >= 3
-    ? buscarClientes(todos, busqueda, 80)
-    : todos.slice(0, 60);
-  const repitieron = todos.filter((c) => c.compras > 1).length;
-  // La misma regla que usan los reclamos (clienteDelReclamo): por teléfono, y
-  // si no, por nombre solo cuando hay UN cliente con ese nombre. Si hay dos
-  // «Hernán Oliva», no se le cuelga el reclamo a los dos.
-  const reclamosDe = (c) => (reclamos || []).filter((r) => clienteDelReclamo(todos, r)?.clave === c.clave);
-  const gastado = (c) => c.pedidos.filter((p) => p.estado !== "Cancelado").reduce((t, p) => t + (Number(p.monto) || 0), 0);
+  const todos = useMemo(() => clientesDeLosPedidos(pedidos), [pedidos]);
+  const susReclamos = useMemo(() => reclamosPorCliente(todos, reclamos), [todos, reclamos]);
+  const entra = { todos: () => true, volvieron: (c) => c.compras > 1, reclamo: (c) => susReclamos.has(c.clave) };
+  const elegidos = todos.filter(entra[filtro]);
+  const buscando = busqueda.trim().length >= 2 || soloNumeros(busqueda).length >= 3;
+  const lista = buscando ? buscarClientes(elegidos, busqueda, 80) : elegidos.slice(0, 60);
+  const gastado = (c) => c.pedidos.reduce((t, p) => t + (Number(p.monto) || 0), 0);
   return (
     <div className="dg-page">
-      <div className="dg-crm-filters">
-        <Filter size={14} />
-        <input className="dg-pedido-search" placeholder="Nombre o teléfono…" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+      <div className="dg-cli-arriba">
+        <input className="dg-pedido-search" placeholder="Nombre o teléfono…" aria-label="Buscar un cliente" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+        <div className="dg-cli-filtros" role="group" aria-label="Qué clientes ver">
+          {FILTROS_CLIENTES.map((f) => (
+            <button type="button" key={f.id} className={`dg-cli-filtro dg-cli-filtro-${f.id} ${filtro === f.id ? "dg-cli-filtro-on" : ""}`} aria-pressed={filtro === f.id} onClick={() => setFiltro(f.id)}>
+              <span>{f.label}{f.resto && <span className="dg-cli-resto">{f.resto}</span>}</span> <b>{todos.filter(entra[f.id]).length}</b>
+            </button>
+          ))}
+        </div>
       </div>
-      <p className="dg-hint" style={{ margin: "0 0 12px" }}>
-        {todos.length} clientes · {repitieron} volvieron a comprar{!busqueda.trim() && todos.length > 60 ? " · se ven los 60 últimos: buscá para encontrar al resto" : ""}
-      </p>
-      {lista.length === 0 && <div className="dg-empty">No encontré a nadie con «{busqueda.trim()}».</div>}
+      {lista.length === 0 && <div className="dg-empty">{buscando ? `No encontré a nadie con «${busqueda.trim()}».` : "No hay clientes para mostrar."}</div>}
+      {lista.length > 0 && (
+        <div className="dg-cli-fila dg-cli-titulos" aria-hidden="true">
+          <span className="dg-cli-quien">Cliente</span><span className="dg-cli-ent">Cómo lo recibe</span><span className="dg-cli-compras">Compras</span>
+          <span className="dg-cli-total">En total</span><span className="dg-cli-ultima">Última</span>
+        </div>
+      )}
       <div className="dg-clientes">
         {lista.map((c) => {
           const esteAbierto = abierto === c.clave;
-          const recl = reclamosDe(c);
+          const recl = susReclamos.get(c.clave) || [];
+          const sinCerrar = recl.filter((r) => !reclamoFinalizado(r)).length;
           const wa = waLink(c.celular);
+          const entrega = `dg-ent-${(ENTREGA_ESTILO[c.metodo] || ENTREGA_ESTILO.default).clase}`;
+          const direccion = [c.detalleEntrega, c.piso, c.barrio || c.localidad].filter(Boolean).join(" · ");
           return (
             <div className={`dg-cliente ${esteAbierto ? "dg-cliente-abierto" : ""}`} key={c.clave}>
-              <button type="button" className="dg-cliente-cab" onClick={() => setAbierto(esteAbierto ? null : c.clave)} aria-expanded={esteAbierto}>
-                <span className="dg-cliente-nombre">
+              <button type="button" className="dg-cli-fila" onClick={() => setAbierto(esteAbierto ? null : c.clave)} aria-expanded={esteAbierto}>
+                <span className={`dg-cli-ini ${entrega}`} aria-hidden="true">{inicialDe(c.nombre)}</span>
+                <span className="dg-cli-quien">
                   <strong>{c.nombre}</strong>
                   <small>{[c.celular, c.barrio || c.localidad].filter(Boolean).join(" · ") || "sin teléfono"}</small>
                 </span>
-                <span className="dg-cliente-dato"><b>{c.compras}</b><small>{c.compras === 1 ? "compra" : "compras"}</small></span>
-                <span className="dg-cliente-dato"><b>{money(gastado(c))}</b><small>en total</small></span>
-                <span className="dg-cliente-dato"><b>{c.ultima ? fechaEntregaCorta(c.ultima) : "—"}</b><small>última</small></span>
-                {recl.length > 0 && <span className="dg-envios-chip-tipo dg-chip-reclamo">{recl.length} {recl.length === 1 ? "reclamo" : "reclamos"}</span>}
-                <ChevronRight size={16} className={esteAbierto ? "dg-presu-chevron-on" : ""} />
+                <span className="dg-cli-chips">
+                  <span className="dg-cli-ent"><EtiquetaEntrega metodo={c.metodo} chica /></span>
+                  <span className={`dg-cli-compras ${c.compras > 1 ? "dg-cli-volvio" : ""}`}>{c.compras} {c.compras === 1 ? "compra" : "compras"}</span>
+                  {recl.length > 0 && <span className={`dg-cli-recl ${sinCerrar ? "dg-cli-recl-abierto" : ""}`}>{sinCerrar || recl.length} {(sinCerrar || recl.length) === 1 ? "reclamo" : "reclamos"}{sinCerrar ? "" : (recl.length === 1 ? " resuelto" : " resueltos")}</span>}
+                </span>
+                <span className="dg-cli-total">{money(gastado(c))}</span>
+                <span className="dg-cli-ultima">{c.ultima ? fechaEntregaCorta(c.ultima) : "—"}</span>
+                <ChevronRight size={18} className={`dg-cli-flecha ${esteAbierto ? "dg-presu-chevron-on" : ""}`} />
               </button>
               {esteAbierto && (
-                <div className="dg-cliente-cuerpo">
-                  <ul className="dg-salida-plata">
-                    <li><span>Teléfono</span><b className="dg-salida-dato">{c.celular || "—"}</b></li>
-                    <li><span>DNI / CUIT</span><b className="dg-salida-dato">{c.dniCuit || "—"}</b></li>
-                    <li><span>Dirección</span><b className="dg-salida-dato">{[c.detalleEntrega, c.piso, c.barrio || c.localidad].filter(Boolean).join(" · ") || "—"}</b></li>
-                    <li><span>Cómo lo recibe</span><b className="dg-salida-dato">{c.metodo ? <EtiquetaEntrega metodo={c.metodo} chica /> : "—"}</b></li>
-                  </ul>
-                  {wa && <a className="dg-btn-ghost dg-mini-btn" style={{ marginTop: 8 }} href={wa} target="_blank" rel="noopener noreferrer"><MessageCircle size={13} /> WhatsApp</a>}
-                  <div className="dg-salida-tit" style={{ marginTop: 14 }}>Lo que compró</div>
-                  <ul className="dg-cliente-compras">
+                <div className="dg-cli-cuerpo">
+                  <div className="dg-cli-datos">
+                    <span><small>Teléfono</small><b>{c.celular || "—"}</b></span>
+                    <span><small>DNI / CUIT</small><b>{c.dniCuit || "—"}</b></span>
+                    <span className="dg-cli-dir"><small>Dirección</small><b>{direccion || "—"}</b></span>
+                    {wa && <a className="dg-cli-wa" href={wa} target="_blank" rel="noopener noreferrer"><MessageCircle size={17} /> WhatsApp</a>}
+                  </div>
+                  <div className="dg-cli-historial">
+                    <h4>Lo que compró</h4>
                     {c.pedidos.map((p) => (
-                      <li key={p.id}>
-                        <span className="dg-cliente-compra">
-                          <b>#{p.orden} · {medidaEspejo(p)}{Number(p.cant) > 1 ? ` ×${p.cant}` : ""}</b>
-                          <small>{[p.forma, p.tipo, funcionesPedido(p).map((f) => f.label.toLowerCase()).join(", ")].filter(Boolean).join(" · ")}</small>
-                          <small>{fechaEntregaCorta(String(p.fecha || "").slice(0, 10))} · {p.estado} · {money(Number(p.monto) || 0)}</small>
-                        </span>
-                        {onRepetir && (
-                          <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => onRepetir(c, p)}>
-                            <Copy size={13} /> Repetir
-                          </button>
-                        )}
-                      </li>
+                      <div className="dg-cli-compra" key={p.id}>
+                        <span className="dg-cli-medida"><b>{medidaEspejo(p)}{Number(p.cant) > 1 ? ` ×${p.cant}` : ""}</b><i>#{p.orden}</i></span>
+                        <span className="dg-cli-detalle">{[formaAparte(p), p.tipo, funcionesPedido(p).map((f) => f.label.toLowerCase()).join(", ")].filter(Boolean).join(" · ")}</span>
+                        <span className="dg-cli-paso"><LineaDelPedido espejos={[p]} /></span>
+                        <span className="dg-cli-plata"><b>{money(Number(p.monto) || 0)}</b><small>{fechaEntregaCorta(String(p.fecha || "").slice(0, 10))}</small></span>
+                        {onRepetir && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => onRepetir(c, p)}><Copy size={13} /> Repetir</button>}
+                      </div>
                     ))}
-                  </ul>
-                  {recl.length > 0 && (
-                    <>
-                      <div className="dg-salida-tit" style={{ marginTop: 14 }}>Reclamos</div>
-                      <ul className="dg-cliente-compras">
-                        {recl.map((r) => (
-                          <li key={r.id}><span className="dg-cliente-compra"><b>{r.tipo}</b><small>{fechaEntregaCorta(r.fecha)} · {estadoReclamo(r)}{r.notas ? ` · ${r.notas}` : ""}</small></span></li>
-                        ))}
-                      </ul>
-                    </>
-                  )}
+                    {recl.length > 0 && <h4>Reclamos</h4>}
+                    {recl.map((r) => (
+                      <div className={`dg-cli-reclamo ${reclamoFinalizado(r) ? "" : "dg-cli-reclamo-abierto"}`} key={r.id}>
+                        <b>{r.tipo || "Reclamo"}</b><small>{[fechaEntregaCorta(r.fecha), estadoReclamo(r), r.notas].filter(Boolean).join(" · ")}</small>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
           );
         })}
       </div>
+      {!buscando && elegidos.length > 60 && <p className="dg-solas dg-solas-abajo">Se ven los 60 últimos. Buscá por nombre o teléfono para encontrar al resto.</p>}
     </div>
   );
 }
@@ -34179,24 +34202,6 @@ function Style() {
       .dg-clientes { display:flex; flex-direction:column; gap:8px; }
       .dg-cliente { border:1px solid rgba(var(--dg-line-rgb),.12); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); }
       .dg-cliente-abierto { border-color:rgba(var(--dg-accent-rgb),.35); }
-      .dg-cliente-cab { width:100%; display:flex; align-items:center; gap:14px; padding:11px 13px; border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
-      .dg-cliente-nombre { display:flex; flex-direction:column; min-width:0; flex:1 1 auto; }
-      .dg-cliente-nombre strong { font-size:15px; font-weight:600; color:var(--dg-text); }
-      .dg-cliente-nombre small { font-size:12px; color:var(--dg-text-dim); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-      .dg-cliente-dato { display:flex; flex-direction:column; align-items:flex-end; flex:0 0 auto; }
-      .dg-cliente-dato b { font-family:'JetBrains Mono', monospace; font-size:13px; font-variant-numeric:tabular-nums; color:var(--dg-text); }
-      .dg-cliente-dato small { font-size:11px; color:var(--dg-text-dim); }
-      .dg-cliente-cuerpo { padding:0 13px 13px; }
-      .dg-cliente-compras { list-style:none; margin:6px 0 0; padding:0; display:flex; flex-direction:column; gap:6px; }
-      .dg-cliente-compras li { display:flex; align-items:center; gap:10px; padding:7px 0; border-top:1px solid rgba(var(--dg-line-rgb),.08); }
-      .dg-cliente-compra { display:flex; flex-direction:column; flex:1 1 auto; min-width:0; }
-      .dg-cliente-compra b { font-size:13px; font-weight:600; color:var(--dg-text); }
-      .dg-cliente-compra small { font-size:12px; color:var(--dg-text-dim); }
-      @media (max-width:600px) {
-        .dg-cliente-cab { flex-wrap:wrap; gap:8px 14px; }
-        .dg-cliente-nombre { flex:1 1 100%; }
-        .dg-cliente-dato { align-items:flex-start; }
-      }
       .dg-foto-item { display:inline-flex; align-items:center; gap:2px; }
       .dg-reclamo-fotos { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
       .dg-reclamo-fotos > span { font-size:12px; font-weight:600; color:var(--dg-text-dim); }
@@ -34954,6 +34959,76 @@ function Style() {
         .dg-presu-copiar.dg-presu-copiar-chico { flex:none; width:auto; min-height:46px; padding:0 14px; gap:7px; font-size:15px; }
         .dg-con-aviso-version .dg-presu-barra { display:none; }
         .dg-presu-pagina { padding-bottom:88px; }
+      }
+      /* ===== Clientes: cada dato en su columna (29/12/2026) ===== */
+      .dg-cli-arriba { display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; margin-bottom:14px; }
+      .dg-cli-arriba .dg-pedido-search { flex:0 1 300px; min-height:42px; font-size:15px; }
+      .dg-cli-filtros { display:flex; flex-wrap:wrap; gap:8px; }
+      .dg-cli-filtro { --f:var(--dg-accent); --f-rgb:var(--dg-accent-rgb); display:inline-flex; align-items:center; gap:7px; min-height:40px; padding:0 14px; border:1px solid rgba(var(--dg-line-rgb),.2); border-radius:999px; background:var(--dg-surface); color:var(--dg-text); font-family:'Jost',sans-serif; font-size:14px; font-weight:600; cursor:pointer; }
+      .dg-cli-filtro b { color:var(--f); font-size:15px; font-variant-numeric:tabular-nums; }
+      .dg-cli-filtro-volvieron { --f:var(--dg-success); --f-rgb:var(--dg-success-rgb); }
+      .dg-cli-filtro-reclamo { --f:var(--dg-danger); --f-rgb:var(--dg-danger-rgb); }
+      .dg-cli-filtro-on { border-color:var(--f); background:linear-gradient(rgba(var(--f-rgb),.16), rgba(var(--f-rgb),.16)), var(--dg-surface); color:var(--f); }
+      .dg-cli-fila { width:100%; box-sizing:border-box; display:grid; grid-template-columns:40px minmax(0,1fr) 124px 96px 150px 124px 72px 18px; align-items:center; gap:0 14px; padding:11px 14px; border:0; background:transparent; color:inherit; font-family:'Jost',sans-serif; text-align:left; cursor:pointer; }
+      .dg-cli-fila > *, .dg-cli-chips > * { grid-row:1; }
+      .dg-cli-chips { display:contents; }
+      .dg-cli-ini { grid-column:1; display:flex; align-items:center; justify-content:center; width:40px; height:40px; border-radius:50%; background:rgba(var(--e-rgb, var(--dg-line-rgb)),.18); color:var(--e, var(--dg-text-dim)); font-size:18px; font-weight:700; }
+      .dg-cli-quien { grid-column:2; min-width:0; display:flex; flex-direction:column; gap:1px; }
+      .dg-cli-quien strong { overflow:hidden; color:var(--dg-text); font-size:16px; font-weight:600; text-overflow:ellipsis; white-space:nowrap; }
+      .dg-cli-quien small { overflow:hidden; color:var(--dg-text-dim); font-size:13px; text-overflow:ellipsis; white-space:nowrap; }
+      .dg-cli-ent { grid-column:3; }
+      .dg-cli-compras { grid-column:4; color:var(--dg-text-dim); font-size:14px; white-space:nowrap; }
+      .dg-cli-compras.dg-cli-volvio { color:var(--dg-success); font-weight:700; }
+      .dg-cli-recl { grid-column:5; justify-self:start; padding:2px 9px; border-radius:999px; background:rgba(var(--dg-line-rgb),.1); color:var(--dg-text-dim); font-size:12px; font-weight:700; white-space:nowrap; }
+      .dg-cli-recl-abierto { background:rgba(var(--dg-danger-rgb),.16); color:var(--dg-danger); }
+      .dg-cli-total { grid-column:6; color:var(--dg-text); font-size:16px; font-weight:700; text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .dg-cli-ultima { grid-column:7; color:var(--dg-text-dim); font-size:14px; text-align:right; white-space:nowrap; }
+      .dg-cli-flecha { grid-column:8; color:var(--dg-text-faint); transition:transform .18s ease; }
+      .dg-cli-titulos { padding:0 15px 6px; cursor:default; }
+      .dg-cli-titulos > span { color:var(--dg-text-dim) !important; font-size:12px !important; font-weight:600 !important; white-space:nowrap; }
+      .dg-cli-cuerpo { display:grid; grid-template-columns:240px minmax(0,1fr); gap:22px; padding:14px; border-top:1px solid rgba(var(--dg-line-rgb),.12); }
+      .dg-cli-datos { display:flex; flex-direction:column; gap:12px; }
+      .dg-cli-datos > span { min-width:0; display:flex; flex-direction:column; gap:1px; }
+      .dg-cli-datos small { color:var(--dg-text-dim); font-size:12px; }
+      .dg-cli-datos b { color:var(--dg-text); font-size:15px; font-weight:600; overflow-wrap:anywhere; }
+      .dg-cli-wa { display:flex; align-items:center; justify-content:center; gap:8px; min-height:44px; border:1px solid rgba(var(--dg-success-rgb),.5); border-radius:var(--dg-r-control); background:rgba(var(--dg-success-rgb),.14); color:var(--dg-success); font-size:15px; font-weight:700; text-decoration:none; }
+      .dg-cli-historial { min-width:0; }
+      .dg-cli-historial h4 { margin:0 0 4px; color:var(--dg-text-dim); font-size:13px; font-weight:600; }
+      .dg-cli-historial > * + h4 { margin-top:16px; }
+      .dg-cli-compra { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) 104px auto; align-items:center; gap:2px 14px; padding:10px 0; border-top:1px solid rgba(var(--dg-line-rgb),.12); }
+      .dg-cli-medida { grid-column:1; min-width:0; display:flex; flex-wrap:wrap; align-items:baseline; gap:0 8px; }
+      .dg-cli-medida b { color:var(--dg-text); font-size:16px; font-weight:700; }
+      .dg-cli-medida i { color:var(--dg-text-dim); font-size:13px; font-style:normal; }
+      .dg-cli-detalle { grid-column:1; min-width:0; color:var(--dg-text-dim); font-size:13px; overflow-wrap:anywhere; }
+      .dg-cli-paso { grid-column:2; grid-row:1 / 3; min-width:0; color:var(--dg-text-dim); font-size:14px; }
+      .dg-cli-plata { grid-column:3; grid-row:1 / 3; display:flex; flex-direction:column; align-items:flex-end; }
+      .dg-cli-plata b { color:var(--dg-text); font-size:15px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .dg-cli-plata small { color:var(--dg-text-dim); font-size:13px; }
+      .dg-cli-compra > button { grid-column:4; grid-row:1 / 3; }
+      .dg-cli-reclamo { display:flex; flex-direction:column; gap:1px; margin-top:6px; padding:8px 12px; border-left:4px solid rgba(var(--dg-line-rgb),.25); border-radius:var(--dg-r-detalle); background:rgba(var(--dg-line-rgb),.05); }
+      .dg-cli-reclamo-abierto { border-left-color:var(--dg-danger); background:rgba(var(--dg-danger-rgb),.1); }
+      .dg-cli-reclamo b { color:var(--dg-text); font-size:14px; font-weight:600; }
+      .dg-cli-reclamo small { color:var(--dg-text-dim); font-size:13px; overflow-wrap:anywhere; }
+      @media (max-width:900px) {
+        .dg-cli-arriba .dg-pedido-search { flex:1 1 100%; }
+        .dg-cli-filtros { gap:6px; }
+        .dg-cli-filtro { min-height:38px; padding:0 11px; font-size:13px; }
+        .dg-cli-titulos, .dg-cli-resto { display:none; }
+        .dg-cli-fila { grid-template-columns:38px minmax(0,1fr) auto 16px; gap:5px 10px; padding:10px 11px; }
+        .dg-cli-ini { width:38px; height:38px; }
+        .dg-cli-quien { grid-column:2; }
+        .dg-cli-total { grid-column:3; align-self:start; line-height:24px; }
+        .dg-cli-chips { grid-column:1 / 3; grid-row:2; min-width:0; display:flex; flex-wrap:wrap; align-items:center; gap:4px 9px; }
+        .dg-cli-ultima { grid-column:3; grid-row:2; }
+        .dg-cli-flecha { grid-column:4; grid-row:1 / 3; }
+        .dg-cli-compras { font-size:13px; }
+        .dg-cli-cuerpo { grid-template-columns:minmax(0,1fr); gap:16px; padding:12px 11px; }
+        .dg-cli-datos { display:grid; grid-template-columns:1fr 1fr; gap:10px 12px; }
+        .dg-cli-dir, .dg-cli-wa { grid-column:1 / 3; }
+        .dg-cli-compra { grid-template-columns:minmax(0,1fr) auto; gap:2px 10px; }
+        .dg-cli-paso { grid-column:1; grid-row:3; }
+        .dg-cli-plata { grid-column:2; grid-row:1; flex-direction:row; align-items:baseline; gap:8px; }
+        .dg-cli-compra > button { grid-column:2; grid-row:2 / 4; justify-self:end; align-self:center; }
       }
       .dg-hist-tabs { display:inline-flex; gap:4px; }
       .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
