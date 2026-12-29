@@ -2561,6 +2561,8 @@ function App() {
   const syncVersionsRef = useRef({});
   const incomesRef = useRef(null);
   const colaIngresosRef = useRef(Promise.resolve());
+  const quotesRef = useRef(null);
+  const colaPresupuestosRef = useRef(Promise.resolve());
   const syncRefreshingRef = useRef(false);
   const pedidosRefreshingRef = useRef(false);
   const localWritesRef = useRef({});
@@ -3394,7 +3396,27 @@ function App() {
   async function persistPurchases(next) { guardar("payments", next, () => setPurchases(next)); }
   async function persistIncomes(next) { guardar("incomes", next, () => setIncomes(next)); }
   async function persistQuoteConfig(next) { guardar("quote-config", next, () => setQuoteConfig(next)); }
-  async function persistQuotes(next) { guardar("quotes", next, () => setQuotes(next)); }
+  // Los presupuestos se guardan solos al copiarlos, desde varios teléfonos a la
+  // vez: antes de sumar uno se mira si la lista cambió en otro lado (como con los
+  // ingresos) y se trabaja sobre esa. En fila, así dos seguidos no se pisan.
+  quotesRef.current = quotes;
+  function cambiarPresupuestos(cambio) {
+    colaPresupuestosRef.current = colaPresupuestosRef.current.then(async () => {
+      let base = quotesRef.current || [];
+      try {
+        const [v] = await storage.getVersions(["quotes"]);
+        const conocida = syncVersionsRef.current.quotes;
+        if (v?.updated_at && (!conocida || v.updated_at > conocida)) {
+          const [row] = await storage.getMany(["quotes"]);
+          const fresca = row ? JSON.parse(row.value) : null;
+          if (Array.isArray(fresca)) { base = fresca; if (row.updated_at) syncVersionsRef.current.quotes = row.updated_at; }
+        }
+      } catch (e) { /* sin conexión: sobre lo que hay en pantalla */ }
+      const next = cambio(base);
+      quotesRef.current = next;
+      await guardar("quotes", next, () => setQuotes(next));
+    }).catch(() => {});
+  }
   async function persistLeads(next) { guardar("leads", next, () => setLeads(next)); }
   async function persistVendedores(next) { guardar("vendedores", next, () => setVendedores(next)); }
   // Guarda pedidos por fila individual: solo toca en la base los pedidos que
@@ -3831,7 +3853,7 @@ function App() {
             incomes={incomes} onChangeIncomes={persistIncomes}
             purchases={purchases} onChangePurchases={persistPurchases}
             quoteConfig={quoteConfig} onChangeQuoteConfig={persistQuoteConfig}
-            quotes={quotes} onChangeQuotes={persistQuotes}
+            quotes={quotes} onCambiarQuotes={cambiarPresupuestos}
             leads={leads} onChangeLeads={persistLeads}
             onCreateIncome={createIncomeFromPedido}
             onCreatePurchase={createPurchaseEntry}
@@ -30277,16 +30299,57 @@ function etiquetaEspejo(espejo, i) {
 // De menor a mayor demora: para un presupuesto con varios espejos vale el más lento.
 const ORDEN_TIEMPOS = ["5 a 7 días hábiles", "10 a 12 días hábiles", "25 días hábiles"];
 
-function QuotePage({ config, onConfigChange, quotes, onQuotesChange, isAdmin, onPasarAPedido }) {
+// ===== EL PRESUPUESTO SE GUARDA SOLO (29/12/2026) ===========================
+// Facundo: «lo usan sin guardar. Que copiar el mensaje sea lo principal y que se
+// guarde solo». Queda guardado al copiarlo, al mandarlo por WhatsApp o al
+// imprimirlo:
+//   · uno por cliente: si se le cambia algo y se vuelve a copiar, se corrige el
+//     mismo, no se suma otro;
+//   · sin nombre ni celular también queda, aparte, y sin pedir seguimiento;
+//   · los que se guardaron solos se van a los 60 días; quedan los últimos 60 con
+//     nombre y los últimos 15 sin nombre: la lista baja entera a cada teléfono.
+const DIAS_PRESUPUESTO_SOLO = 60, PRESUPUESTOS_CON_NOMBRE = 60, PRESUPUESTOS_SIN_NOMBRE = 15;
+// Pasados estos días sin respuesta deja de pedir que le escriban.
+const DIAS_PRESUPUESTO_FRIO = 15;
+function quienPresupuesto(q) {
+  const cel = String(q?.celular || "").replace(/\D/g, ""), nombre = String(q?.cliente || "").trim().toLowerCase();
+  return { cel: cel.length >= 6 ? cel.slice(-8) : "", nombre: nombre === "sin nombre" ? "" : nombre };
+}
+const tieneCliente = (q) => { const x = quienPresupuesto(q); return !!(x.cel || x.nombre); };
+// Lo que se cotizó, sin los id: para saber si es el mismo que ya se guardó.
+const loCotizado = (en) => JSON.stringify([en?.tipoCliente, en?.envioInterior, !!en?.efectivoSinFactura, (en?.espejos || []).map(({ id, ...e }) => e)]);
+// ¿Es el que se guardó recién, corregido? `ultimo` es { id, cel, nombre, cotizado, fecha }.
+// Si le agregaron el celular después de copiarlo sigue siendo el mismo; si
+// cambiaron el nombre por otro, es de otra persona y va aparte.
+function esElMismoPresupuesto(ultimo, quien, cotizado) {
+  if (!ultimo) return false;
+  if (!ultimo.cel && !ultimo.nombre) return ultimo.cotizado === cotizado;
+  return ultimo.cel && quien.cel ? ultimo.cel === quien.cel : !!ultimo.nombre && ultimo.nombre === quien.nombre;
+}
+function conElPresupuesto(lista, q, hoyIso) {
+  let sinNombre = 0, conNombre = 0;
+  const limite = isoLocal(sumarDias(new Date(`${hoyIso}T12:00:00`), -DIAS_PRESUPUESTO_SOLO));
+  return [q, ...(lista || []).filter((x) => x && x.id !== q.id)].filter((x) => {
+    if (!x.solo) return true;
+    if (String(x.fecha || "") < limite) return false;
+    return tieneCliente(x) ? ++conNombre <= PRESUPUESTOS_CON_NOMBRE : ++sinNombre <= PRESUPUESTOS_SIN_NOMBRE;
+  });
+}
+
+function QuotePage({ config, onConfigChange, quotes, onCambiarQuotes, isAdmin, onPasarAPedido }) {
   const [cliente, setCliente] = useState("");
   const [celular, setCelular] = useState("");
   const [tipoCliente, setTipoCliente] = useState("Consumidor Final");
   const [envioInterior, setEnvioInterior] = useState("No");
   const [espejos, setEspejos] = useState(() => [nuevoEspejoPresupuesto()]);
-  const [abierto, setAbierto] = useState(null);
+  // El primero arranca abierto: lo primero que se hace siempre es poner la medida.
+  const [abierto, setAbierto] = useState(() => espejos[0].id);
   const [showConfig, setShowConfig] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [guardado, setGuardado] = useState(null); // el que quedó guardado: { id, cel, nombre, cotizado, fecha }
+  const [barra, setBarra] = useState(true); // en el celular, el precio y «Copiar» siempre a mano
+  const [verTodos, setVerTodos] = useState(false);
+  const botonCopiar = useRef(null);
   const [efectivoSinFactura, setEfectivoSinFactura] = useState(false);
 
   // Cada espejo se cotiza con el MISMO motor de siempre. Lo único que cambia
@@ -30350,14 +30413,27 @@ function QuotePage({ config, onConfigChange, quotes, onQuotesChange, isAdmin, on
     setAbierto(null);
   }
 
-  function copyMessage() {
-    if (navigator.clipboard) navigator.clipboard.writeText(mensaje).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); });
+  useEffect(() => {
+    if (!botonCopiar.current || typeof IntersectionObserver === "undefined") return undefined;
+    const mira = new IntersectionObserver(([e]) => setBarra(!e.isIntersecting), { rootMargin: "0px 0px -70px 0px" });
+    mira.observe(botonCopiar.current);
+    return () => mira.disconnect();
+  }, []);
+  // Lo que está en pantalla, ¿es lo mismo que quedó guardado?
+  const cotizado = loCotizado({ tipoCliente, envioInterior, efectivoSinFactura, espejos });
+  const quien = quienPresupuesto({ cliente, celular });
+  const alDia = !!guardado && guardado.cotizado === cotizado && guardado.cel === quien.cel && guardado.nombre === quien.nombre;
+  async function copyMessage() {
+    if (!(await copiarAlPortapapeles(mensaje))) { window.alert("No se pudo copiar. Mantené apretado el mensaje de abajo y copialo desde ahí."); return; }
+    setCopied(true); setTimeout(() => setCopied(false), 2500);
+    guardarSolo();
   }
-  function saveQuote() {
+  function guardarSolo() {
+    if (alDia && guardado.fecha === isoLocal(new Date())) return;
     const uno = lineas.length === 1 ? lineas[0] : null;
     const q = {
-      id: uid(), fecha: new Date().toISOString().slice(0, 10),
-      cliente: cliente || "Sin nombre", celular: celular || "",
+      fecha: isoLocal(new Date()), cuando: new Date().toISOString(), solo: true,
+      cliente: cliente.trim() || "Sin nombre", celular: celular || "",
       resumen: uno
         ? `${uno.espejo.tipoProducto} ${medidaParaTexto(uno.espejo.ancho, uno.espejo.alto, uno.result.tipoComercialDisplay)}${uno.espejo.sinLed ? " sin LED" : ""}${cant(uno.espejo) > 1 ? ` ×${cant(uno.espejo)}` : ""}`
         : `${lineas.length} espejos · ${unidades} unidad${unidades === 1 ? "" : "es"}`,
@@ -30370,7 +30446,7 @@ function QuotePage({ config, onConfigChange, quotes, onQuotesChange, isAdmin, on
       precioTransferencia: totalTransferencia, precio3Cuotas: total3Cuotas,
       // Desde el 27/10: el estado, todo lo cargado (para volver a abrirlo) y
       // cada espejo ya traducido a pedido (para pasarlo sin cargar de nuevo).
-      estado: "esperando",
+      estado: quien.cel || quien.nombre ? "esperando" : "",
       entradas: { tipoCliente, envioInterior, efectivoSinFactura, espejos },
       paraPedido: {
         efectivo: efectivoSinFactura,
@@ -30379,12 +30455,26 @@ function QuotePage({ config, onConfigChange, quotes, onQuotesChange, isAdmin, on
           : roundTo1000(l.result.totalPedidoTransferencia))),
       },
     };
-    onQuotesChange([q, ...quotes]);
-    setSaved(true); setTimeout(() => setSaved(false), 2000);
+    q.id = esElMismoPresupuesto(guardado, quien, cotizado) ? guardado.id : uid();
+    setGuardado({ id: q.id, ...quien, cotizado, fecha: q.fecha });
+    onCambiarQuotes((lista) => conElPresupuesto(lista, q, q.fecha));
   }
-  function removeQuote(id) { onQuotesChange(quotes.filter((q) => q.id !== id)); }
+  // Se copió y después le pusieron el nombre o el celular: queda con eso, sin
+  // tener que copiarlo otra vez.
+  function ponerleNombre() {
+    if (guardado && !alDia && guardado.cotizado === cotizado && (quien.cel || quien.nombre) && esElMismoPresupuesto(guardado, quien, cotizado)) guardarSolo();
+  }
+  function empezarOtro() {
+    if (!alDia && (cliente || espejos.length > 1) && !window.confirm("¿Empezar uno nuevo?\n\nEste todavía no lo copiaste, así que no queda guardado.")) return;
+    const e = nuevoEspejoPresupuesto();
+    setCliente(""); setCelular(""); setTipoCliente("Consumidor Final"); setEnvioInterior("No"); setEfectivoSinFactura(false);
+    setEspejos([e]); setAbierto(e.id); setGuardado(null); setCopied(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  function removeQuote(id) { onCambiarQuotes((lista) => lista.filter((q) => q.id !== id)); if (guardado?.id === id) setGuardado(null); }
   function cambiarEstadoQuote(id, estado) {
-    onQuotesChange(quotes.map((q) => (q.id === id ? { ...q, estado, estadoFecha: new Date().toISOString().slice(0, 10) } : q)));
+    onCambiarQuotes((lista) => lista.map((q) => (q.id === id ? { ...q, estado, estadoFecha: isoLocal(new Date()) } : q)));
+    if (guardado?.id === id && estado !== "esperando") setGuardado(null);
   }
   // Vuelve a cargar el presupuesto tal cual en la calculadora de arriba.
   function reabrirQuote(q) {
@@ -30395,7 +30485,14 @@ function QuotePage({ config, onConfigChange, quotes, onQuotesChange, isAdmin, on
     setTipoCliente(en.tipoCliente || "Consumidor Final");
     setEnvioInterior(en.envioInterior || "No");
     setEfectivoSinFactura(!!en.efectivoSinFactura);
-    setEspejos((en.espejos || []).map((e) => ({ ...nuevoEspejoPresupuesto(e), id: uid() })));
+    const traidos = (en.espejos || []).map((e) => ({ ...nuevoEspejoPresupuesto(e), id: uid() }));
+    setEspejos(traidos); setAbierto(traidos.length === 1 ? traidos[0].id : null);
+    // Si se le cambia algo y se copia de nuevo, se corrige este mismo. Uno que ya
+    // se cerró no se toca: queda como estaba y el nuevo va aparte.
+    setGuardado(["aceptado", "perdido"].includes(q.estado) ? null : {
+      id: q.id, ...quienPresupuesto(q), fecha: q.fecha,
+      cotizado: loCotizado({ tipoCliente: en.tipoCliente || "Consumidor Final", envioInterior: en.envioInterior || "No", efectivoSinFactura: !!en.efectivoSinFactura, espejos: traidos }),
+    });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   function pasarAPedido(q) {
@@ -30411,19 +30508,53 @@ function QuotePage({ config, onConfigChange, quotes, onQuotesChange, isAdmin, on
   // La lista: primero los que esperan respuesta (todos), después los últimos
   // 12 del resto. Los viejos (de antes del 27/10) no tienen estado.
   const esperando = quotes.filter((q) => q.estado === "esperando");
-  const sinRespuesta = esperando.filter((q) => diasDesdeIso(q.fecha) >= DIAS_PRESUPUESTO_SIN_RESPUESTA);
-  const listaQuotes = [...esperando, ...quotes.filter((q) => q.estado !== "esperando").slice(0, 12)];
+  const estaTarde = (q) => q.estado === "esperando" && diasDesdeIso(q.fecha) >= DIAS_PRESUPUESTO_SIN_RESPUESTA && !(q.solo && diasDesdeIso(q.fecha) > DIAS_PRESUPUESTO_FRIO);
+  const sinRespuesta = esperando.filter(estaTarde);
+  const sueltos = quotes.filter((q) => q.solo && !q.estado && !tieneCliente(q));
+  const listaQuotes = [...esperando, ...quotes.filter((q) => q.estado !== "esperando" && !sueltos.includes(q)).slice(0, 12)];
+  const copiar = (clase) => <button type="button" className={`dg-btn-primary dg-presu-copiar ${clase} ${copied ? "dg-presu-copiado" : ""}`} onClick={copyMessage}>{copied ? <Check size={20} /> : <Copy size={20} />} {copied ? "Copiado" : "Copiar mensaje"}</button>;
+
+  function tarjetaGuardada(q) {
+    const dias = diasDesdeIso(q.fecha);
+    const tarde = estaTarde(q);
+    const wa = waLink(q.celular);
+    return (
+      <div className={`dg-presu-guardado ${tarde ? "dg-presu-guardado-tarde" : ""} ${q.estado ? `dg-presu-${q.estado}` : ""}`} key={q.id}>
+        <div className="dg-presu-guardado-fila">
+          <div className="dg-pago-info">
+            <span>{q.cliente} — {q.resumen || `${q.tipoProducto} ${q.medida} cm${q.cantidad > 1 ? ` ×${q.cantidad}` : ""}`}</span>
+            <span className="dg-pago-meta">{fechaEntregaCorta(q.fecha) || q.fecha}{dias > 0 ? ` · hace ${dias} ${dias === 1 ? "día" : "días"}` : ` · hoy${q.cuando ? ` ${horaCorta(q.cuando)}` : ""}`}{tarde ? " · sin respuesta" : ""}</span>
+          </div>
+          <span className="dg-pago-monto">{fmtMoney(roundTo1000(q.precioTransferencia))}</span>
+        </div>
+        <div className="dg-presu-guardado-acciones">
+          <select value={q.estado || ""} onChange={(e) => cambiarEstadoQuote(q.id, e.target.value)} aria-label="Estado del presupuesto">
+            {!q.estado && <option value="">Sin estado</option>}
+            {Object.entries(ESTADOS_PRESUPUESTO).map(([id, x]) => <option key={id} value={id}>{x.label}</option>)}
+          </select>
+          {q.estado === "esperando" && wa && (
+            <a className="dg-btn-ghost dg-mini-btn" href={`${wa}?text=${encodeURIComponent(mensajeSeguimientoPresupuesto(q))}`} target="_blank" rel="noopener noreferrer">
+              <MessageCircle size={13} /> Escribirle
+            </a>
+          )}
+          {q.entradas && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => reabrirQuote(q)}><RotateCcw size={13} /> Reabrir</button>}
+          {q.paraPedido && onPasarAPedido && <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => pasarAPedido(q)}><ShoppingCart size={13} /> Pasar a pedido</button>}
+          <button className="dg-icon-btn dg-task-del" onClick={() => removeQuote(q.id)} aria-label="Borrar el presupuesto"><Trash2 size={14} /></button>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="dg-page">
+    <div className="dg-page dg-presu-pagina">
       <div className="dg-quote-grid">
         <div className="dg-quote-form">
 
           <div className="dg-section-card">
-            <div className="dg-section-header"><User size={14} /> Cliente y entrega</div>
+            <div className="dg-section-header dg-presu-cab"><User size={14} /> Cliente y entrega <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={empezarOtro} aria-label="Nuevo presupuesto"><Plus size={13} /> Nuevo</button></div>
             <div className="dg-field-grid">
-              <Field label="Nombre del cliente"><input value={cliente} onChange={(e) => setCliente(e.target.value)} placeholder="Opcional" /></Field>
-              <Field label="Celular"><input value={celular} onChange={(e) => setCelular(e.target.value)} placeholder="Ej: 5491122334455" /></Field>
+              <Field label="Nombre del cliente"><input value={cliente} onChange={(e) => setCliente(e.target.value)} onBlur={ponerleNombre} placeholder="Opcional" /></Field>
+              <Field label="Celular"><input inputMode="tel" value={celular} onChange={(e) => setCelular(e.target.value)} onBlur={ponerleNombre} placeholder="Ej: 5491122334455" /></Field>
               <Field label="Tipo de cliente">
                 <select value={tipoCliente} onChange={(e) => setTipoCliente(e.target.value)}>
                   <option>Consumidor Final</option><option>Revendedor</option>
@@ -30575,7 +30706,18 @@ function QuotePage({ config, onConfigChange, quotes, onQuotesChange, isAdmin, on
             <span className="dg-price-label">{lineas.length > 1 ? `Total del presupuesto (${unidades} ${unidades === 1 ? "espejo" : "espejos"}) · transferencia` : "Transferencia (con IVA)"}</span>
             <strong className="dg-price-main">{fmtMoney(roundTo1000(totalTransferencia))}</strong>
             {total3Cuotas && <span className="dg-price-sub">{fmtMoney(roundTo1000(total3Cuotas))} en 3 cuotas</span>}
+            <span className="dg-price-sub">{tiempoFabricacion}{unidades > 1 ? ` · ${unidades} espejos` : ""}</span>
           </div>
+
+          <div className="dg-presu-mandar" ref={botonCopiar}>
+            {copiar("")}
+            <p className={alDia ? "dg-presu-ya" : ""} role="status">{!alDia ? "Al copiarlo queda guardado." : quien.cel || quien.nombre ? "Quedó guardado." : "Quedó guardado sin nombre. Ponele nombre y celular para poder escribirle después."}</p>
+            <div className="dg-quote-actions">
+              {waLink(celular) && <a className="dg-btn-ghost" href={`${waLink(celular)}?text=${encodeURIComponent(mensaje)}`} target="_blank" rel="noopener noreferrer" onClick={guardarSolo}><MessageCircle size={14} /> Enviar por WhatsApp</a>}
+              <button type="button" className="dg-btn-ghost" onClick={() => { guardarSolo(); window.print(); }}><Printer size={14} /> Imprimir o PDF</button>
+            </div>
+          </div>
+          <pre className="dg-mensaje-text">{mensaje}</pre>
 
           {/* Solo si el cliente lo pide: si no, ni aparece. */}
           <label className="dg-check-inline dg-efectivo-check">
@@ -30609,11 +30751,6 @@ function QuotePage({ config, onConfigChange, quotes, onQuotesChange, isAdmin, on
             </div>
           )}
 
-          <div className="dg-quote-meta">
-            <div><span>Tiempo de fabricación</span><strong>{tiempoFabricacion}</strong></div>
-            <div><span>Unidades</span><strong>{unidades}</strong></div>
-          </div>
-
           <details className="dg-quote-internos">
             <summary>Costos y márgenes</summary>
             <div className="dg-quote-meta">
@@ -30624,59 +30761,26 @@ function QuotePage({ config, onConfigChange, quotes, onQuotesChange, isAdmin, on
             </div>
           </details>
 
-          <div className="dg-mensaje-box">
-            <div className="dg-quote-section-title">Mensaje para el cliente</div>
-            <pre className="dg-mensaje-text">{mensaje}</pre>
-            <div className="dg-quote-actions">
-              <button className="dg-btn-ghost" onClick={copyMessage}>{copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copiado" : "Copiar mensaje"}</button>
-              {waLink(celular)
-                ? <a className="dg-btn-primary" href={`${waLink(celular)}?text=${encodeURIComponent(mensaje)}`} target="_blank" rel="noopener noreferrer"><MessageCircle size={14} /> Enviar por WhatsApp</a>
-                : <span className="dg-pago-meta" style={{ alignSelf: "center" }}>Cargá el celular para enviar por WhatsApp</span>}
-              <button className="dg-btn-ghost" onClick={() => window.print()}><Printer size={14} /> Vista de impresión (PDF)</button>
-              <button className="dg-btn-ghost" onClick={saveQuote}>{saved ? <Check size={14} /> : <Save size={14} />} {saved ? "Guardado" : "Guardar cotización"}</button>
-            </div>
-          </div>
         </div>
       </div>
+      {barra && <div className={`dg-presu-barra ${isAdmin ? "dg-presu-barra-angosta" : ""}`}><span><small>Transferencia</small><strong>{fmtMoney(roundTo1000(totalTransferencia))}</strong></span>{copiar("dg-presu-copiar-chico")}</div>}
 
       {quotes.length > 0 && (
         <div className="dg-quotes-history">
-          <div className="dg-quote-section-title"><ClipboardList size={14} style={{ marginRight: 6, verticalAlign: "-2px" }} />Cotizaciones guardadas</div>
+          {listaQuotes.length > 0 && <div className="dg-quote-section-title"><ClipboardList size={14} style={{ marginRight: 6, verticalAlign: "-2px" }} />Presupuestos guardados</div>}
           {sinRespuesta.length > 0 && (
             <p className="dg-presu-aviso"><AlertTriangle size={13} /> {sinRespuesta.length} {sinRespuesta.length === 1 ? "presupuesto lleva" : "presupuestos llevan"} {DIAS_PRESUPUESTO_SIN_RESPUESTA} días o más sin respuesta. Escribiles para saber si siguen interesados.</p>
           )}
           <div className="dg-presu-guardados">
-            {listaQuotes.map((q) => {
-              const dias = diasDesdeIso(q.fecha);
-              const tarde = q.estado === "esperando" && dias >= DIAS_PRESUPUESTO_SIN_RESPUESTA;
-              const wa = waLink(q.celular);
-              return (
-                <div className={`dg-presu-guardado ${tarde ? "dg-presu-guardado-tarde" : ""} ${q.estado ? `dg-presu-${q.estado}` : ""}`} key={q.id}>
-                  <div className="dg-presu-guardado-fila">
-                    <div className="dg-pago-info">
-                      <span>{q.cliente} — {q.resumen || `${q.tipoProducto} ${q.medida} cm${q.cantidad > 1 ? ` ×${q.cantidad}` : ""}`}</span>
-                      <span className="dg-pago-meta">{fechaEntregaCorta(q.fecha) || q.fecha}{dias > 0 ? ` · hace ${dias} ${dias === 1 ? "día" : "días"}` : " · hoy"}{tarde ? " · sin respuesta" : ""}</span>
-                    </div>
-                    <span className="dg-pago-monto">{fmtMoney(roundTo1000(q.precioTransferencia))}</span>
-                  </div>
-                  <div className="dg-presu-guardado-acciones">
-                    <select value={q.estado || ""} onChange={(e) => cambiarEstadoQuote(q.id, e.target.value)} aria-label="Estado del presupuesto">
-                      {!q.estado && <option value="">Sin estado</option>}
-                      {Object.entries(ESTADOS_PRESUPUESTO).map(([id, x]) => <option key={id} value={id}>{x.label}</option>)}
-                    </select>
-                    {q.estado === "esperando" && wa && (
-                      <a className="dg-btn-ghost dg-mini-btn" href={`${wa}?text=${encodeURIComponent(mensajeSeguimientoPresupuesto(q))}`} target="_blank" rel="noopener noreferrer">
-                        <MessageCircle size={13} /> Escribirle
-                      </a>
-                    )}
-                    {q.entradas && <button type="button" className="dg-btn-ghost dg-mini-btn" onClick={() => reabrirQuote(q)}><RotateCcw size={13} /> Reabrir</button>}
-                    {q.paraPedido && onPasarAPedido && <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => pasarAPedido(q)}><ShoppingCart size={13} /> Pasar a pedido</button>}
-                    <button className="dg-icon-btn dg-task-del" onClick={() => removeQuote(q.id)} aria-label="Borrar el presupuesto"><Trash2 size={14} /></button>
-                  </div>
-                </div>
-              );
-            })}
+            {(verTodos ? listaQuotes : listaQuotes.slice(0, 8)).map(tarjetaGuardada)}
           </div>
+          {listaQuotes.length > 8 && <button type="button" className="dg-btn-ghost dg-suggest-btn" onClick={() => setVerTodos((v) => !v)}>{verTodos ? "Ver menos" : `Ver los ${listaQuotes.length}`}</button>}
+          {sueltos.length > 0 && (
+            <details className="dg-presu-sueltos">
+              <summary><ChevronRight size={15} /> Copiados sin nombre ({sueltos.length})</summary>
+              <div className="dg-presu-guardados">{sueltos.map(tarjetaGuardada)}</div>
+            </details>
+          )}
         </div>
       )}
 
@@ -31153,7 +31257,7 @@ function EncargadoDelSector({ sector, isAdmin, onUpdate }) {
 function SectorPage({
   sector, session, isAdmin, onUpdate, onRequestLogin, onBack,
   pedidos, onChangePedidos, vendedores, onChangeVendedores, incomes, onChangeIncomes,
-  purchases, onChangePurchases, quoteConfig, onChangeQuoteConfig, quotes, onChangeQuotes,
+  purchases, onChangePurchases, quoteConfig, onChangeQuoteConfig, quotes, onCambiarQuotes,
   leads, onChangeLeads, onCreateIncome, sectors, recursos, onChangeRecursos,
   facturas, onChangeFacturas, caja = [], onChangeCaja = null, pagosPorCompletar = [], onCambiarPagosPorCompletar = null, enviosLogistica, onChangeEnviosLogistica, entregasFallidas = [], onChangeEntregasFallidas = null, reclamos, onChangeReclamos, stockEspejos, onChangeStockEspejos,
   stockMateriales, onChangeStockMateriales, stockTaller, onChangeStockTaller,
@@ -31271,7 +31375,7 @@ function SectorPage({
       {sector.id === "postventa" && canSeePedidos && <AvisosFlotantesPostventa reclamos={reclamos} />}
 
       {subpage === "presupuestador" && (
-        canQuote ? <QuotePage config={quoteConfig} onConfigChange={onChangeQuoteConfig} quotes={quotes} onQuotesChange={onChangeQuotes} isAdmin={isAdmin}
+        canQuote ? <QuotePage config={quoteConfig} onConfigChange={onChangeQuoteConfig} quotes={quotes} onCambiarQuotes={onCambiarQuotes} isAdmin={isAdmin}
           onPasarAPedido={canSeePedidos ? (datos) => { setPresupuestoAPedido(datos); setSubpage("pedidos"); } : undefined} />
           : <LockedPage label="El Presupuestador" onLogin={onRequestLogin} />
       )}
@@ -34821,6 +34925,36 @@ function Style() {
       }
       .dg-solas { margin:0 0 8px; padding:0 2px; font-size:14px; color:var(--dg-text-dim); }
       .dg-solas-abajo { margin:14px 0 0; }
+      /* ===== Presupuestador: copiar es lo principal (29/12/2026) ===== */
+      .dg-presu-cab .dg-btn-ghost { margin-left:auto; letter-spacing:0; text-transform:none; white-space:nowrap; }
+      .dg-presu-pagina a.dg-btn-ghost { text-decoration:none; }
+      .dg-presu-pagina .dg-efectivo-check { margin:4px 0 14px; }
+      @media (min-width:900px) {
+        .dg-presu-guardado { display:flex; align-items:center; gap:16px; }
+        .dg-presu-guardado-fila { flex:1 1 auto; min-width:0; }
+        .dg-presu-guardado-acciones { flex:none; margin-top:0; }
+      }
+      .dg-presu-mandar { margin-bottom:12px; }
+      .dg-presu-copiar { width:100%; min-height:56px; justify-content:center; gap:10px; font-size:18px; font-weight:700; }
+      .dg-presu-copiar.dg-presu-copiado { background:var(--dg-success); border-color:var(--dg-success); color:var(--dg-bg); box-shadow:none; }
+      .dg-presu-mandar > p { margin:7px 2px 10px; font-size:13px; color:var(--dg-text-dim); }
+      .dg-presu-mandar > p.dg-presu-ya { color:var(--dg-success); font-weight:600; }
+      .dg-presu-mandar .dg-quote-actions > * { flex:1 1 190px; justify-content:center; }
+      .dg-presu-barra { display:none; }
+      .dg-presu-sueltos { margin-top:12px; }
+      .dg-presu-sueltos > summary { display:inline-flex; align-items:center; gap:6px; min-height:40px; font-size:14px; font-weight:600; color:var(--dg-text-dim); cursor:pointer; list-style:none; }
+      .dg-presu-sueltos > summary::-webkit-details-marker { display:none; }
+      .dg-presu-sueltos[open] > summary svg { transform:rotate(90deg); }
+      @media (max-width:760px) {
+        .dg-presu-barra { position:fixed; z-index:44; left:0; right:0; bottom:0; display:flex; align-items:center; gap:12px; padding:9px 14px calc(9px + env(safe-area-inset-bottom, 0px)); background:var(--dg-surface); border-top:1px solid rgba(var(--dg-line-rgb),.18); box-shadow:0 -10px 24px -14px rgba(0,0,0,.45); }
+        .dg-presu-barra-angosta { padding-right:88px; }
+        .dg-presu-barra span { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; }
+        .dg-presu-barra small { font-size:12px; color:var(--dg-text-dim); }
+        .dg-presu-barra strong { font-size:20px; line-height:1.1; white-space:nowrap; }
+        .dg-presu-copiar.dg-presu-copiar-chico { flex:none; width:auto; min-height:46px; padding:0 14px; gap:7px; font-size:15px; }
+        .dg-con-aviso-version .dg-presu-barra { display:none; }
+        .dg-presu-pagina { padding-bottom:88px; }
+      }
       .dg-hist-tabs { display:inline-flex; gap:4px; }
       .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
       .dg-hist-tabs .dg-hist-tab-on { background:var(--dg-surface-2); color:var(--dg-text); border-color:var(--dg-accent); }
@@ -35874,7 +36008,7 @@ function Style() {
       .dg-print-table { display:none; }
       /* El encabezado de la hoja de Fábrica y de Pedidos se veía abajo de la
          lista en pantalla (17/11/2026). Solo sale al imprimir. */
-      @media screen { .dg-print-fabrica, .dg-print-pedidos { display:none; } }
+      @media screen { .dg-print-fabrica, .dg-print-pedidos, .dg-presu-hoja { display:none; } }
 
       @media print {
         body * { visibility:hidden; }
@@ -35893,6 +36027,9 @@ function Style() {
         .dg-print-table th { color:#555; font-weight:600; text-transform:uppercase; font-size:11px; }
         ${ESTILO_HOJA_LISTA}
         .dg-pagina-fabrica > *:not(.dg-print-area) { display:none !important; }
+        /* Lo de la pantalla no se ve pero ocupaba lugar: salían hojas en blanco. */
+        .dg-presu-pagina { padding:0 !important; }
+        .dg-presu-pagina > *:not(.dg-print-area) { display:none !important; }
         .dg-print-total { margin-top:14px; font-family:'JetBrains Mono', monospace; font-size:15px; font-weight:700; color:#7C4A27; text-align:right; }
         /* ---- La hoja del presupuesto ---- */
         /* Va adentro del @media print: estos colores son tinta sobre papel
