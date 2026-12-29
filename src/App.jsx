@@ -2291,7 +2291,7 @@ const CLAVES_DEL_ARRANQUE = [
   "sectors", "last-reset-date", "payments", "incomes", "quote-config", "quotes", "leads", "vendedores",
   "proveedores", "gastos-fijos-plantillas", "deudas-v2", "deudas",
   "anotador-notas", "recursos-venta", "guias-trabajo", "misiones", "tareas-sector", "turnos-postventa",
-  "facturas-manuales", "caja-efectivo", "envios-logistica", "entregas-fallidas", "trabas-taller", "orden-salidas", "accesos-sectores", "orden-fabrica", "stock-taller",
+  "facturas-manuales", "caja-efectivo", "pagos-por-completar", "envios-logistica", "entregas-fallidas", "trabas-taller", "orden-salidas", "accesos-sectores", "orden-fabrica", "stock-taller",
   "empleados-sueldo", "liquidaciones-sueldo", "auditoria", "admins", "integraciones",
 ];
 
@@ -2299,7 +2299,7 @@ const CLAVES_DEL_ARRANQUE = [
 // claves se siguen pidiendo siempre a la base. Y ninguna contraseña: se saca
 // todo campo «clave» (está en admins y en los sectores viejos).
 const CLAVES_FUERA_DE_COPIA = ["payments", "incomes", "deudas-v2", "deudas", "empleados-sueldo", "liquidaciones-sueldo",
-  "gastos-fijos-plantillas", "anotador-notas", "integraciones", "auditoria", "facturas-manuales", "caja-efectivo"];
+  "gastos-fijos-plantillas", "anotador-notas", "integraciones", "auditoria", "facturas-manuales", "caja-efectivo", "pagos-por-completar"];
 const CLAVES_VIEJAS_DE_MIGRACION = ["pedidos", "reclamos", "stock-espejos", "stock-materiales", "admin-key"];
 const VERSION_COPIA = 1;
 function armarCopiaLocal(quien, filasKv, tablas) {
@@ -2317,7 +2317,7 @@ function copiaSirve(copia, sesion) {
 
 const SHARED_SYNC_KEYS = [
   "sectors", "payments", "incomes", "quote-config", "quotes", "leads",
-  "vendedores", "recursos-venta", "guias-trabajo", "turnos-postventa", "facturas-manuales", "caja-efectivo", "envios-logistica", "entregas-fallidas",
+  "vendedores", "recursos-venta", "guias-trabajo", "turnos-postventa", "facturas-manuales", "caja-efectivo", "pagos-por-completar", "envios-logistica", "entregas-fallidas",
   "empleados-sueldo", "liquidaciones-sueldo",
   "auditoria", "admins", "integraciones", "proveedores", "gastos-fijos-plantillas",
   "deudas-v2", "anotador-notas", "misiones",
@@ -2363,6 +2363,7 @@ function App() {
   // pedido, así el motivo no viaja al link del cliente. null = no se leyó.
   const [entregasFallidas, setEntregasFallidas] = useState(null);
   const [caja, setCaja] = useState(null);
+  const [pagosPorCompletar, setPagosPorCompletar] = useState(null);
   // null = todavía no se leyó. Mientras tanto no se traba nada solo: si se
   // escribiera sin haber leído, se pisarían las trabas guardadas.
   const [trabasTaller, setTrabasTaller] = useState(null);
@@ -2685,6 +2686,7 @@ function App() {
       "tareas-sector": (v) => setTareasSector(tareasConDefecto(v)),
       "facturas-manuales": setFacturas,
       "caja-efectivo": (v) => setCaja(Array.isArray(v) ? v : []),
+      "pagos-por-completar": (v) => setPagosPorCompletar(Array.isArray(v) ? v : []),
       "envios-logistica": setEnviosLogistica,
       "entregas-fallidas": (v) => setEntregasFallidas(Array.isArray(v) ? v : []),
       "trabas-taller": (v) => setTrabasTaller(v && typeof v === "object" && !Array.isArray(v) ? v : {}),
@@ -3227,6 +3229,11 @@ function App() {
       setCaja(Array.isArray(filasCaja) ? filasCaja : []);
     } catch (e) { /* queda en null */ }
     try {
+      const pc = await storage.get("pagos-por-completar", true);
+      const leidos = pc ? JSON.parse(pc.value) : [];
+      setPagosPorCompletar(Array.isArray(leidos) ? leidos : []);
+    } catch (e) { /* queda en null y no se pisa nada */ }
+    try {
       const tt = await storage.get("trabas-taller", true);
       const leidas = tt ? JSON.parse(tt.value) : {};
       setTrabasTaller(leidas && typeof leidas === "object" && !Array.isArray(leidas) ? leidas : {});
@@ -3365,11 +3372,13 @@ function App() {
       if (saved?.updated_at) syncVersionsRef.current[clave] = saved.updated_at;
       delete localWritesRef.current[clave];
       setSaveState({ estado: "ok", ts: Date.now() });
+      return true;
     } catch (e) {
       delete localWritesRef.current[clave];
       if (e && e.code === ERROR_COPIA) { setSaveState(modoCopiaRef.current?.error ? { estado: "error", mensaje: "Sin conexión: este cambio no se guardó. Cuando vuelva la conexión, la app se actualiza sola." } : { estado: "idle" }); return; }
       setSaveState({ estado: "error", clave, mensaje: "No se pudo guardar. Revisá la conexión.", reintentar: () => guardar(clave, valor, aplicarEnPantalla, revertir) });
     }
+    return false;
   }
 
   async function persistSectors(visibles) {
@@ -3458,6 +3467,18 @@ function App() {
   async function persistTurnos(next) { guardar("turnos-postventa", next, () => setTurnos(next)); }
   async function persistMisiones(next) { guardar("misiones", next, () => setMisiones(next)); }
   async function persistTareasSector(next) { guardar("tareas-sector", next, () => setTareasSector(next)); }
+  // Lo tocan dos personas desde dos aparatos (una avisa, la otra completa): el
+  // cambio se aplica sobre lo que hay guardado en ese momento, no sobre lo que
+  // se ve en pantalla. Devuelve si quedó guardado.
+  async function cambiarPagosPorCompletar(cambio) {
+    let lista;
+    try {
+      const g = await storage.get("pagos-por-completar", true);
+      lista = g ? JSON.parse(g.value) : [];
+    } catch (e) { return false; }
+    const next = cambio(Array.isArray(lista) ? lista : []);
+    return guardar("pagos-por-completar", next, () => setPagosPorCompletar(next));
+  }
   async function persistCaja(next) { guardar("caja-efectivo", next, () => setCaja(next)); }
   async function persistFacturas(next) { guardar("facturas-manuales", next, () => setFacturas(next)); }
   async function persistEnviosLogistica(next) { guardar("envios-logistica", next, () => setEnviosLogistica(next)); }
@@ -3824,6 +3845,7 @@ function App() {
             facturas={facturas} onChangeFacturas={persistFacturas}
             enviosLogistica={enviosLogistica} onChangeEnviosLogistica={persistSalidasAnotado}
             caja={caja || []} onChangeCaja={caja ? persistCaja : null}
+            pagosPorCompletar={pagosPorCompletar || []} onCambiarPagosPorCompletar={pagosPorCompletar ? cambiarPagosPorCompletar : null}
             entregasFallidas={entregasFallidas || []} onChangeEntregasFallidas={entregasFallidas ? persistEntregasFallidas : null}
             reclamos={reclamos} onChangeReclamos={persistReclamosAnotado}
             stockEspejos={stockEspejos} onChangeStockEspejos={persistStockEspejosAnotado}
@@ -7089,12 +7111,13 @@ function GastosFijosPanel({ plantillas, onChangePlantillas, proveedores, purchas
   );
 }
 
-function FinanzasPanel({ incomes, purchases, sectors, onChangeIncomes, onChangePurchases, proveedores, onChangeProveedores, gastosFijosPlantillas, onChangeGastosFijosPlantillas, empleadosSueldo, liquidaciones, pedidos, driveFacturasUrl, deudas, onChangeDeudas, notasAnotador, onChangeNotasAnotador, session, onRegistrar }) {
+function FinanzasPanel({ pagosPorCompletar = [], onCambiarPagosPorCompletar = null, incomes, purchases, sectors, onChangeIncomes, onChangePurchases, proveedores, onChangeProveedores, gastosFijosPlantillas, onChangeGastosFijosPlantillas, empleadosSueldo, liquidaciones, pedidos, driveFacturasUrl, deudas, onChangeDeudas, notasAnotador, onChangeNotasAnotador, session, onRegistrar }) {
   const [tab, setTab] = useState("resumen");
   const hoyFin = isoLocal(hoyLocal());
   const deudasPendientes = (deudas || []).filter((d) => deudaActiva(d) && tipoDeuda(d) !== "flexible")
     .flatMap(pagosProgramados).sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0));
   const vencidasFin = deudasPendientes.filter((p) => p.fecha < hoyFin);
+  const porCompletar = avisosSinCompletar(pagosPorCompletar, purchases).length;
   const mesActual = new Date().toISOString().slice(0, 7);
 
   const facturacionMes = incomes.filter((i) => (i.fecha || "").slice(0, 7) === mesActual && i.estado === "pagado").reduce((a, i) => a + Number(i.monto || 0), 0);
@@ -7109,7 +7132,7 @@ function FinanzasPanel({ incomes, purchases, sectors, onChangeIncomes, onChangeP
   return (
     <div className="dg-page">
       <div className="dg-quickviews" style={{ marginBottom: 16 }}>
-        <button className={`dg-quickview-btn ${tab === "resumen" ? "dg-quickview-on" : ""}`} onClick={() => setTab("resumen")}><Wallet size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Resumen</button>
+        <button className={`dg-quickview-btn ${tab === "resumen" ? "dg-quickview-on" : ""}`} onClick={() => setTab("resumen")}><Wallet size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Resumen{porCompletar > 0 && <span className="dg-venc-tab-badge">{porCompletar}</span>}</button>
         <button className={`dg-quickview-btn ${tab === "vencimientos" ? "dg-quickview-on" : ""}`} onClick={() => setTab("vencimientos")}><CalendarClock size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Agenda de pagos{vencidasFin.length > 0 && <span className="dg-venc-tab-badge">{vencidasFin.length}</span>}</button>
         <button className={`dg-quickview-btn ${tab === "deudas-tabla" ? "dg-quickview-on" : ""}`} onClick={() => setTab("deudas-tabla")}><Landmark size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Tabla de deudas</button>
         <button className={`dg-quickview-btn ${tab === "gastos" ? "dg-quickview-on" : ""}`} onClick={() => setTab("gastos")}><Receipt size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} />Gastos del mes</button>
@@ -7121,6 +7144,8 @@ function FinanzasPanel({ incomes, purchases, sectors, onChangeIncomes, onChangeP
 
       {tab === "resumen" && (
         <div className="dg-fin-resumen">
+          <PagueAlgo avisos={pagosPorCompletar} onCambiar={onCambiarPagosPorCompletar} purchases={purchases} onChangePurchases={onChangePurchases} deudas={deudas} onChangeDeudas={onChangeDeudas}
+            plantillas={gastosFijosPlantillas} driveUrl={driveFacturasUrl} session={session} onRegistrar={onRegistrar} />
           <AnotadorVoz
             session={session} onRegistrar={onRegistrar}
             purchases={purchases} onChangePurchases={onChangePurchases}
@@ -7452,6 +7477,29 @@ function ProveedorPicker({ proveedores, value, onChange, onCrearRapido }) {
   );
 }
 
+// Manda la factura a la carpeta de Drive. Devuelve { url } o { detalle } con lo
+// que falló. Pasa por una función del servidor: el navegador no puede hablar
+// directo con Apps Script.
+async function mandarFacturaADrive({ driveUrl, archivo, fecha, concepto }) {
+  try {
+    const base64 = await blobABase64(archivo);
+    const ctrl = new AbortController();
+    const tmo = setTimeout(() => ctrl.abort(), 25000);
+    const mime = archivo.type || "image/jpeg";
+    const r = await fetch("/api/subir-factura-drive", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scriptUrl: String(driveUrl).trim(), base64, fecha: fecha || "", mime,
+        nombre: `factura-${(concepto || "compra").slice(0, 30).replace(/[^\w-]+/g, "_")}-${Date.now()}.${/pdf/.test(mime) ? "pdf" : "jpg"}`,
+      }),
+      signal: ctrl.signal,
+    }).finally(() => clearTimeout(tmo));
+    let datos = null; try { datos = await r.json(); } catch (e) { datos = null; }
+    if (r.ok && datos && datos.ok) return { url: datos.url || "" };
+    return { detalle: (datos && datos.error) || `HTTP ${r.status}` };
+  } catch (e) { return { detalle: "no se pudo conectar" }; }
+}
+
 // La factura de una compra o un gasto (rehecho el 24/12/2026). La usan el botón
 // $ y Finanzas › Egresos: se elige o se saca la foto, se guarda en Supabase y
 // se lee sola. A Drive va recién al guardar, con la fecha definitiva: antes se
@@ -7504,25 +7552,8 @@ function useFacturaFoto({ driveUrl }) {
     const url = f.url || (await subida.current) || "";
     if (!url) return { problema: "subida" };
     if (saltearDrive || !String(driveUrl || "").trim()) return { facturaUrl: url, facturaDriveUrl: "" };
-    try {
-      const base64 = await blobABase64(f.archivo);
-      const ctrl = new AbortController();
-      const tmo = setTimeout(() => ctrl.abort(), 25000);
-      // Pasa por una función del servidor: el navegador no puede hablar
-      // directo con Apps Script.
-      const mime = f.archivo.type || "image/jpeg";
-      const r = await fetch("/api/subir-factura-drive", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scriptUrl: String(driveUrl).trim(), base64, fecha: fecha || "", mime,
-          nombre: `factura-${(concepto || "compra").slice(0, 30).replace(/[^\w-]+/g, "_")}-${Date.now()}.${/pdf/.test(mime) ? "pdf" : "jpg"}`,
-        }),
-        signal: ctrl.signal,
-      }).finally(() => clearTimeout(tmo));
-      let datos = null; try { datos = await r.json(); } catch (e) { datos = null; }
-      if (r.ok && datos && datos.ok) return { facturaUrl: url, facturaDriveUrl: datos.url || "" };
-      return { problema: "drive", detalle: (datos && datos.error) || `HTTP ${r.status}` };
-    } catch (e) { return { problema: "drive", detalle: "no se pudo conectar" }; }
+    const r = await mandarFacturaADrive({ driveUrl, archivo: f.archivo, fecha, concepto });
+    return r.detalle ? { problema: "drive", detalle: r.detalle } : { facturaUrl: url, facturaDriveUrl: r.url };
   }
   return {
     ...f, cargar, quitar, alGuardar,
@@ -18085,6 +18116,269 @@ function FacturasPendientesPanel({ facturas, onChange }) {
   );
 }
 // ===== FIN FACTURAS PENDIENTES ===============================================
+
+// ===== PAGUÉ ALGO (Finanzas › Resumen, 29/12/2026) ===========================
+// Sergio paga y Facundo anota. Decisión de Facundo: «Foto en la app»: Sergio
+// toca «Pagué algo», saca la foto y pone el monto; a Facundo le queda en una
+// lista «por completar». Ahí elige si era un gasto, una cuota de la agenda o un
+// gasto fijo, y recién entonces pasa a Compras (y marca la cuota).
+// Un aviso es { id, monto, fecha, cuando, quien, foto, nota, leido }.
+const idDelGasto = (aviso) => `aviso-${aviso.id}`;
+// Uno que ya está en Compras no se vuelve a pedir, aunque haya quedado en la
+// lista porque se cortó la conexión justo en el medio.
+function avisosSinCompletar(avisos, compras) {
+  const hechos = new Set((compras || []).map((c) => c && c.id));
+  return (avisos || []).filter((a) => a && a.id && !hechos.has(idDelGasto(a)))
+    .sort((a, b) => String(a.cuando || "").localeCompare(String(b.cuando || "")));
+}
+// Lo que puede haber sido: la próxima cuota de cada deuda y los gastos fijos que
+// todavía no se cargaron en ese mes.
+function opcionesDelPago({ deudas, plantillas, compras, fecha }) {
+  const mes = String(fecha || "").slice(0, 7);
+  const cuotas = (deudas || []).filter((d) => d && deudaActiva(d) && tipoDeuda(d) !== "flexible")
+    .map((d) => pagosProgramados(d)[0]).filter(Boolean).sort((a, b) => a.fecha.localeCompare(b.fecha))
+    .map((p) => ({ valor: `deuda:${p.clave}`, clase: "deuda", nombre: `${nombreDeuda(p.deuda)}${p.etiqueta ? ` · ${p.etiqueta}` : ""}`, busca: nombreDeuda(p.deuda), monto: p.monto, vence: p.fecha, prox: p }));
+  const fijos = (plantillas || []).filter((pl) => pl && !(compras || []).some((c) => c.plantillaId === pl.id && String(c.fecha || "").slice(0, 7) === mes))
+    .map((pl) => ({ valor: `fijo:${pl.id}`, clase: "fijo", nombre: pl.concepto, busca: pl.concepto, monto: Number(pl.montoEstimado) || 0, plantilla: pl }));
+  return [...cuotas, ...fijos];
+}
+// Las que más se parecen, por el monto exacto o porque lo que escribió nombra
+// esa deuda. Se ofrecen con un botón: nunca se eligen solas.
+function sugerenciasDelPago(aviso, opciones) {
+  const nota = ` ${sinAcentos(`${aviso.nota || ""} ${aviso.leido?.concepto || ""}`)} `;
+  const puntos = (o) => {
+    const palabras = sinAcentos(o.busca).split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !["tarjeta", "prestamo", "cuota", "pago", "plan"].includes(w));
+    return (o.monto > 0 && Math.abs(o.monto - aviso.monto) < 1 ? 2 : 0) + (palabras.some((w) => nota.includes(w)) ? 1 : 0);
+  };
+  return opciones.map((o) => ({ o, p: puntos(o) })).filter((x) => x.p > 0).sort((a, b) => b.p - a.p).slice(0, 2).map((x) => x.o);
+}
+// Lo que se guarda al completar uno: el gasto de Compras y, si era una cuota,
+// la deuda con ese pago hecho.
+function pagoCompletado(aviso, d, opcion, quien) {
+  const comun = { monto: d.monto, fecha: d.fecha, estado: "pagado", cuentaBanco: d.cuenta || "", facturaUrl: aviso.foto || "", facturaDriveUrl: d.facturaDriveUrl || "", conIva: !!d.conIva, cargadoPor: aviso.quien || quien };
+  const id = idDelGasto(aviso);
+  if (opcion?.clase === "deuda") {
+    const { deuda } = opcion.prox;
+    return { egreso: { ...egresoDePagoDeuda(deuda, opcion.prox, d.monto, id, d.fecha, quien), ...comun }, deuda: deudaConPago(deuda, opcion.prox, d.monto, id, quien, d.fecha) };
+  }
+  const base = { id, ...comun, detalle: aviso.nota && aviso.nota !== d.concepto ? aviso.nota : "", sectorId: "", origen: "pague-algo", proveedorId: "", gastoFijo: false };
+  if (opcion?.clase === "fijo") return { egreso: { ...base, concepto: opcion.plantilla.concepto, tipo: "administracion", proveedorId: opcion.plantilla.proveedorId || "", gastoFijo: true, plantillaId: opcion.plantilla.id } };
+  return { egreso: { ...base, concepto: d.concepto, tipo: d.tipo } };
+}
+
+function PagueAlgoModal({ onClose, onGuardar }) {
+  const [monto, setMonto] = useState("");
+  const [nota, setNota] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState("");
+  const [listo, setListo] = useState(null);
+  const [leido, setLeido] = useState(null);
+  const id = useRef(uid());   // el mismo si hay que reintentar: así no se repite
+  const foto = useFacturaFoto({ driveUrl: "" });
+  const n = Math.abs(montoEscrito(monto));
+  const hayFoto = !!foto.archivo || foto.subiendo;
+  useEffect(() => { if (hayFoto) setError(""); }, [hayFoto]);
+  const falta = !n ? "Poné cuánto pagaste." : !hayFoto && !nota.trim() ? "Sacá la foto o escribí qué fue." : "";
+
+  async function guardar() {
+    if (guardando) return;
+    if (falta) { setError(falta); return; }
+    setError(""); setGuardando(true);
+    const hoy = isoLocal(new Date());
+    const links = await foto.alGuardar({ fecha: hoy, concepto: "", saltearDrive: true });
+    if (links.problema) { setGuardando(false); setError("La foto no terminó de subir. Tocá «Reintentar» en la foto."); return; }
+    const ok = await onGuardar({ id: id.current, monto: n, fecha: hoy, cuando: new Date().toISOString(), foto: links.facturaUrl || "", nota: nota.trim(), ...(leido ? { leido } : {}) });
+    setGuardando(false);
+    if (!ok) { setError("No se pudo guardar. Revisá la conexión y probá de nuevo."); return; }
+    setListo({ monto: n, nota: nota.trim() });
+  }
+  function otro() {
+    id.current = uid(); foto.quitar();
+    setMonto(""); setNota(""); setLeido(null); setListo(null); setError("");
+  }
+  return (
+    <div className="dg-overlay">
+      <div className="dg-modal dg-modal-gasto dg-pague-modal" role="dialog" aria-label="Pagué algo">
+        <div className="dg-modal-head">
+          <div className="dg-modal-title">Pagué algo</div>
+          <button type="button" className="dg-icon-btn" onClick={onClose} aria-label="Cerrar"><X size={18} /></button>
+        </div>
+        {listo ? (
+          <>
+            <div className="dg-pague-listo" role="status"><CheckCircle2 size={44} /><strong>Listo, quedó anotado</strong><span>{pesosDeCaja(listo.monto)}{listo.nota && ` · ${listo.nota}`}</span></div>
+            <div className="dg-form-actions">
+              <button type="button" className="dg-btn-ghost" onClick={otro}>Pagué otra cosa</button>
+              <button type="button" className="dg-btn-primary" onClick={onClose}>Cerrar</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="dg-form">
+              <CargarFactura foto={foto} fecha={isoLocal(new Date())} resumen="Ahora poné el monto." pegar onDatos={(p) => setLeido({ monto: p.monto || 0, concepto: p.concepto || "", categoria: p.categoria || "" })} />
+              <label htmlFor="pague-monto">¿Cuánto?</label>
+              <input id="pague-monto" className="dg-pague-monto" inputMode="decimal" autoComplete="off" placeholder="$" value={monto} onChange={(e) => { setMonto(e.target.value); setError(""); }} />
+              {n > 0 ? <p className="dg-pague-son">{pesosDeCaja(n)}</p>
+                : leido?.monto > 0 && <button type="button" className="dg-pague-dice" onClick={() => { setMonto(Number(leido.monto).toLocaleString("es-AR", { maximumFractionDigits: 2 })); setError(""); }}>En la foto dice {pesosDeCaja(leido.monto)}. <b>Usar</b></button>}
+              <label htmlFor="pague-nota">¿Qué fue?{hayFoto ? " (si querés)" : ""}</label>
+              <input id="pague-nota" value={nota} autoComplete="off" onChange={(e) => { setNota(e.target.value); setError(""); }} placeholder="Luz, alquiler, tarjeta…" />
+              {error && <div className="dg-error" role="alert">{error}</div>}
+            </div>
+            <div className="dg-form-actions">
+              <button type="button" className="dg-btn-primary dg-pague-guardar" onClick={guardar} disabled={guardando}>{guardando ? <Loader2 size={17} className="dg-spin" /> : <Check size={17} />} {guardando ? "Guardando…" : "Guardar"}</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// La foto se baja recién al abrir ese pago, no con la lista.
+function FotoDelPago({ valor }) {
+  const [url, setUrl] = useState(null);
+  useEffect(() => { let sigue = true; urlFirmada("facturas", valor).then((u) => { if (sigue) setUrl(u || ""); }).catch(() => { if (sigue) setUrl(""); }); return () => { sigue = false; }; }, [valor]);
+  if (url === null) return <div className="dg-pague-foto dg-pague-foto-no"><Loader2 size={18} className="dg-spin" /></div>;
+  if (!url) return <div className="dg-pague-foto dg-pague-foto-no">No se pudo abrir la foto.</div>;
+  if (/\.pdf(\?|$)/i.test(valor) || /\.pdf\?/i.test(url)) return <a className="dg-pague-foto dg-pague-foto-no" href={url} target="_blank" rel="noopener noreferrer"><FileText size={22} /> Abrir el PDF</a>;
+  return <a className="dg-pague-foto" href={url} target="_blank" rel="noopener noreferrer" title="Verla grande"><img src={url} alt="Comprobante del pago" /></a>;
+}
+
+function CompletarPago({ aviso, opciones, compras, driveUrl, onListo, onCerrar }) {
+  const [que, setQue] = useState("gasto");
+  const [concepto, setConcepto] = useState(aviso.nota || aviso.leido?.concepto || "");
+  const [tipo, setTipo] = useState(() => categorizarEgreso(`${aviso.nota || ""} ${aviso.leido?.concepto || ""}`) || aviso.leido?.categoria || "");
+  const [monto, setMonto] = useState((Number(aviso.monto) || 0).toLocaleString("es-AR", { maximumFractionDigits: 2 }));
+  const [fecha, setFecha] = useState(aviso.fecha);
+  const [cuenta, setCuenta] = useState("");
+  const [conIva, setConIva] = useState(false);
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState("");
+  const [problema, setProblema] = useState(null);
+  const elegida = opciones.find((o) => o.valor === que) || null;
+  const sugeridas = useMemo(() => sugerenciasDelPago(aviso, opciones), [aviso, opciones]);
+  const cuotas = opciones.filter((o) => o.clase === "deuda"), fijos = opciones.filter((o) => o.clase === "fijo");
+  const m = Math.abs(montoEscrito(monto));
+  const repetido = gastoRepetido(compras, m, fecha);
+  const renglon = (o) => `${o.nombre}${o.monto ? ` · ${money(o.monto)}` : ""}${o.vence ? ` · vence ${fechaEntregaCorta(o.vence)}` : ""}`;
+
+  async function guardar(saltearDrive) {
+    if (guardando) return;
+    if (!m) { setError("Falta el monto."); return; }
+    if (!elegida && !concepto.trim()) { setError("Escribí qué fue."); return; }
+    if (!elegida && !tipo) { setError("Elegí el tipo de gasto."); return; }
+    setError(""); setProblema(null); setGuardando(true);
+    let facturaDriveUrl = "";
+    if (aviso.foto && String(driveUrl || "").trim() && saltearDrive !== true) {
+      let r = { detalle: "no se pudo abrir la foto" };
+      try {
+        const u = await urlFirmada("facturas", aviso.foto);
+        const bajada = u ? await fetch(u) : null;
+        if (bajada && bajada.ok) r = await mandarFacturaADrive({ driveUrl, archivo: await bajada.blob(), fecha, concepto: elegida ? elegida.nombre : concepto });
+      } catch (e) { /* queda el detalle */ }
+      if (r.detalle) { setGuardando(false); setProblema({ problema: "drive", detalle: r.detalle }); return; }
+      facturaDriveUrl = r.url;
+    }
+    setGuardando(false);
+    onListo(aviso, { concepto: concepto.trim(), tipo, monto: m, fecha: fecha || aviso.fecha, cuenta, conIva, facturaDriveUrl }, que);
+  }
+  return (
+    <div className={`dg-pague-abierto ${aviso.foto ? "" : "dg-pague-sinfoto"}`}>
+      {aviso.foto && <FotoDelPago valor={aviso.foto} />}
+      <div className="dg-form dg-pague-form">
+        <label htmlFor={`pq-${aviso.id}`}>¿Qué era?</label>
+        <select id={`pq-${aviso.id}`} value={que} onChange={(e) => { setQue(e.target.value); setError(""); }}>
+          <option value="gasto">Un gasto</option>
+          {cuotas.length > 0 && <optgroup label="Cuotas y tarjetas de la agenda">{cuotas.map((o) => <option key={o.valor} value={o.valor}>{renglon(o)}</option>)}</optgroup>}
+          {fijos.length > 0 && <optgroup label="Gastos fijos de este mes">{fijos.map((o) => <option key={o.valor} value={o.valor}>{renglon(o)}</option>)}</optgroup>}
+        </select>
+        {!elegida && sugeridas.length > 0 && <div className="dg-pague-sug"><span>¿Puede ser?</span>{sugeridas.map((o) => <button type="button" key={o.valor} onClick={() => { setQue(o.valor); setError(""); }}>{o.nombre}</button>)}</div>}
+        {elegida ? <p className="dg-pague-nota">{elegida.clase === "deuda" ? "Queda marcada como paga en la agenda y pasa a Compras." : "Queda cargado como el gasto fijo de este mes."}</p> : (
+          <div className="dg-form-row">
+            <div><label htmlFor={`pc-${aviso.id}`}>Descripción</label><input id={`pc-${aviso.id}`} value={concepto} onChange={(e) => { setConcepto(e.target.value); setError(""); }} placeholder="Ej: Factura de luz del taller" /></div>
+            <div><label htmlFor={`pt-${aviso.id}`}>Tipo de gasto</label><select id={`pt-${aviso.id}`} value={tipo} onChange={(e) => { setTipo(e.target.value); setError(""); }}><option value="">Elegir…</option>{Object.entries(PURCHASE_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+          </div>
+        )}
+        <div className="dg-form-row dg-pague-tres">
+          <div><label htmlFor={`pm-${aviso.id}`}>Monto</label><input id={`pm-${aviso.id}`} inputMode="decimal" value={monto} onChange={(e) => setMonto(e.target.value)} /></div>
+          <div><label htmlFor={`pf-${aviso.id}`}>Se pagó el</label><input id={`pf-${aviso.id}`} type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} /></div>
+          <div className="dg-pague-cuenta"><label htmlFor={`ps-${aviso.id}`}>Salió de</label><select id={`ps-${aviso.id}`} value={cuenta} onChange={(e) => setCuenta(e.target.value)}><option value="">Sin anotar</option>{Object.entries(PAYMENT_METHODS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+        </div>
+        <label className="dg-check-inline"><input type="checkbox" checked={conIva} onChange={(e) => setConIva(e.target.checked)} /> Con IVA discriminado</label>
+        {repetido && <p className="dg-cargafac-repetido"><AlertTriangle size={14} /> Ya hay un gasto de {money(repetido.monto)} con esa fecha: «{repetido.concepto || "sin descripción"}». Fijate que no sea el mismo.</p>}
+        {error && <div className="dg-error" role="alert">{error}</div>}
+        {problema && <ProblemaFactura problema={problema} onReintentar={() => guardar()} onIgual={() => guardar(true)} />}
+        <div className="dg-pague-fin">
+          <button type="button" className="dg-btn-ghost" onClick={onCerrar}>Cerrar</button>
+          <button type="button" className="dg-btn-primary" onClick={() => guardar()} disabled={guardando}>{guardando ? <Loader2 size={15} className="dg-spin" /> : <Check size={15} />} {guardando ? "Guardando…" : "Pasar a Compras"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// `onCambiar` recibe una función y la aplica sobre lo último guardado: Sergio y
+// Facundo tocan esta lista desde dos aparatos distintos.
+function PagueAlgo({ avisos, onCambiar, purchases, onChangePurchases, deudas, onChangeDeudas, plantillas, driveUrl, session, onRegistrar }) {
+  const [abierto, setAbierto] = useState(false);
+  const [completando, setCompletando] = useState("");
+  const [hecho, setHecho] = useState("");
+  const quien = session?.nombre || "Admin";
+  const ultimo = useRef({}); ultimo.current = { purchases: purchases || [], deudas: deudas || [], plantillas };
+  const faltan = useMemo(() => avisosSinCompletar(avisos, purchases), [avisos, purchases]);
+  const total = faltan.reduce((t, a) => t + (Number(a.monto) || 0), 0);
+  useEffect(() => { if (!hecho) return; const t = setTimeout(() => setHecho(""), 7000); return () => clearTimeout(t); }, [hecho]);
+  if (!onCambiar) return null;
+
+  async function avisar(a) {
+    const ok = await onCambiar((lista) => [{ ...a, quien }, ...lista.filter((x) => x.id !== a.id)]);
+    if (ok && onRegistrar) onRegistrar("Avisó un pago", a.nota || "Con foto");
+    return ok;
+  }
+  function completar(aviso, datos, que) {
+    const { purchases: compras, deudas: lista, plantillas: fijas } = ultimo.current;
+    const opcion = que === "gasto" ? null : opcionesDelPago({ deudas: lista, plantillas: fijas, compras, fecha: aviso.fecha }).find((o) => o.valor === que);
+    if (que !== "gasto" && !opcion) { window.alert("Esa cuota o ese gasto fijo ya figura como pago. Elegí otro o descartá el aviso."); return; }
+    const r = pagoCompletado(aviso, datos, opcion, quien);
+    if (!compras.some((c) => c.id === r.egreso.id)) onChangePurchases([r.egreso, ...compras]);
+    if (r.deuda) onChangeDeudas(lista.map((d) => (d.id === r.deuda.id ? r.deuda : d)));
+    onCambiar((l) => l.filter((x) => x.id !== aviso.id));
+    if (onRegistrar) onRegistrar("Completó un pago", r.egreso.concepto);
+    setCompletando(""); setHecho(`${r.egreso.concepto}: pasó a Compras${r.deuda ? " y la cuota quedó paga" : ""}.`);
+  }
+  function descartar(a) {
+    if (!window.confirm(`¿Descartás el aviso de ${pesosDeCaja(a.monto)}${a.nota ? ` (${a.nota})` : ""}?\n\nNo se anota en Compras. Sirve si estaba repetido o ya lo cargaste.`)) return;
+    onCambiar((l) => l.filter((x) => x.id !== a.id));
+    if (onRegistrar) onRegistrar("Descartó un pago avisado", a.nota || "Con foto");
+    setCompletando("");
+  }
+  return (
+    <section className="dg-pague">
+      <button type="button" className="dg-pague-btn" onClick={() => setAbierto(true)}><Camera size={26} /><span><strong>Pagué algo</strong><small>Foto y monto</small></span></button>
+      {hecho && <p className="dg-cargafac-guardado dg-pague-hecho" role="status"><CheckCircle2 size={15} /> {hecho}</p>}
+      {faltan.length > 0 && (
+        <div className="dg-pague-lista">
+          <div className="dg-pague-cab"><strong>Pagos por completar</strong><span className="dg-pague-cuantos">{faltan.length}</span><b>{pesosDeCaja(total)}</b></div>
+          {faltan.map((a) => (
+            <div className={`dg-pague-fila ${completando === a.id ? "dg-pague-fila-on" : ""}`} key={a.id}>
+              <div className="dg-pague-renglon">
+                <button type="button" className="dg-pague-que" aria-expanded={completando === a.id} onClick={() => setCompletando(completando === a.id ? "" : a.id)}>
+                  <strong>{pesosDeCaja(a.monto)}</strong>
+                  <span>{a.nota || a.leido?.concepto || "Con foto"}</span>
+                  <small>{a.quien}, {a.fecha === isoLocal(hoyLocal()) ? "hoy" : `el ${fechaEntregaCorta(a.fecha)}`}{!a.foto && " · sin foto"}</small>
+                </button>
+                {completando !== a.id && <button type="button" className="dg-btn-primary dg-mini-btn" onClick={() => setCompletando(a.id)}>Completar</button>}
+                <button type="button" className="dg-icon-btn dg-pague-tacho" aria-label={`Descartar el aviso de ${pesosDeCaja(a.monto)}`} title="Descartar" onClick={() => descartar(a)}><Trash2 size={15} /></button>
+              </div>
+              {completando === a.id && <CompletarPago aviso={a} opciones={opcionesDelPago({ deudas, plantillas, compras: purchases, fecha: a.fecha })} compras={purchases} driveUrl={driveUrl} onListo={completar} onCerrar={() => setCompletando("")} />}
+            </div>
+          ))}
+        </div>
+      )}
+      {abierto && <PagueAlgoModal onClose={() => setAbierto(false)} onGuardar={avisar} />}
+    </section>
+  );
+}
+// ===== FIN PAGUÉ ALGO ========================================================
 
 // ===== CAJA (Administración, 29/12/2026) ====================================
 // Pedido de Facundo: «Sí, tabla simple». Fecha, qué, entra o sale y cuánto;
@@ -30713,7 +31007,7 @@ function SectorPage({
   pedidos, onChangePedidos, vendedores, onChangeVendedores, incomes, onChangeIncomes,
   purchases, onChangePurchases, quoteConfig, onChangeQuoteConfig, quotes, onChangeQuotes,
   leads, onChangeLeads, onCreateIncome, sectors, recursos, onChangeRecursos,
-  facturas, onChangeFacturas, caja = [], onChangeCaja = null, enviosLogistica, onChangeEnviosLogistica, entregasFallidas = [], onChangeEntregasFallidas = null, reclamos, onChangeReclamos, stockEspejos, onChangeStockEspejos,
+  facturas, onChangeFacturas, caja = [], onChangeCaja = null, pagosPorCompletar = [], onCambiarPagosPorCompletar = null, enviosLogistica, onChangeEnviosLogistica, entregasFallidas = [], onChangeEntregasFallidas = null, reclamos, onChangeReclamos, stockEspejos, onChangeStockEspejos,
   stockMateriales, onChangeStockMateriales, stockTaller, onChangeStockTaller,
   empleadosSueldo, onChangeEmpleadosSueldo, liquidaciones, onChangeLiquidaciones, onCreatePurchase,
   admins, onChangeAdmins, auditoria, onRegistrar, kommoSubdominio, driveFacturasUrl, editorListas = "", linkResena = "",
@@ -30898,6 +31192,7 @@ function SectorPage({
 
       {subpage === "finanzas" && (
         isAdmin ? <FinanzasPanel
+            pagosPorCompletar={pagosPorCompletar} onCambiarPagosPorCompletar={onCambiarPagosPorCompletar}
             incomes={incomes} purchases={purchases} sectors={sectors} onChangeIncomes={onChangeIncomes} onChangePurchases={onChangePurchases}
             proveedores={proveedores} onChangeProveedores={onChangeProveedores} driveFacturasUrl={driveFacturasUrl}
             gastosFijosPlantillas={gastosFijosPlantillas} onChangeGastosFijosPlantillas={onChangeGastosFijosPlantillas}
@@ -34209,6 +34504,57 @@ function Style() {
         .dg-caja .dg-caja-dia { white-space:normal; }
         .dg-caja .dg-fac-fila:not(.dg-fac-nueva) .dg-fac-nombre { padding-left:4px; padding-right:4px; font-size:15px; }
       }
+      .dg-pague { font-family:'Jost',sans-serif; }
+      .dg-pague-btn { display:flex; align-items:center; justify-content:center; gap:14px; width:100%; min-height:68px; padding:10px 18px; border:0; border-radius:var(--dg-r-tarjeta); background:var(--dg-accent-solido); color:var(--dg-on-accent); font-family:inherit; cursor:pointer; }
+      .dg-pague-btn:hover { filter:brightness(1.06); }
+      .dg-pague-btn:focus-visible { outline:3px solid var(--dg-accent); outline-offset:3px; }
+      .dg-pague-btn span { display:flex; flex-direction:column; align-items:flex-start; line-height:1.2; }
+      .dg-pague-btn strong { font-size:21px; font-weight:700; }
+      .dg-pague-btn small { font-size:14px; font-weight:500; }
+      .dg-pague-hecho { margin:10px 2px 0; }
+      .dg-pague-lista { margin-top:12px; border:1px solid rgba(var(--dg-warning-rgb),.55); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); overflow:hidden; }
+      .dg-pague-cab { display:flex; align-items:center; gap:9px; padding:10px 14px; background:rgba(var(--dg-warning-rgb),.17); color:var(--dg-text); }
+      .dg-pague-cab strong { font-size:16px; font-weight:700; }
+      .dg-pague-cab b { white-space:nowrap; margin-left:auto; font-size:16px; font-variant-numeric:tabular-nums; }
+      .dg-pague-cuantos { min-width:24px; padding:1px 7px; border-radius:var(--dg-r-detalle); background:var(--dg-warning); color:var(--dg-surface); font-size:14px; font-weight:700; text-align:center; }
+      .dg-pague-fila { border-top:1px solid rgba(var(--dg-line-rgb),.18); }
+      .dg-pague-renglon { display:flex; align-items:center; gap:8px; padding:7px 8px 7px 14px; }
+      .dg-pague-que { flex:1; min-width:0; display:grid; grid-template-columns:128px minmax(0,1fr) auto; align-items:center; gap:2px 14px; min-height:40px; padding:0; border:0; background:none; color:var(--dg-text); font-family:inherit; text-align:left; cursor:pointer; }
+      .dg-pague-que strong { font-size:16px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
+      .dg-pague-que span { font-size:15px; font-weight:500; overflow-wrap:break-word; }
+      .dg-pague-que small { font-size:14px; color:var(--dg-text-dim); white-space:nowrap; }
+      .dg-pague-tacho { color:var(--dg-text-dim); }
+      .dg-pague-fila-on { background:rgba(var(--dg-accent-rgb),.07); }
+      .dg-pague-abierto { display:grid; grid-template-columns:minmax(0,250px) minmax(0,1fr); gap:18px; padding:4px 14px 14px; }
+      .dg-pague-sinfoto { grid-template-columns:minmax(0,1fr); }
+      .dg-pague-foto { display:flex; align-items:center; justify-content:center; align-self:start; height:320px; overflow:hidden; border:1px solid rgba(var(--dg-line-rgb),.28); border-radius:var(--dg-r-control); background:var(--dg-surface); }
+      .dg-pague-foto img { display:block; width:100%; height:100%; object-fit:contain; }
+      .dg-pague-foto-no { gap:8px; height:auto; min-height:90px; padding:12px; color:var(--dg-text-dim); font-size:14px; font-weight:600; text-align:center; text-decoration:none; }
+      .dg-pague-form { min-width:0; }
+      .dg-pague-form .dg-form-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:0 10px; }
+      .dg-pague-form .dg-pague-tres { grid-template-columns:repeat(3,minmax(0,1fr)); }
+      .dg-pague-form .dg-form-row > div { min-width:0; } .dg-pague-form select, .dg-pague-form input:not([type="checkbox"]) { width:100%; min-width:0; }
+      .dg-pague-nota { margin:8px 0 2px; font-size:14px; color:var(--dg-text-dim); }
+      .dg-pague-sug { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:8px; font-size:14px; color:var(--dg-text-dim); }
+      .dg-pague-sug button, .dg-pague-dice { min-height:34px; padding:5px 12px; border:1px solid var(--dg-accent); border-radius:var(--dg-r-control); background:rgba(var(--dg-accent-rgb),.1); color:var(--dg-text); font-family:inherit; font-size:14px; font-weight:600; text-align:left; cursor:pointer; }
+      .dg-pague-dice { display:block; width:100%; margin-top:7px; font-weight:500; } .dg-pague-dice b { color:var(--dg-accent); }
+      .dg-pague-fin { display:flex; justify-content:flex-end; gap:8px; margin-top:12px; }
+      .dg-pague-modal .dg-form input#pague-monto { min-height:56px; font-size:26px !important; font-weight:700; font-variant-numeric:tabular-nums; }
+      .dg-pague-son { margin:5px 2px 0; font-size:15px; font-weight:600; color:var(--dg-text-dim); }
+      .dg-pague-modal .dg-pague-guardar { flex:1; justify-content:center; min-height:50px; font-size:17px; }
+      .dg-pague-listo { display:flex; flex-direction:column; align-items:center; gap:6px; padding:26px 16px 22px; text-align:center; color:var(--dg-text); font-family:'Jost',sans-serif; }
+      .dg-pague-listo svg { color:var(--dg-success); } .dg-pague-listo strong { font-size:21px; } .dg-pague-listo span { font-size:16px; color:var(--dg-text-dim); overflow-wrap:anywhere; }
+      @media (max-width:640px) {
+        .dg-pague-que { grid-template-columns:minmax(0,1fr) auto; gap:0 10px; }
+        .dg-pague-que span { grid-column:1; grid-row:2; font-size:14px; } .dg-pague-que small { grid-column:2; grid-row:1; font-size:13px; }
+        .dg-pague-renglon { gap:4px; padding:7px 4px 7px 12px; } .dg-pague-que { margin-right:6px; }
+        .dg-pague-abierto { grid-template-columns:minmax(0,1fr); gap:6px; padding:2px 12px 12px; }
+        .dg-pague-foto { height:230px; }
+        .dg-pague-form .dg-form-row { grid-template-columns:minmax(0,1fr); } .dg-pague-form .dg-pague-tres { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+        .dg-pague-cuenta { grid-column:1 / 3; }
+        .dg-pague-fin .dg-btn-primary { flex:1; justify-content:center; }
+      }
+      @media (max-width:370px) { .dg-pague-que { grid-template-columns:minmax(0,1fr); } .dg-pague-que small { grid-column:1; grid-row:3; white-space:normal; } .dg-pague-form .dg-pague-tres { grid-template-columns:minmax(0,1fr); } .dg-pague-cuenta { grid-column:1; } }
       .dg-hist-tabs { display:inline-flex; gap:4px; }
       .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
       .dg-hist-tabs .dg-hist-tab-on { background:var(--dg-surface-2); color:var(--dg-text); border-color:var(--dg-accent); }
