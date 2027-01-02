@@ -24345,6 +24345,7 @@ const PASOS_DEL_DIA = {
 };
 // La casilla: un toque marca (con varios espejos, de a uno). Tocar una ya
 // marcada la desmarca, si fue lo último que se le hizo.
+const PALABRA_DEL_PASO = { cortado: ["Cortar", "Cortado"], armado: ["Armar", "Armado"], embalado: ["Embalar", "Embalado"], grabado: ["Llevar", "Llevado"] };
 function CajaDelPaso({ fila: f, canEdit, onMarcar, onDeshacer }) {
   const llena = f.total > 0 && f.hechos >= f.total;
   const volver = canEdit && llena && filaSePuedeVolver(f);
@@ -24353,7 +24354,7 @@ function CajaDelPaso({ fila: f, canEdit, onMarcar, onDeshacer }) {
     <button type="button" className={`dg-fpaso-caja ${f.total > 1 ? "dg-fpaso-caja-varios" : ""} ${llena ? "dg-fpaso-caja-on" : f.hechos > 0 ? "dg-fpaso-caja-medio" : f.puede ? "" : "dg-fpaso-caja-no"}`}
       disabled={!canEdit || !(f.puede || volver)} aria-pressed={llena} onClick={() => (llena ? onDeshacer(f) : onMarcar(f))}
       aria-label={`${nombre} · #${f.pedido.orden} ${f.pedido.cliente || ""}${f.total > 1 ? `, ${f.hechos} de ${f.total}` : ""}`}>
-      {f.letra}{f.total > 1 && <small>{f.hechos}/{f.total}</small>}
+      <span className="dg-caja-letra">{f.letra}</span><span className="dg-caja-palabra">{llena ? <><Check size={17} strokeWidth={3} />{PALABRA_DEL_PASO[f.pasoId]?.[1]}</> : PALABRA_DEL_PASO[f.pasoId]?.[0]}</span>{f.total > 1 && <small>{f.hechos}/{f.total}</small>}
     </button>
   );
 }
@@ -31369,7 +31370,7 @@ function SectorPage({
 
   return (
     <div className="dg-sector-page" style={{ "--sc": colorSector(sector.id), "--scf": colorSectorFoto(sector.id) }}>
-      <section className="dg-sector-hero">
+      <section className={`dg-sector-hero ${sector.id === "fabrica" ? "dg-sector-hero-taller" : ""}`}>
         <RoomScene sector={sector} />
         <div className="dg-sector-hero-content">
           <div className="dg-sector-hero-title">
@@ -35029,6 +35030,24 @@ function Style() {
         .dg-cli-paso { grid-column:1; grid-row:3; }
         .dg-cli-plata { grid-column:2; grid-row:1; flex-direction:row; align-items:baseline; gap:8px; }
         .dg-cli-compra > button { grid-column:2; grid-row:2 / 4; justify-self:end; align-self:center; }
+      }
+      /* El taller en el celular: los espejos arrancan más arriba y la casilla dice qué hace. */
+      .dg-caja-palabra { display:none; }
+      @media (max-width:760px) {
+        .dg-sector-page .dg-sector-hero-taller { display:none; }
+        .dg-camino-cab { padding:8px 13px 0; }
+        .dg-camino-cab .dg-btn-ghost { min-height:44px; padding:6px 12px; }
+        .dg-camino-pasos { padding:2px 6px 4px; gap:0; }
+        .dg-paso { --aro:46px; padding:8px 2px 5px; gap:0; }
+        .dg-paso::before { top:calc(8px + var(--aro) / 2 - 2px); }
+        .dg-paso-aro { margin-bottom:6px; }
+        .dg-paso-aro::before { top:5px; right:5px; bottom:5px; left:5px; }
+        .dg-paso-aro svg { width:22px; height:22px; }
+        .dg-plis-cab { padding:8px 13px; }
+        .dg-fpaso { padding-left:10px; padding-right:10px; column-gap:9px; }
+        .dg-fpaso > .dg-fpaso-caja, .dg-fpaso-conmenos > .dg-fpaso-caja { width:66px; }
+        .dg-fpaso > .dg-fpaso-caja .dg-caja-letra, .dg-fpaso-conmenos > .dg-fpaso-caja .dg-caja-letra { display:none; }
+        .dg-fpaso > .dg-fpaso-caja .dg-caja-palabra, .dg-fpaso-conmenos > .dg-fpaso-caja .dg-caja-palabra { display:flex; flex-direction:column; align-items:center; font-family:'Jost',sans-serif; font-size:14px; font-weight:700; line-height:1.1; }
       }
       .dg-hist-tabs { display:inline-flex; gap:4px; }
       .dg-hist-tabs button { padding:7px 11px; border-radius:var(--dg-r-control, 6px); border:1px solid rgba(var(--dg-line-rgb),.14); background:transparent; color:var(--dg-text-dim); font:500 12.5px/1.2 inherit; cursor:pointer; }
