@@ -3656,6 +3656,14 @@ function App() {
   // Sergio (07/12/2026, lo pidió Facundo): al abrir la app entra directo al
   // anotador de pagos (Administración › Finanzas › Resumen, que es lo primero
   // que muestra ese sector). Una sola vez por sesión: después navega libre.
+  const lugarActual = vistaPanel ? "panel" : vistaPendientes ? "pendientes" : vistaConsultas ? "consultas" : activeSectorId ? `sector:${activeSectorId}` : "inicio";
+  useBotonVolver(lugarActual, (lugar) => {
+    const sid = lugar.startsWith("sector:") ? lugar.slice(7) : "";
+    setActiveSectorId(sid && puedeEntrarSector(session, accesosSectores, sid) ? sid : null);
+    setVistaPanel(lugar === "panel" && session?.role === "admin");
+    setVistaPendientes(lugar === "pendientes" && !!session);
+    setVistaConsultas(lugar === "consultas" && !!session);
+  });
   const inicioPropioHecho = useRef("");
   useEffect(() => {
     const nombre = String(session?.nombre || "");
@@ -3806,7 +3814,7 @@ function App() {
 
         {vistaPendientes && session && (
           <TableroPendientes
-            pedidos={pedidos} reclamos={reclamos} stockMateriales={stockMateriales} session={session}
+            pedidos={pedidos} reclamos={reclamos} stockMateriales={stockMateriales} session={session} accesosSectores={accesosSectores}
             onIrASector={(sid) => { setActiveSectorId(sid); setVistaPendientes(false); setVistaPanel(false); setVistaConsultas(false); }}
           />
         )}
@@ -11505,50 +11513,81 @@ const SECTOR_PENDIENTES = [
   { id: "logistica", label: "Logística" },
   { id: "administracion", label: "Administración" },
 ];
-function calcularPendientes(pedidos, reclamos, stockMateriales) {
-  const hoy = new Date().toISOString().slice(0, 10);
-  const manana = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
-  const dias = (f) => { const t = new Date(f).getTime(); return Number.isNaN(t) ? 0 : Math.floor((Date.now() - t) / 86400000); };
+// Cada renglón es UNA cosa para hacer (02/01/2027): la venta con varios espejos
+// cuenta una vez, las comisiones van juntas por vendedor, y lo viejo de facturar
+// va en un solo renglón que se abre. Cada renglón: { sector, nivel, id, titulo,
+// detalle, items? } — `items` es el detalle de los que se abren.
+const FACTURA_VIEJA_DIAS = 15;
+function calcularPendientes(pedidos, reclamos, stockMateriales, ahora = new Date()) {
+  const hoy = isoLocal(ahora);
+  const manana = isoLocal(new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate() + 1));
+  const dias = (f) => { const t = new Date(f).getTime(); return Number.isNaN(t) ? 0 : Math.floor((ahora.getTime() - t) / 86400000); };
   const rows = [];
-  const add = (sector, nivel, id, titulo, detalle) => rows.push({ sector, nivel, id, titulo, detalle });
+  const add = (sector, nivel, id, titulo, detalle, items) => rows.push({ sector, nivel, id, titulo, detalle, ...(items ? { items } : {}) });
+  // Los avisos de un mismo tipo sobre espejos de una misma venta se juntan acá.
+  const ventas = new Map();
+  const addVenta = (sector, nivel, tipo, p, detalle, peso = 0) => {
+    const clave = `${tipo}-${p.grupoId || p.id}`;
+    const v = ventas.get(clave) || { sector, nivel, id: clave, titulo: `#${p.orden} ${p.cliente || "Sin nombre"}`, detalle, peso, n: 0, distintos: new Set() };
+    if (nivel === "alta") v.nivel = "alta";
+    if (peso > v.peso) { v.detalle = detalle; v.peso = peso; }
+    v.n += Number(p.cant) || 1;
+    v.distintos.add(detalle);
+    ventas.set(clave, v);
+  };
+  const facturasViejas = new Map();
+  const comisiones = new Map();
 
   (pedidos || []).forEach((p) => {
     if (p.estado === "Cancelado") return;
     const cerrado = p.estado === "Entregado" || p.estado === "Despachado";
-    const quien = `#${p.orden} ${p.cliente || "Sin nombre"}`;
 
     if (p.estado === "Sin pasar a fábrica" && dias(p.fecha) >= 2)
-      add("ventas", "media", `ver-${p.id}`, quien, `sin verificar hace ${dias(p.fecha)} días`);
+      addVenta("ventas", "media", "ver", p, `sin verificar hace ${dias(p.fecha)} días`, dias(p.fecha));
 
     if (estaDemoradoAuto(p))
-      add("fabrica", nivelDemoraEtapa(p) === "critico" ? "alta" : "media", `dem-${p.id}`, quien, `frenado hace ${diasEnEtapa(p)} días en "${estadoProduccionLabel(p)}"`);
+      addVenta("fabrica", nivelDemoraEtapa(p) === "critico" ? "alta" : "media", "dem", p, `frenado hace ${diasEnEtapa(p)} días en "${estadoProduccionLabel(p)}"`, diasEnEtapa(p));
 
     if (trabajoAfueraVencido(p)) {
       const campo = campoPrometidaAfuera(p);
-      add("fabrica", "alta", `afu-${p.id}`, quien, `${pedidoListaFabrica(p) === "en_grabado" ? "grabado" : "biselado"} pasado de fecha (prometido ${p[campo]})`);
+      addVenta("fabrica", "alta", "afu", p, `${pedidoListaFabrica(p) === "en_grabado" ? "grabado" : "biselado"} pasado de fecha (prometido ${p[campo]})`, dias(p[campo]));
     }
 
     if (p.estado === "Espejo listo" && esPedidoConEnvio(p) && !p.fechaEnvio)
-      add("postventa", "media", `lst-${p.id}`, quien, "espejo listo — falta coordinar la fecha de envío");
+      addVenta("postventa", "media", "lst", p, "espejo listo — falta coordinar la fecha de envío");
 
     const diaEnvio = fechaEnvioOListo(p);
     if (diaEnvio && (diaEnvio === hoy || diaEnvio === manana) && esPedidoConEnvio(p) && !p.envioConfirmado && !cerrado)
-      add("postventa", "alta", `ent-${p.id}`, quien, `envío ${diaEnvio === hoy ? "HOY" : "mañana"} sin confirmar con el cliente`);
+      addVenta("postventa", "alta", "ent", p, `envío ${diaEnvio === hoy ? "HOY" : "mañana"} sin confirmar con el cliente`, diaEnvio === hoy ? 2 : 1);
 
-    if (cerrado && pedidoSaldo(p) > 0)
-      add("logistica", "alta", `sld-${p.id}`, quien, `entregado con saldo sin cobrar: ${money(pedidoSaldo(p))}`);
+    // Entregado = cobrado: el saldo se cobra en la puerta y el anticipo queda
+    // como estaba (con esa diferencia rinde el flete). Solo avisa lo que salió
+    // y todavía no se entregó.
+    if (p.estado === "Despachado" && pedidoSaldo(p) > 0)
+      addVenta("administracion", "alta", "sld", p, "despachado con saldo sin cobrar");
 
-    if (cerrado && !pedidoFacturadoOEfectivo(p) && dias(p.entregadoFecha || p.fecha) >= 3)
-      add("administracion", "media", `fac-${p.id}`, quien, "entregado y todavía sin factura");
+    const diasSinFactura = dias(p.entregadoFecha || p.fecha);
+    if (cerrado && !pedidoFacturadoOEfectivo(p) && diasSinFactura >= 3) {
+      if (diasSinFactura > FACTURA_VIEJA_DIAS) {
+        const clave = p.grupoId || p.id;
+        if (!facturasViejas.has(clave)) facturasViejas.set(clave, { id: clave, titulo: `#${p.orden} ${p.cliente || "Sin nombre"}`, detalle: `entregado hace ${diasSinFactura} días`, peso: diasSinFactura });
+      } else addVenta("administracion", "media", "fac", p, "entregado y todavía sin factura");
+    }
 
-    if (!p.comisionPagada && !p.comisionExcluida && p.vendedor && cobradoParaComision(p) && dias(p.fecha) >= 7)
-      add("administracion", "media", `com-${p.id}`, quien, `comisión sin liquidar (${p.vendedor})`);
+    if (!p.comisionPagada && !p.comisionExcluida && p.vendedor && cobradoParaComision(p) && dias(p.fecha) >= 7) {
+      const quien = String(p.vendedor).trim();
+      if (!comisiones.has(quien)) comisiones.set(quien, new Map());
+      comisiones.get(quien).set(p.grupoId || p.id, { id: p.grupoId || p.id, titulo: `#${p.orden} ${p.cliente || "Sin nombre"}`, detalle: `vendido hace ${dias(p.fecha)} días`, peso: dias(p.fecha) });
+    }
 
     if (esperaAcuseFabrica(p) && dias(p.pedidoVerificadoFecha) >= 1)
-      add("fabrica", "media", `nvf-${p.id}`, quien, `verificado hace ${dias(p.pedidoVerificadoFecha)} días y Fábrica todavía no lo tomó`);
+      addVenta("fabrica", "media", "nvf", p, `verificado hace ${dias(p.pedidoVerificadoFecha)} días y Fábrica todavía no lo tomó`, dias(p.pedidoVerificadoFecha));
     if (esperaAcusePostventa(p) && dias(p.produccionListaFecha) >= 1)
-      add("postventa", "media", `nvp-${p.id}`, quien, "espejo listo y PostVenta todavía no lo tomó");
+      addVenta("postventa", "media", "nvp", p, "espejo listo y PostVenta todavía no lo tomó");
   });
+
+  ventas.forEach((v) => add(v.sector, v.nivel, v.id, v.titulo, v.n < 2 ? v.detalle : v.distintos.size > 1 ? `${v.n} espejos · el que más: ${v.detalle}` : `${v.detalle} · ${v.n} espejos`));
+  const masViejosPrimero = (m) => [...m.values()].sort((a, b) => b.peso - a.peso);
 
   (reclamos || []).forEach((r) => {
     if (reclamoFinalizado(r)) return;
@@ -11559,10 +11598,13 @@ function calcularPendientes(pedidos, reclamos, stockMateriales) {
       add("postventa", "media", `rec-${r.id}`, `Reclamo · ${r.cliente || "Sin nombre"}`, `${r.tipo || "sin tipo"} — con solución pero sin cerrar hace ${d} días`);
   });
 
-  (stockMateriales || []).forEach((m) => {
-    if (Number(m.cantidad) <= Number(m.minimo))
-      add("fabrica", "media", `stk-${m.id}`, m.nombre || "Material", `quedan ${m.cantidad}, mínimo ${m.minimo} ${m.unidad || ""}`);
-  });
+  const faltan = (stockMateriales || []).filter((m) => Number(m.cantidad) <= Number(m.minimo))
+    .map((m) => ({ id: m.id, titulo: m.nombre || "Material", detalle: `quedan ${m.cantidad}, mínimo ${m.minimo} ${m.unidad || ""}`.trim() }));
+  if (faltan.length === 1) add("fabrica", "media", `stk-${faltan[0].id}`, faltan[0].titulo, faltan[0].detalle);
+  else if (faltan.length) add("fabrica", "media", "stk", "Materiales", `${faltan.length} en el mínimo o por debajo`, faltan);
+
+  if (facturasViejas.size) add("administracion", "baja", "fac-viejas", "Facturas de entregas viejas", `${facturasViejas.size} ${facturasViejas.size === 1 ? "venta entregada" : "ventas entregadas"} hace más de ${FACTURA_VIEJA_DIAS} días sin factura`, masViejosPrimero(facturasViejas));
+  [...comisiones].sort((a, b) => b[1].size - a[1].size).forEach(([quien, m]) => add("administracion", "baja", `com-${quien}`, `Comisiones de ${quien}`, `${m.size} ${m.size === 1 ? "venta" : "ventas"} sin liquidar`, masViejosPrimero(m)));
 
   return rows;
 }
@@ -11599,11 +11641,13 @@ function datosDelInicio({ session, pedidos, reclamos, stockMateriales, turnos })
   return { saludo: nombre ? `${saludo}, ${nombre.charAt(0).toUpperCase()}${nombre.slice(1)}` : saludo, frase: fraseDelDia(pedidos, ahora), pendientes, gente };
 }
 
-function TableroPendientes({ pedidos, reclamos, stockMateriales, session, onIrASector }) {
+function TableroPendientes({ pedidos, reclamos, stockMateriales, session, accesosSectores, onIrASector }) {
   const rows = calcularPendientes(pedidos, reclamos, stockMateriales);
   const miSector = session?.role === "sector" ? session.sectorId : null;
   const [filtro, setFiltro] = useState(miSector && SECTOR_PENDIENTES.some((x) => x.id === miSector) ? miSector : "todos");
-  const nivelOrden = { alta: 0, media: 1 };
+  const [abierto, setAbierto] = useState("");
+  const nivelOrden = { alta: 0, media: 1, baja: 2 };
+  const PIN = { alta: "URGENTE", media: "PENDIENTE", baja: "REVISAR" };
   const visibles = (filtro === "todos" ? rows : rows.filter((r) => r.sector === filtro))
     .slice().sort((a, b) => (nivelOrden[a.nivel] - nivelOrden[b.nivel]) || (a.sector < b.sector ? -1 : a.sector > b.sector ? 1 : 0));
   const porSector = SECTOR_PENDIENTES.map((x) => ({ ...x, n: rows.filter((r) => r.sector === x.id).length })).filter((x) => x.n > 0);
@@ -11614,7 +11658,7 @@ function TableroPendientes({ pedidos, reclamos, stockMateriales, session, onIrAS
       <section className="dg-pendientes-head">
         <span className="dg-eyebrow">Pendientes de hoy</span>
         <h1>{rows.length === 0 ? "Todo al día 🎉" : `${rows.length} ${rows.length === 1 ? "cosa necesita" : "cosas necesitan"} acción`}</h1>
-        <p>{rows.length === 0 ? "Ninguna parte de los procesos quedó a medias." : (altas > 0 ? `${altas} ${altas === 1 ? "es urgente" : "son urgentes"}. ` : "Nada urgente. ") + "Tocá una fila para ir al sector."}</p>
+        <p>{rows.length === 0 ? "Ninguna parte de los procesos quedó a medias." : (altas > 0 ? `${altas} ${altas === 1 ? "es urgente" : "son urgentes"}. ` : "Nada urgente. ") + "Tocá una fila para verla."}</p>
       </section>
 
       {rows.length > 0 && (
@@ -11629,12 +11673,20 @@ function TableroPendientes({ pedidos, reclamos, stockMateriales, session, onIrAS
       <div className="dg-pendientes-lista">
         {visibles.length === 0 && rows.length > 0 && <div className="dg-empty">Nada pendiente en este filtro.</div>}
         {visibles.map((r) => (
-          <button key={r.id} className={`dg-pendiente-fila dg-pendiente-${r.nivel}`} onClick={() => onIrASector(r.sector)}>
-            <span className="dg-pendiente-pin">{r.nivel === "alta" ? "URGENTE" : "PENDIENTE"}</span>
-            <span className="dg-pendiente-txt"><b>{r.titulo}</b><small>{r.detalle}</small></span>
-            <span className="dg-pendiente-sector">{SECTOR_PENDIENTES.find((x) => x.id === r.sector)?.label || r.sector}</span>
-            <ChevronRight size={15} />
-          </button>
+          <Fragment key={r.id}>
+            <button type="button" className={`dg-pendiente-fila dg-pendiente-${r.nivel}`} aria-expanded={r.items ? abierto === r.id : undefined} onClick={() => (r.items ? setAbierto(abierto === r.id ? "" : r.id) : onIrASector(r.sector))}>
+              <span className="dg-pendiente-pin">{PIN[r.nivel]}</span>
+              <span className="dg-pendiente-txt"><b>{r.titulo}</b><small>{r.detalle}</small></span>
+              <span className="dg-pendiente-sector">{SECTOR_PENDIENTES.find((x) => x.id === r.sector)?.label || r.sector}</span>
+              {r.items ? <ChevronDown size={15} style={{ transform: abierto === r.id ? "rotate(180deg)" : "none" }} /> : <ChevronRight size={15} />}
+            </button>
+            {r.items && abierto === r.id && (
+              <div className="dg-pendiente-items">
+                <ul>{r.items.map((x) => <li key={x.id}><b>{x.titulo}</b><small>{x.detalle}</small></li>)}</ul>
+                {puedeEntrarSector(session, accesosSectores, r.sector) && <button type="button" className="dg-btn-ghost" onClick={() => onIrASector(r.sector)}>Ir a {SECTOR_PENDIENTES.find((x) => x.id === r.sector)?.label} <ChevronRight size={15} /></button>}
+              </div>
+            )}
+          </Fragment>
         ))}
       </div>
     </div>
@@ -14302,7 +14354,7 @@ function PedidoModal({ pedido, vendedores, canEditFull, canEditEstadoOnly, onClo
   }
 
   return (
-    <div className="dg-overlay">
+    <div className="dg-overlay" data-pregunta="si">
       <div className="dg-modal dg-modal-lg" ref={cajaModal}>
         <div className="dg-modal-head">
           <div className="dg-modal-title">
@@ -31173,6 +31225,56 @@ function sectoresPermitidos(persona, accesos) {
   const a = accesoAMano(persona, accesos);
   return a ? a.sectores.filter((x) => SECTORES_CON_PERMISO.includes(x)) : sectoresPorDefecto(persona);
 }
+// ===== EL BOTÓN «VOLVER» DEL NAVEGADOR (02/01/2027) ==========================
+// Antes sacaba de la app desde cualquier sector. Ahora cada lugar (sector,
+// Pendientes, Consultas, Panel) deja una marca en el historial: volver lleva al
+// lugar anterior y, desde el inicio, sale como siempre. Ir al inicio borra las
+// marcas, así no hay que volver por todo lo recorrido.
+// Con una ventana abierta, volver cierra la ventana. Si ya se escribió algo en
+// ella no la cierra, para no perderlo, salvo la del pedido, que pregunta.
+function anotarQueEscribieron(ev) {
+  if (!ev.target.matches?.("textarea, select, input:not([type=checkbox]):not([type=radio]):not([type=search])")) return;
+  const ventana = ev.target.closest(".dg-overlay");
+  if (ventana) ventana.dataset.escrito = "si";
+}
+function cerrarVentanaAbierta() {
+  const ventana = [...document.querySelectorAll(".dg-overlay")].pop();
+  if (!ventana) return false;
+  if (!ventana.dataset.escrito || ventana.dataset.pregunta) ventana.querySelector(".dg-modal-head .dg-icon-btn")?.click();
+  return true;
+}
+function useBotonVolver(lugar, irA) {
+  const ir = useRef(irA); ir.current = irA;
+  const ahora = useRef(lugar); ahora.current = lugar;
+  const hondo = useRef(-1); // cuántas marcas hay arriba del inicio
+  const propio = useRef(false);
+  useEffect(() => {
+    const h = window.history;
+    if (hondo.current < 0) { hondo.current = 0; h.replaceState({ dgLugar: "inicio", dgPaso: 0 }, ""); }
+    if (h.state?.dgLugar === lugar) return;
+    if (lugar === "inicio") {
+      if (hondo.current > 0) { propio.current = true; h.go(-hondo.current); hondo.current = 0; }
+      return;
+    }
+    hondo.current += 1;
+    h.pushState({ dgLugar: lugar, dgPaso: hondo.current }, "");
+  }, [lugar]);
+  useEffect(() => {
+    const alVolver = (ev) => {
+      if (propio.current) { propio.current = false; return; }
+      if (ahora.current !== "inicio" && cerrarVentanaAbierta()) {
+        window.history.pushState({ dgLugar: ahora.current, dgPaso: hondo.current }, "");
+        return;
+      }
+      hondo.current = Number(ev.state?.dgPaso) || 0;
+      ir.current(ev.state?.dgLugar || "inicio");
+    };
+    window.addEventListener("popstate", alVolver);
+    document.addEventListener("input", anotarQueEscribieron);
+    return () => { window.removeEventListener("popstate", alVolver); document.removeEventListener("input", anotarQueEscribieron); };
+  }, []);
+}
+// ===== FIN EL BOTÓN «VOLVER» ================================================
 function puedeEntrarSector(session, accesos, sectorId) {
   if (!session || session.role === "admin") return true;
   if (sectorId === "administracion") return false;
@@ -33058,6 +33160,12 @@ function Style() {
       .dg-pendiente-fila:hover { border-color:rgba(var(--dg-accent-rgb),0.35); }
       .dg-pendiente-alta { border-left-color:var(--dg-danger); }
       .dg-pendiente-media { border-left-color:var(--dg-warning); }
+      .dg-pendiente-baja .dg-pendiente-pin { background:rgba(var(--dg-line-rgb),.12); color:var(--dg-text-dim); }
+      .dg-pendiente-items { margin:-4px 0 4px 14px; padding:6px 14px 12px; border:1px solid rgba(var(--dg-line-rgb),.12); border-radius:var(--dg-r-tarjeta); background:var(--dg-surface); }
+      .dg-pendiente-items ul { list-style:none; margin:0 0 10px; padding:0; max-height:330px; overflow-y:auto; }
+      .dg-pendiente-items li { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid rgba(var(--dg-line-rgb),.1); font-size:14px; }
+      .dg-pendiente-items li b { font-weight:600; min-width:0; }
+      .dg-pendiente-items li small { flex:none; max-width:55%; text-align:right; font-size:13px; color:var(--dg-text-dim); }
       .dg-pendiente-pin { flex:none; font-family:'JetBrains Mono', monospace; font-size:11px; font-weight:700; letter-spacing:0.3px; padding:3px 7px; border-radius:var(--dg-r-control); }
       .dg-pendiente-alta .dg-pendiente-pin { background:rgba(var(--dg-danger-rgb),0.16); color:var(--dg-danger); }
       .dg-pendiente-media .dg-pendiente-pin { background:rgba(var(--dg-warning-rgb),0.18); color:var(--dg-warning); }
